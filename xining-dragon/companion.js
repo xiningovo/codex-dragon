@@ -15,7 +15,7 @@ img{display:block;width:100%;height:100%;object-fit:contain;object-position:cent
 .left img{scale:-1 1}
 .portrait:hover img{transform:translateY(-2px) rotate(-3deg)}
 .portrait:active img{transform:scale(.95,.9)}
-.bubble{position:absolute;bottom:calc(100% + 14px);right:0;width:136px;padding:8px 10px 9px;border-radius:21px;
+.bubble{position:absolute;bottom:calc(100% + 14px);right:0;width:150px;padding:7px 9px 6px;pointer-events:auto;border-radius:21px;
  background:linear-gradient(145deg,#fff 15%,#f4f0ff 88%);border:1.5px solid #c0b4ed;
  box-shadow:0 4px 16px #130f3929,0 0 0 1px #261b4829;text-align:center}
 .left .bubble{right:auto;left:0}
@@ -23,16 +23,32 @@ img{display:block;width:100%;height:100%;object-fit:contain;object-position:cent
 .bubble:before{bottom:-9px;left:57%;width:10px;height:7px;transform:rotate(-14deg)}
 .bubble:after{bottom:-16px;left:52%;width:5px;height:4px}
 .left .bubble:before{left:34%}.left .bubble:after{left:43%}
+.bubble button:hover,.quota-detail button:hover{background:#8970c91a}
+.bubble button{border-radius:8px;outline-offset:0}
+.refresh{position:absolute;top:4px;right:6px;width:22px;height:22px;font-size:15px;line-height:20px;color:#7153b7}
+.refresh:active{transform:rotate(60deg)}
 .heading{display:flex;align-items:center;gap:5px;justify-content:center;font-size:11px;color:#69559d;font-weight:650}
 .heading:before{content:"";display:block;height:6px;width:6px;border-radius:50%;background:#9374da;box-shadow:0 0 0 2px #e5defa}
 [data-wait] .heading:before{background:#d69539;box-shadow:0 0 0 2px #faecd5}
 .numbers{display:grid;grid-template-columns:1fr 1fr;margin:6px -4px 5px}
-.value{font-size:10.5px;color:#776c91}
+.value{padding:2px 4px 4px;font-size:10.5px;color:#776c91}
 .value+.value{border-left:1px solid #dfd9ef}
 strong{display:block;font-size:17px;letter-spacing:-.4px;font-weight:740;line-height:1.15;color:#59438e;margin-bottom:2px}
 strong[data-small]{font-size:13px;line-height:19.5px}
 strong[data-low]{color:#ae5227}
-.today{padding-top:5px;border-top:1px solid #dfd9ef;font-size:11px;color:#6c5b8e;white-space:nowrap}
+.allow-track{display:block;height:4px;border-radius:9px;background:#ded8ef;margin:4px 5px 0;overflow:hidden}
+.allow-track i{display:block;height:100%;border-radius:9px;background:#8867d3}
+[data-level=low] i{background:#d48a22}
+[data-level=urgent] i{background:#d34f67}
+[data-level=urgent] strong{color:#b03150}
+.quota-detail .quota-block{padding:7px 8px;margin-top:6px;border-radius:9px;background:#ece7fa66}
+.quota-detail .quota-block[data-selected]{background:#eae2ff;box-shadow:inset 0 0 0 1px #cebef6}
+.quota-detail .quota-block b{color:#60419b}
+.quota-detail .quota-block small{display:block;color:#6c6080;font-size:10.5px;line-height:15px}
+.quota-detail .clock{margin:4px 0 2px;font-size:12px;font-weight:600}
+.quota-detail button{border-radius:6px;padding:1px 7px;font-size:16px;color:#665184}
+.quota-detail .missing-help{margin:7px 0 0;color:#65459b;line-height:17px}
+.today{width:100%;text-align:center;padding:5px 0 2px;border-top:1px solid #dfd9ef;font-size:11px;color:#6c5b8e;white-space:nowrap}
 .today b{font-size:12px;font-weight:680;color:#574788}
 .size{position:absolute;right:-3px;top:1px;border-radius:9px;width:21px;height:21px;font-size:14px;
  text-align:center;color:#f2ecff;background:#63548a;opacity:0;pointer-events:none;box-shadow:0 1px 4px #08172844}
@@ -44,12 +60,12 @@ strong[data-low]{color:#ae5227}
 function xiQuotaRows(limits,now){
   // Do not label a different period as a 5-hour or 7-day allowance.
   return [300,10080].map(minutes=>{
-    const r=limits?.find(x=>x[1]===minutes);
+    const r=limits?.find(x=>x?.[1]===minutes);
     if(!r||!Number.isFinite(r[2])||!Number.isFinite(Date.parse(r[0])))return null;
-    const reset=Number.isFinite(r[3])?r[3]*1000:null;
-    const stale=reset?reset<=now:now-Date.parse(r[0])>minutes*60000;
+    const reset=Number.isFinite(r[3])&&r[3]>0?r[3]*1000:null;
+    const stale=reset?reset<=now:now-Date.parse(r[0])>=minutes*60000;
     const n=Math.max(0,Math.min(100,100-r[2]));
-    return {left:stale?null:Number(n.toFixed(1)),reset,at:Date.parse(r[0])};
+    return {left:stale?null:Number(n.toFixed(1)),precise:stale?null:Number(n.toFixed(4)),reset,at:Date.parse(r[0])};
   });
 }
 function xiCompanion(ctx,container,refresh){
@@ -81,28 +97,54 @@ function xiCompanion(ctx,container,refresh){
   face.title='小白龙 · 单击收起或展开 · 拖到两侧吸附 · 右键复位';
   const photo=el('img','','',face);
   photo.alt='';photo.draggable=false;photo.decoding='async';
-  const bubble=button('bubble','Codex 剩余额度和今日用量');
-  el('div','heading','Codex 剩余',bubble);
+  const bubble=el('div','bubble','',dock);
+  bubble.setAttribute('role','group');
+  el('div','heading','Codex 剩余额度',bubble);
+  const reload=el('button','refresh','↻',bubble);
+  reload.type='button';reload.title='刷新本机快照与今日用量';reload.setAttribute('aria-label',reload.title);
   const numbers=el('div','numbers','',bubble);
   const labels=['5 小时','每周'];
-  const amounts=labels.map(label=>{
-    const cell=el('div','value','',numbers);
+  const amounts=labels.map((label,index)=>{
+    const cell=el('button','value','',numbers);
+    cell.type='button';cell.onclick=()=>showQuota(index);
     const amount=el('strong','','—',cell);
-    el('span','',label,cell);return amount;
+    el('span','',label,cell);
+    el('i','','',el('span','allow-track','',cell));
+    return amount;
   });
-  const daily=el('div','today','',bubble);
+  const daily=el('button','today','',bubble);
+  daily.type='button';daily.setAttribute('aria-haspopup','dialog');
   el('span','','今日 ',daily);
   const today=el('b','','—',daily);
-  el('span','',' tok',daily);
+  el('span','',' Token  ›',daily);
   const size=button('size','小白龙设置、用量和更新日志');
   size.textContent='⚙︎';size.title='小白龙设置、检查更新和更新日志';
   const motion=xiDragon(ctx,dock,face,photo,button,check);
-  const controls=xiControls(ctx,dock,size,options,layout,save);
-  const assist=xiAssistant(ctx,dock,motion,controls,layout);
+  const quota=el('section','quota-detail','',dock);
+  quota.hidden=true;quota.setAttribute('aria-label','额度详情');
+  const heading=el('div','widgetrow','',quota);
+  el('h4','','✦  额度详情',heading);
+  const hide=el('button','','×',heading);
+  hide.type='button';hide.setAttribute('aria-label','关闭额度详情');
+  const blocks=labels.map(label=>{
+    const block=el('div','quota-block','',quota);
+    const top=el('div','widgetrow','',block);
+    el('span','',label,top);
+    return {block,left:el('b','','',top),clock:el('div','clock','',block),
+      reset:el('small','','',block),at:el('small','','',block)};
+  });
+  const hint=el('div','missing-help','请启用或更新「用量统计」插件，查看今日明细。',quota);
+  let ticker=null,trigger=null,quotaThread;
+  function blocked(){
+    if(!quota.hidden)return true;
+    try{return !!ctx.get?.('xiningUsageDetailsV1')?.isOpen?.()}catch{return false}
+  }
+  const controls=xiControls(ctx,dock,size,options,layout,save,blocked);
+  const assist=xiAssistant(ctx,dock,motion,controls,layout,blocked);
   let limits=[],todayTokens=null,date='',received=0,source=null,anchor=null,drag=null,nextCheck=0,
     disposed=false,verified=false,frame=0,showing=false,clickAfterDrag=false,lastRequest=0;
   function stamp(ms){
-    return new Date(ms).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+    return new Date(ms).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
   }
   function render(){
     const now=Date.now(), rows=xiQuotaRows(limits,now);
@@ -117,6 +159,10 @@ function xiCompanion(ctx,container,refresh){
       if(node.textContent!==label)node.textContent=label;
       node.toggleAttribute('data-small',label.length>4||label==='待更新');
       node.toggleAttribute('data-low',n!=null&&n<=20);
+      const cell=node.parentElement;
+      cell.dataset.level=n==null?'missing':n<=10?'urgent':n<=20?'low':'normal';
+      cell.querySelector('i').style.width=(n||0)+'%';
+      cell.title=labels[i]+'剩余 '+(r?.precise!=null?r.precise+'%':label)+(r?.reset?' · '+stamp(r.reset)+' 重置':'')+(r?' · 快照 '+stamp(r.at):'')+' · 点击查看详情';
       details.push(labels[i]+'剩余 '+label+(r?.reset?' · '+stamp(r.reset)+' 重置':''));
     });
     const latest=rows.find(Boolean);
@@ -128,7 +174,9 @@ function xiCompanion(ctx,container,refresh){
     details.push('本机今日 '+exact(n)+' Token'+(n!=null?' · '+stamp(received)+' 汇总':''));
     const wait=stale||rows.some(r=>r?.left==null);
     bubble.toggleAttribute('data-wait',wait);
-    details.push('单击气泡刷新本机记录');
+    daily.title=details.at(-1)+' · 点击查看今日明细';
+    details.push('点击额度查看详情，点击 ↻ 刷新');
+    if(!quota.hidden)paintQuota(rows,now);
     bubble.title=details.join('\n');bubble.setAttribute('aria-label',details.join('，'));
   }
   function update(data){
@@ -156,17 +204,19 @@ function xiCompanion(ctx,container,refresh){
     const w=window.innerWidth||globalThis.innerWidth,h=window.innerHeight||globalThis.innerHeight;
     const rect=anchor?.getBoundingClientRect?.();
     if(!rect||rect.width<=0||rect.height<=0||!anchor?.isConnected||w<192||h<155){
+      if(!quota.hidden)hideQuota(false);
       showing=false;host.hidden=true;motion.show(false);return;
     }
     const left=options.side==='left',margin=12;
     const gap=left?rect.left:w-rect.right;
-    const panel=controls.panel()||(assist.visible()?'alert':'');
+    if(controls.panel()&&!quota.hidden)hideQuota(false);
+    const panel=controls.panel()||(!quota.hidden?'quota':assist.visible()?'alert':'');
     if(panel!=='alert')dock.querySelector('.assist-alert').hidden=true;
     let pet=clamp(options.size,56,Math.min(240,h-74,w-28));
     let bottom=h-5;
     // Keep the send button accessible even with a narrow chat or an open side panel.
     const reading=panel==='history'||panel==='update';
-    const panelWidth=reading?336:panel==='size'?264:panel?220:options.collapsed?0:136;
+    const panelWidth=reading?336:panel==='size'?264:panel?220:options.collapsed?0:150;
     if(gap<Math.max(pet,panelWidth)+margin+4 && rect.bottom>h-300){
       const top=anchor.closest('[data-codex-composer-root]')?.getBoundingClientRect?.().top;
       bottom=Math.max(106,Math.min(bottom,top>50?top-9:rect.top-144));
@@ -177,7 +227,7 @@ function xiCompanion(ctx,container,refresh){
       bottom=Math.min(bottom,Math.max(60,card.top-8));
     }
     const clearance=reading?Math.min(424,Math.max(180,bottom-pet)):
-      panel==='size'?364:panel?215:45;
+      panel==='size'?364:panel==='quota'?(hint.hidden?279:315):panel?215:45;
     if(panel)bottom=Math.min(h-5,Math.max(bottom,clearance+56));
     pet=Math.min(pet,Math.max(56,bottom-clearance));
     const expanded=!panel&&!options.collapsed&&bottom>=pet+161;
@@ -249,6 +299,7 @@ function xiCompanion(ctx,container,refresh){
     }
     resize?.disconnect();
     anchor=node;
+    if(!quota.hidden)hideQuota(false);
     if(!node){showing=false;host.hidden=true;motion.show(false);drag=null;dock.classList.remove('dragging');return}
     resize?.observe(node);
     const composer=node.closest('[data-codex-composer-root]');
@@ -258,10 +309,11 @@ function xiCompanion(ctx,container,refresh){
   function change(patch){
     Object.assign(options,patch);save();layout();
   }
-  const reset=()=>{assist.unpin();controls.close();change({side:'right',size:110,collapsed:false,y:1})};
+  const reset=()=>{hideQuota(false);assist.unpin();controls.close();change({side:'right',size:110,collapsed:false,y:1})};
   face.oncontextmenu=e=>{e.preventDefault();reset()};
   face.onclick=e=>{
     if(clickAfterDrag&&e.detail){clickAfterDrag=false;return}
+    if(!quota.hidden){hideQuota();return}
     if(controls.panel()){controls.close();return}
     if(assist.visible()){assist.dismiss();return}
     if(e.detail&&assist.prefs.interact)motion.react?.('poke');
@@ -309,7 +361,54 @@ function xiCompanion(ctx,container,refresh){
   }
   face.onpointerup=e=>finish(e,true);
   face.onpointercancel=face.onlostpointercapture=e=>finish(e,false);
-  bubble.onclick=()=>{
+  function paintQuota(rows,now){
+    rows.forEach((r,i)=>{
+      const b=blocks[i];
+      b.left.textContent=r?.left!=null?r.left+'%':'—';
+      b.at.textContent=r?'快照 '+stamp(r.at):'暂无本机额度记录';
+      b.reset.textContent=r?.reset?'重置 '+stamp(r.reset):'未记录重置时间';
+      if(!r||r.left==null){b.clock.textContent=r?'等待新快照':'暂无快照';return}
+      if(!r.reset){b.clock.textContent='暂无倒计时';return}
+      const s=Math.ceil((r.reset-now)/1000),days=Math.floor(s/86400);
+      const time=[Math.floor(s/3600)%24,Math.floor(s/60)%60,s%60].map(x=>String(x).padStart(2,'0')).join(':');
+      b.clock.textContent='距重置 '+(days?days+' 天 ':'')+time;
+    });
+  }
+  function stopClock(){clearInterval(ticker);ticker=null}
+  function startClock(){
+    stopClock();
+    if(!quota.hidden&&!document.hidden)ticker=setInterval(()=>{
+      if(disposed||quota.hidden||document.hidden||host.hidden||!host.isConnected){stopClock();return}
+      const now=Date.now();
+      if(now>=nextCheck)render();else paintQuota(xiQuotaRows(limits,now),now);
+    },1000);
+  }
+  function hideQuota(restore=true){
+    stopClock();quota.hidden=true;
+    if(restore){layout();trigger?.focus?.({preventScroll:true})}
+  }
+  function showQuota(index){
+    trigger=index<0?daily:amounts[index].parentElement;
+    hint.hidden=index>=0;
+    blocks.forEach(({block},i)=>block.toggleAttribute('data-selected',i===index));
+    quota.hidden=false;render();layout();quota.scrollTop=0;startClock();
+    hide.focus?.({preventScroll:true});
+    if(typeof requestAnimationFrame==='function')requestAnimationFrame(()=>requestAnimationFrame(()=>{
+      if(disposed||quota.hidden||document.hidden||!quota.isConnected||host.hidden)return;
+      const b=quota.getBoundingClientRect();
+      if(b.width&&b.height&&b.left>=0&&b.top>=0&&b.right<=innerWidth+1&&b.bottom<=innerHeight+1)
+        ctx.backend?.call('rendered',{view:'quota-detail',width:Math.round(b.width),height:Math.round(b.height)}).catch(()=>{});
+    }));
+  }
+  hide.onclick=()=>hideQuota();
+  dock.addEventListener('keydown',e=>{
+    if(!quota.hidden&&e.key==='Escape'){e.preventDefault();e.stopPropagation();hideQuota()}
+  },true);
+  daily.onclick=()=>{
+    try{if(ctx.get?.('xiningUsageDetailsV1')?.openToday?.())return}catch{}
+    showQuota(-1);
+  };
+  reload.onclick=()=>{
     if(Date.now()-lastRequest<1200)return;
     lastRequest=Date.now();render();refresh();
   };
@@ -320,13 +419,15 @@ function xiCompanion(ctx,container,refresh){
   const url=ctx.asset?.('assets/companion.webp');
   if(url)photo.src=url;else photo.onerror();
   window.addEventListener('resize',later);
-  const wake=()=>{if(!document.hidden){render();later()}};
+  const wake=()=>{if(document.hidden)stopClock();else{render();later();startClock()}};
   document.addEventListener('visibilitychange',wake);
   return {follow,update,inherit,assist,track(id,data,waiting){
+    if(!quota.hidden&&quotaThread!==id){hideQuota(false);layout()}
+    quotaThread=id;
     const transition=motion.sync(id,data,waiting);
     controls.sync(id,data,transition);assist.track(id,data,waiting,transition);
   },dispose(){
-    disposed=true;resize?.disconnect();assist.dispose();motion.dispose();controls.dispose();
+    disposed=true;stopClock();resize?.disconnect();assist.dispose();motion.dispose();controls.dispose();
     if(frame&&typeof cancelAnimationFrame==='function')cancelAnimationFrame(frame);
     window.removeEventListener('resize',later);
     document.removeEventListener('visibilitychange',wake);

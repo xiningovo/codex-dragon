@@ -26,7 +26,7 @@ function xiAllowance(rows,seen,now){
  });
  return alerts;
 }
-function xiAssistant(ctx,dock,motion,controls,layout){
+function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
  const fields=dock.querySelector('.settings-fields');
  const memory=new Map();
  const load=(k,f)=>{try{return ctx.storage?.get(k)??memory.get(k)??f}catch{return memory.get(k)??f}};
@@ -105,6 +105,7 @@ function xiAssistant(ctx,dock,motion,controls,layout){
  }
  let nextTime=0;
  function say(key){
+   if(blocked())return;
    if(!prefs.voice||!ctx.backend?.call||!front()||Date.now()-lastSpeak<3800)return;
    lastSpeak=Date.now();
    ctx.backend.call('speak',{key},{timeout:8000}).then(ok=>{if(!ok)greeting.textContent='本机语音暂不可用'}).catch(()=>{});
@@ -145,6 +146,7 @@ function xiAssistant(ctx,dock,motion,controls,layout){
    if(+prefs.rest&&now-start>=prefs.rest*60000){
      start=now;enqueue('rest','休息一下吧','已连续使用 '+prefs.rest+' 分钟，起来走走、看看远处吧。',null,null,'rest');
    }
+   if(blocked()){box.hidden=true;return}
    if(active){
      if(controls.panel()){box.hidden=true;return}
      if(now>=active.end||active.id===visibleId){dismiss();return}

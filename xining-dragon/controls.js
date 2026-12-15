@@ -1,9 +1,9 @@
 const xiControlsCss=`
-.tools,.recap{position:absolute;bottom:calc(100% + 10px);right:0;width:min(220px,calc(100vw - 28px));
+.tools,.recap,.quota-detail{position:absolute;bottom:calc(100% + 10px);right:0;width:min(220px,calc(100vw - 28px));
  background:linear-gradient(150deg,#fff,#f5f1ff);color:#392f53;border:1px solid #c5b6ef;border-radius:17px;
  padding:11px 13px;box-shadow:0 5px 20px #16093829;pointer-events:auto;text-align:left;font-size:12px;
  -webkit-app-region:no-drag}
-.left .tools,.left .recap{right:auto;left:0}
+.left .tools,.left .recap,.left .quota-detail{right:auto;left:0}
 .widgetrow{display:flex;align-items:center;justify-content:space-between;gap:6px}
 .widgetrow h4{font-size:12px;margin:0;font-weight:650}
 .widgetrow output{font-size:13px;color:#5e449d;font-weight:660;white-space:nowrap}
@@ -32,7 +32,7 @@ const xiControlsCss=`
 .package-notes{margin-top:5px;color:#62537f;font-size:11px;line-height:1.5}
 .package-notes summary{cursor:pointer}
 .package-notes div{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:4px;padding:6px 8px;background:#eee8fb;border-radius:8px}
-.tools,.recap{max-height:var(--panel-room,calc(100vh - 32px));overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.tools,.recap,.quota-detail{max-height:var(--panel-room,calc(100vh - 32px));overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
 .tools .version-link{display:flex;width:100%;align-items:center;justify-content:space-between;gap:6px;margin-top:9px;
  padding:8px 0 0;border-top:1px solid #e3dcf3;font-size:11.5px;color:#695788}
 .tools .version-link b{background:#eae4fc;color:#593a96;border-radius:9px;padding:3px 7px;font-weight:650}
@@ -194,7 +194,7 @@ function xiQuotaDescription(row){
   if(amount===0)return '快照未变';
   return amount.toLocaleString('zh-CN',{maximumFractionDigits:3})+' 个百分点';
 }
-function xiControls(ctx,dock,size,options,layout,save){
+function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false){
   const pane=el('section','tools','',dock);
   pane.hidden=true;pane.setAttribute('aria-label','小白龙设置');
   const fields=el('div','settings-fields','',pane);
@@ -288,7 +288,7 @@ function xiControls(ctx,dock,size,options,layout,save){
       return Array.isArray(saved)?saved:[];
     }catch{return []}
   };
-  const inFront=()=>!closing&&!ctx.disposed&&!document.hidden&&dock.isConnected&&
+  const inFront=()=>!blocked()&&!closing&&!ctx.disposed&&!document.hidden&&dock.isConnected&&
     (!document.hasFocus||document.hasFocus())&&!dock.classList.contains('dragging');
   // Available downloads are separate from the one-time, post-install history.
   let launchDone=false,launchBusy=false,launchAt=0,claim='',waitingForSpace=false,failures=0;
@@ -421,6 +421,10 @@ function xiControls(ctx,dock,size,options,layout,save){
   // Called from the existing composer lifecycle. Do not interrupt settings,
   // a completion notice, another window, or the session that installed the update.
   function checkUpdate(){
+    if(blocked())return;
+    if(pending&&pane.hidden&&notice.hidden&&!closing){
+      display(pending,false);return;
+    }
     pollStartup();
     if(done||busy||!pane.hidden||!notice.hidden||Date.now()<retryAt||!inFront()||
        !ctx.backend?.call||typeof requestAnimationFrame!=='function'||!globalThis.performance?.timeOrigin||
@@ -488,6 +492,7 @@ function xiControls(ctx,dock,size,options,layout,save){
   }
   function display(data,manual){
     if(!data)return;
+    if(!manual&&blocked()){pending=data;return}
     clearTimeout(timer);
     if(!pane.hidden)save();
     pane.hidden=true;pending=null;

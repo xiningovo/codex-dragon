@@ -318,7 +318,7 @@ export default function localUsage({dataDir} = {}) {
       return true;
     },
     async rendered({view,width,height,bubbleWidth,bubbleHeight,quotaRows,hasToday,shownVersion,historyId,releases,scrollable} = {}) {
-      if (!dataDir || !['layout','companion','size','history','recent','finish'].includes(view)
+      if (!dataDir || !['layout','companion','size','history','recent','finish','quota-detail'].includes(view)
           || ![width,height].every(x=>Number.isInteger(x)&&x>0&&x<=32768)) return false;
       const record = {version, at:new Date().toISOString(), view, width, height};
       if(view==='history'){
