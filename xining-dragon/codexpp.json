@@ -1,7 +1,7 @@
 {
   "id": "xining-dragon",
   "name": "小白龙 · 桌宠",
-  "version": "1.17.1",
+  "version": "1.18.0",
   "description": "可换装的页内桌宠。跟随任务切换动作，查看两档额度和重置倒计时，点击今日 Token 打开明细。",
   "engines": {
     "codexpp": ">=2.9.12 <3"

@@ -1,5 +1,5 @@
 """Read stable releases on launch. Install only an explicitly selected version."""
-from http.client import HTTPException
+from http.client import HTTPException, IncompleteRead
 from html.parser import HTMLParser
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
@@ -100,47 +100,173 @@ class ReleaseRedirect(HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def fetch(key, url, limit, *, attempts=4):
+# Only the install lock holder touches these files. No signed URLs, cookies or
+# server-provided paths are persisted. A release's SHA-256 identifies its bytes.
+class PartialZip:
+    def __init__(self, store, key, digest):
+        require(key in REPOS and re.fullmatch(r"[a-f0-9]{64}", digest))
+        folder = store / "downloads"
+        folder.mkdir(exist_ok=True)
+        safe_path(folder)
+        self.digest = digest
+        self.path = folder / f"{key}-{digest}.part"
+        for other in folder.glob(key + "-*.part"):
+            if re.fullmatch(key + r"-[a-f0-9]{64}\.part", other.name) and other != self.path:
+                safe_path(other)
+                other.unlink(missing_ok=True)
+        self.offset = 0
+        if self.path.exists():
+            safe_path(self.path)
+            meta = self.path.stat()
+            require(stat.S_ISREG(meta.st_mode) and meta.st_nlink == 1, "下载缓存路径异常")
+            self.offset = meta.st_size
+            if self.offset > MAX_ZIP:
+                self.clear()
+        elif self.path.is_symlink():
+            raise Problem("下载缓存路径异常")
+
+    def clear(self):
+        self.path.unlink(missing_ok=True)
+        self.offset = 0
+
+    def verified(self):
+        if self.offset:
+            data = self.path.read_bytes()
+            require(len(data) == self.offset <= MAX_ZIP, "下载缓存已改变")
+            if sha(data) == self.digest:
+                return data
+        return None
+
+    def read(self, response, length, deadline, report):
+        resumed = response.status == 206
+        if resumed:
+            span = re.fullmatch(r"bytes ([0-9]{1,9})-([0-9]{1,9})/([0-9]{1,9})",
+                                response.headers.get("Content-Range", ""))
+            require(self.offset and span, "续传范围无效，已停止下载")
+            start, last, total = map(int, span.groups())
+            require(start == self.offset <= last < total <= MAX_ZIP
+                    and (length is None or length == last + 1 - start), "续传范围与下载进度不符")
+            end = last + 1
+        else:
+            # A server ignoring Range returns a new complete response. Never
+            # append it to the old prefix, even when the byte count looks right.
+            require(response.status == 200 and not response.headers.get("Content-Range"))
+            end = total = length
+            self.offset = 0
+
+        label = "断点续传" if resumed else "正在下载"
+        last_notice = 0
+        with self.path.open("ab" if resumed else "wb") as stream:
+            require(stream.tell() == self.offset, "下载缓存已改变")
+            while True:
+                now = time.monotonic()
+                if now >= deadline:
+                    raise TimeoutError()
+                if not last_notice or now - last_notice >= 0.5:
+                    progress = f"{self.offset * 100 // total}%" if total else f"{self.offset // 1024} KB"
+                    report(f"{label} · {progress}")
+                    last_notice = now
+                interrupted = False
+                try:
+                    chunk = response.read1(64 * 1024)
+                except IncompleteRead as exc:
+                    chunk, interrupted = exc.partial, True
+                if not chunk:
+                    break
+                require(self.offset + len(chunk) <= (end or MAX_ZIP), "安装包长度超出限制")
+                stream.write(chunk)
+                self.offset += len(chunk)
+                if interrupted:
+                    break
+        if total and self.offset < total:
+            return None
+        data = self.verified()
+        if data is not None:
+            return data
+        if total is None and self.offset < MAX_ZIP:
+            # A close-delimited response may have ended mid-file.
+            return None
+        self.clear()
+        if resumed:
+            return None  # Discard a corrupt prefix, retry a fresh full download.
+        raise Problem("安装包校验失败，已保留原版")
+
+
+def fetch(key, url, limit, *, attempts=None, partial=None, report=lambda message: None):
     target = urlsplit(url)
     repo = REPOS[key][0]
     require(target.scheme == "https" and not target.query and not target.fragment
             and target.netloc in {"github.com", "raw.githubusercontent.com", "codeload.github.com"}
             and target.path.startswith("/" + repo + "/"))
-    headers = {"User-Agent":"xining-dragon-updater", "Accept-Encoding":"identity"}
-    if "/releases/latest/" in target.path:
-        headers["Cache-Control"] = "no-cache"
+    if partial:
+        require(limit == MAX_ZIP and "/releases/download/" in target.path)
+        cached = partial.verified()
+        if cached is not None:
+            report("已校验本地安装包")
+            return cached, None
     large = limit >= MAX_ZIP
-    deadline = time.monotonic() + (55 if large else 20)
+    attempts = attempts or (6 if large else 4)
+    deadline = time.monotonic() + (120 if large else 20)
     for attempt in range(attempts):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             break
+        headers = {"User-Agent":"xining-dragon-updater", "Accept-Encoding":"identity"}
+        if "/releases/latest/" in target.path or partial:
+            headers["Cache-Control"] = "no-cache"
+        if partial and partial.offset:
+            headers["Range"] = f"bytes={partial.offset}-"
+        # Always resolve a fresh signed URL from the fixed release endpoint.
         redirect = ReleaseRedirect(key)
         opener = build_opener(redirect)
+        delay = min(8, 0.5 * 2 ** attempt)
         try:
             with opener.open(Request(url, headers=headers), timeout=min(remaining, 20 if large else 7)) as response:
-                require(response.status == 200, "GitHub 响应不完整")
                 if "/releases/latest/" in target.path or "/releases/download/" in target.path:
                     require(urlsplit(response.geturl()).netloc in ASSET_HOSTS, "发布附件地址不符")
                 length = response.headers.get("Content-Length")
                 if length is not None:
-                    require(length.isdigit() and 0 < int(length) <= limit, "GitHub 响应大小不符")
-                data = response.read(limit + 1)
-                require(len(data) <= limit, "GitHub 响应超出大小限制")
-                if data and (length is None or len(data) == int(length)):
+                    require(re.fullmatch(r"[0-9]{1,9}", length) and 0 < int(length) <= limit, "GitHub 响应大小不符")
+                    length = int(length)
+                require(response.headers.get("Content-Encoding", "identity").lower() == "identity")
+                if partial:
+                    data = partial.read(response, length, deadline, report)
+                else:
+                    require(response.status == 200, "GitHub 响应不完整")
+                    data = response.read(limit + 1)
+                    require(len(data) <= limit, "GitHub 响应超出大小限制")
+                    if length is not None and len(data) != length:
+                        data = None
+                    if large and data and not zipfile.is_zipfile(io.BytesIO(data)):
+                        data = None
+                if data:
                     return data, redirect.number
         except HTTPError as err:
             err.close()
-            if err.code in (429, 403):
-                raise Problem("GitHub 暂时限制访问，请稍后重试") from None
-            if err.code == 404:
+            if err.code == 416 and partial and partial.offset:
+                partial.clear()
+            elif err.code == 403 and urlsplit(err.geturl()).netloc in ASSET_HOSTS:
+                pass  # Expired asset signature. Retry via the original public URL.
+            elif err.code == 404:
                 raise Problem("未找到公开的正式版或安装包") from None
-            if err.code not in (408, 500, 502, 503, 504):
+            elif err.code not in (408, 429, 500, 502, 503, 504):
                 raise Problem("GitHub 暂时无法访问，请稍后重试") from None
-        except (OSError, HTTPException):
-            pass
-        if attempt + 1 < attempts:
-            time.sleep(0.4 * (2 ** attempt))
+            retry_after = err.headers.get("Retry-After")
+            if retry_after or err.code == 429:
+                if not re.fullmatch(r"[0-9]{1,4}", retry_after or "") or int(retry_after) >= deadline - time.monotonic():
+                    raise Problem("GitHub 暂时限制访问，请稍后重试") from None
+                delay = max(delay, int(retry_after))
+        except (OSError, HTTPException) as exc:
+            if isinstance(exc, (PermissionError, FileNotFoundError, IsADirectoryError)) or getattr(exc, "errno", None) == 28:
+                raise Problem("无法写入下载缓存，请检查磁盘空间和权限") from exc
+        if attempt + 1 >= attempts or time.monotonic() + delay >= deadline:
+            break
+        if large:
+            label = "自动续传" if partial and partial.offset else ("自动重试" if partial else "源码包重试")
+            report(f"{label} · 第 {attempt + 1}/{attempts - 1} 次")
+        time.sleep(delay)
+    if partial and partial.offset:
+        raise Problem("下载中断，已保留进度。再次更新时会继续下载")
     raise Problem("GitHub 连接中断或超时，请稍后重试")
 
 
@@ -202,12 +328,12 @@ def verify_identity(key, number):
             "无法确认发布仓库身份，已停止更新")
 
 
-def tree(key, number):
+def tree(key, number, report=lambda message: None):
     # Compare against GitHub's independent, tagged source archive. Read in
     # memory only. Neither the source ZIP nor the installer is extracted here.
     version(number)
     repo = REPOS[key][0]
-    data, _ = fetch(key, f"https://codeload.github.com/{repo}/zip/refs/tags/v{number}", MAX_ZIP)
+    data, _ = fetch(key, f"https://codeload.github.com/{repo}/zip/refs/tags/v{number}", MAX_ZIP, report=report)
     prefix = f"{repo.split('/')[1]}-{number}/"
     files = {}
     with zipfile.ZipFile(io.BytesIO(data)) as z:
@@ -265,13 +391,13 @@ def unpack(data, key, number, expected):
     return files
 
 
-def download(key, info):
+def download(key, info, partial, report):
     name, number = info["name"], info["version"]
     verify_identity(key, number)
-    remote = tree(key, number)
+    remote = tree(key, number, report)
     require(remote.get(SUMS) == sha(info["sums"]), "校验文件与版本标签不符")
     base = f"https://github.com/{REPOS[key][0]}/releases/download/v{number}/"
-    data, _ = fetch(key, base + name, MAX_ZIP)
+    data, _ = fetch(key, base + name, MAX_ZIP, partial=partial, report=report)
     require(sha(data) == info["digest"], "下载的附件校验失败，已保留原版")
     return unpack(data, key, number, sources(remote, key))
 
@@ -330,10 +456,10 @@ def install(root, key, target, digest, store, manager, progress):
     return install_many(root, {key:(target,digest)}, store, manager, progress)[key]
 
 
-def install_many(root, selected, store, manager, progress):
+def install_many(root, selected, store, manager, progress, *, notify=None):
     require(selected and selected.keys() <= REPOS.keys())
     require(manager.is_file() and sha(manager.read_bytes()) == MANAGER_HASH, "Codex++ 版本已变化，需先核对兼容性")
-    plans, originals = [], {}
+    plans, originals, downloads = [], {}, []
     with tempfile.TemporaryDirectory(dir=store) as tmp:
         backup = store / "backups"
         backup.mkdir(exist_ok=True)
@@ -346,9 +472,14 @@ def install_many(root, selected, store, manager, progress):
             progress("downloading")
             work = Path(tmp) / key
             work.mkdir()
-            files = download(key, info)
+            partial = PartialZip(store, key, digest)
+            downloads.append(partial)
+            def report(message):
+                if notify:
+                    notify(key, message)
+            files = download(key, info, partial, report)
             progress("verifying")
-            originals[key] = current, sources(tree(key, current), key)
+            originals[key] = current, sources(tree(key, current, report), key)
             folder = root / ("xining-" + key)
             staged = work / "staged"
             for name, data in files.items():
@@ -363,6 +494,11 @@ def install_many(root, selected, store, manager, progress):
             unchanged(root / ("xining-" + key), previous)
         progress("installing")
         swap(plans, lambda:reload_plugins(manager, list(selected)))
+    for partial in downloads:
+        try:
+            partial.clear()
+        except OSError:
+            pass  # A successful installation must not fail because cleanup was blocked.
     return {k:dict(state="installed", current=v, version=v) for k,(v,_) in selected.items()}
 
 
@@ -405,9 +541,16 @@ def main():
         def progress(stage):
             for k,(v,_) in selected.items():
                 record(k, dict(state=stage, version=v))
+        def notify(k, message):
+            row = dict(state="downloading", version=selected[k][0], message=message)
+            try:
+                record(k, row)
+            except OSError:
+                # A locked status file must not interrupt an active transfer.
+                emit(dict(row, key=k))
         try:
             progress("preparing")
-            result = install_many(root, selected, store, manager, progress)
+            result = install_many(root, selected, store, manager, progress, notify=notify)
         except Exception as error:
             result = {k:dict(state="error", message=reason(error)) for k in keys}
         for k in keys:

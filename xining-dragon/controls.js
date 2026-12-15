@@ -135,7 +135,7 @@ function xiOnline(ctx,fields,links,btn,visible){
       const statuses={current:'✓ 已是最新版本',available:'发现新版 v'+item.version,
         absent:'用量统计未安装',ahead:'本地版本较新',installed:'✓ 已更新至 v'+item.version,
         error:item.message||'检查失败，请重试'};
-      message.textContent=phases[state]||statuses[state]||'codex-'+key;
+      message.textContent=state==='downloading'&&item.message?item.message:phases[state]||statuses[state]||'codex-'+key;
       message.title='xiningovo/codex-'+key;
       action.disabled=working;
       action.hidden=!!phases[state]||state==='absent';
