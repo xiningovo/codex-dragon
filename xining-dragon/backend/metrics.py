@@ -100,11 +100,11 @@ def rows_from(path):
 
 @lru_cache(180)
 def parse(path,size,mtime):
-    days=defaultdict(Counter);last=[0]*4;model=None;limits=None;activity=[]
+    days=defaultdict(Counter);last=[0]*4;model=None;limits=None;activity=[];start=None
     with rows_from(path) as f:
         for row in f:
             head=row[:256]
-            if not any(x in head for x in (b'"token_count"',b'"user_message"',b'"agent_message"',b'"turn_context"')):continue
+            if not any(x in head for x in (b'"token_count"',b'"user_message"',b'"agent_message"',b'"turn_context"',b'"task_started"',b'"task_complete"')):continue
             try:
                 e=json.loads(row);p=e['payload']
                 if e['type']=='turn_context':
@@ -112,16 +112,30 @@ def parse(path,size,mtime):
                 if e['type']!='event_msg':continue
                 moment=datetime.fromisoformat(e['timestamp']).astimezone()
                 d=moment.date()
+                if p['type']=='task_started':start=moment.timestamp();continue
+                if p['type']=='task_complete':
+                    end=moment.timestamp()
+                    if start is not None and 0<=end-start<7*86400:activity.append((start,end))
+                    start=None;continue
                 if p['type'] in ('user_message','agent_message'):
                     days[d,model]['msg']+=1;continue
                 if p['type']!='token_count':continue
-                if p.get('rate_limits'):limits=(e['timestamp'],p['rate_limits'])
+                rate=p.get('rate_limits')
+                # Unrelated service events may carry two empty windows.
+                if isinstance(rate,dict) and rate.get('limit_id') in (None,'codex'):
+                    valid={}
+                    for slot in ('primary','secondary'):
+                        window=rate.get(slot)
+                        if not isinstance(window,dict):continue
+                        used=window.get('used_percent')
+                        if window.get('window_minutes') in (300,10080) and isinstance(used,(float,int)) and 0<=used<=100:
+                            valid[slot]=window
+                    if valid:limits=(e['timestamp'],valid)
                 info=p.get('info')
                 if not info:continue
                 a=info['total_token_usage']
                 vals=[a.get(i,0) or 0 for i in ('total_tokens','input_tokens','cached_input_tokens','output_tokens')]
                 if vals[0]>last[0]:
-                    activity.append((int(moment.timestamp()),vals[0]-last[0]))
                     c=days[d,model]
                     for key,v,b in zip(('tok','in','hit','out'),vals,last):c[key]+=max(0,v-b)
                     if a.get('cached_input_tokens') is not None:

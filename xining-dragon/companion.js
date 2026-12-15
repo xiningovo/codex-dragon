@@ -72,7 +72,7 @@ function xiCompanion(ctx,container,refresh){
   host.setAttribute('data-codex-plus-ext','xining-dragon');
   host.style.setProperty('pointer-events','none','important');host.hidden=true;
   const root=host.attachShadow({mode:'open'});
-  el('style','',xiCompanionCSS+xiDragonCss+xiControlsCss,root);
+  el('style','',xiCompanionCSS+xiDragonCss+xiControlsCss+xiAssistCss,root);
   const dock=el('div','dock','',root);
   const button=(name,label)=>{
     const b=el('button',name,'',dock);b.type='button';b.setAttribute('aria-label',label);return b;
@@ -98,6 +98,7 @@ function xiCompanion(ctx,container,refresh){
   size.textContent='⚙︎';size.title='小白龙设置、检查更新和更新日志';
   const motion=xiDragon(ctx,dock,face,photo,button,check);
   const controls=xiControls(ctx,dock,size,options,layout,save);
+  const assist=xiAssistant(ctx,dock,motion,controls,layout);
   let limits=[],todayTokens=null,date='',received=0,source=null,anchor=null,drag=null,nextCheck=0,
     disposed=false,verified=false,frame=0,showing=false,clickAfterDrag=false,lastRequest=0;
   function stamp(ms){
@@ -107,6 +108,7 @@ function xiCompanion(ctx,container,refresh){
     const now=Date.now(), rows=xiQuotaRows(limits,now);
     const midnight=new Date(now);midnight.setHours(24,0,0,0);
     nextCheck=Math.min(now+91000,midnight.getTime(),...rows.map(r=>r?.reset).filter(n=>n>now));
+    assist.quota(rows);
     const details=['Codex 本机额度快照'];
     rows.forEach((r,i)=>{
       const n=r?.left;
@@ -148,7 +150,8 @@ function xiCompanion(ctx,container,refresh){
     }
     const left=options.side==='left',margin=12;
     const gap=left?rect.left:w-rect.right;
-    const panel=controls.panel();
+    const panel=controls.panel()||(assist.visible()?'alert':'');
+    if(panel!=='alert')dock.querySelector('.assist-alert').hidden=true;
     let pet=clamp(options.size,56,Math.min(240,h-74,w-28));
     let bottom=h-5;
     // Keep the send button accessible even with a narrow chat or an open side panel.
@@ -164,12 +167,18 @@ function xiCompanion(ctx,container,refresh){
     pet=Math.min(pet,Math.max(56,bottom-clearance));
     const expanded=!panel&&!options.collapsed&&bottom>=pet+161;
     const min=Math.min(bottom-pet,expanded?159:clearance),max=bottom-pet;
+    const edge=assist.prefs.edge&&!panel&&rect.top>pet+175;
     bounds={min,max,pet,w,margin};
-    const y=Math.round(min+options.y*(max-min));
+    const y=edge?Math.round(rect.top-pet+3):Math.round(min+options.y*(max-min));
     dock.style.setProperty('--pet',pet+'px');
     dock.style.setProperty('--panel-room',Math.max(68,y-42)+'px');
     dock.style.left=left?margin+'px':'auto';
     dock.style.right=left?'auto':margin+'px';
+    if(edge){
+      dock.style.left=clamp(left?rect.left+10:rect.right-pet-10,margin,w-pet-margin)+'px';dock.style.right='auto';
+    }
+    dock.classList.toggle('perched',edge);
+    motion.perch?.(edge);
     dock.style.top=y+'px';
     dock.style.bottom='auto';
     dock.classList.toggle('left',left);
@@ -211,7 +220,16 @@ function xiCompanion(ctx,container,refresh){
   const resize=typeof ResizeObserver==='function'?new ResizeObserver(later):null;
   function follow(node){
     if(node&&Date.now()>=nextCheck)render();
-    if(node===anchor){if(showing&&!drag)controls.checkUpdate();return}
+    if(node===anchor){
+      if(showing&&!drag){
+        controls.checkUpdate();assist.tick();
+        if(assist.prefs.edge&&dock.classList.contains('perched')){
+          const r=anchor.getBoundingClientRect();
+          if(Math.abs(r.top-bounds.pet+3-parseFloat(dock.style.top))>1)later();
+        }
+      }
+      return
+    }
     resize?.disconnect();
     anchor=node;
     if(!node){showing=false;host.hidden=true;motion.show(false);drag=null;dock.classList.remove('dragging');return}
@@ -223,11 +241,13 @@ function xiCompanion(ctx,container,refresh){
   function change(patch){
     Object.assign(options,patch);save();layout();
   }
-  const reset=()=>{controls.close();change({side:'right',size:110,collapsed:false,y:1})};
+  const reset=()=>{assist.unpin();controls.close();change({side:'right',size:110,collapsed:false,y:1})};
   face.oncontextmenu=e=>{e.preventDefault();reset()};
   face.onclick=e=>{
     if(clickAfterDrag&&e.detail){clickAfterDrag=false;return}
     if(controls.panel()){controls.close();return}
+    if(assist.visible()){assist.dismiss();return}
+    if(e.detail&&assist.prefs.interact)motion.react?.('poke');
     change({collapsed:!options.collapsed});
   };
   face.onkeydown=e=>{
@@ -247,10 +267,15 @@ function xiCompanion(ctx,container,refresh){
     drag={id:e.pointerId,x:e.clientX,y:e.clientY,left:box.left,top:box.top};
   };
   face.onpointermove=e=>{
+    if(!drag&&assist.prefs.interact&&e.buttons===0){
+      const r=face.getBoundingClientRect();
+      if(e.clientY-r.top<r.height*.4&&Math.abs(e.movementX)>1)motion.react?.('pat');
+    }
     if(!drag||e.pointerId!==drag.id)return;
     const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
     if(!clickAfterDrag&&Math.hypot(dx,dy)<5)return;
     const {min,max,w,pet}=bounds;
+    if(!clickAfterDrag&&assist.prefs.interact)motion.react?.('carry');
     clickAfterDrag=true;
     dock.classList.add('dragging');
     dock.style.right='auto';
@@ -262,7 +287,7 @@ function xiCompanion(ctx,container,refresh){
     const {w,min,max}=bounds;
     const y=clamp((drag.top+e.clientY-drag.y-min)/Math.max(1,max-min),0,1);
     drag=null;dock.classList.remove('dragging');
-    if(commit&&clickAfterDrag)change({side:e.clientX<w/2?'left':'right',y});
+    if(commit&&clickAfterDrag){assist.unpin();change({side:e.clientX<w/2?'left':'right',y})}
     else layout();
   }
   face.onpointerup=e=>finish(e,true);
@@ -280,10 +305,11 @@ function xiCompanion(ctx,container,refresh){
   window.addEventListener('resize',later);
   const wake=()=>{if(!document.hidden){render();later()}};
   document.addEventListener('visibilitychange',wake);
-  return {follow,update,inherit,track(id,data,waiting){
-    controls.sync(id,data,motion.sync(id,data,waiting));
+  return {follow,update,inherit,assist,track(id,data,waiting){
+    const transition=motion.sync(id,data,waiting);
+    controls.sync(id,data,transition);assist.track(id,data,waiting,transition);
   },dispose(){
-    disposed=true;resize?.disconnect();motion.dispose();controls.dispose();
+    disposed=true;resize?.disconnect();assist.dispose();motion.dispose();controls.dispose();
     if(frame&&typeof cancelAnimationFrame==='function')cancelAnimationFrame(frame);
     window.removeEventListener('resize',later);
     document.removeEventListener('visibilitychange',wake);

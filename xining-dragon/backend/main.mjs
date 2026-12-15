@@ -202,7 +202,7 @@ function createReader() {
     });
     return proc;
   }
-  return async function read({id = '', home = false} = {}) {
+  return async function read({id = '', home = false, monitor=null} = {}) {
       if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{0,100}$/.test(id) || queue.length >= 6)
         throw new Error('无效的用量请求');
       clearTimeout(idle);
@@ -210,7 +210,7 @@ function createReader() {
       return new Promise((resolve,reject) => {
         const timer = setTimeout(() => {end(proc); proc.kill();}, 16000);
         queue.push({resolve,reject,timer});
-        proc.stdin.write(JSON.stringify({id,home:!!home && !id})+'\n');
+        proc.stdin.write(JSON.stringify({id,home:!!home && !id,monitor})+'\n');
       });
   };
 }
@@ -276,13 +276,35 @@ function updates(dataDir,{action,release,openedAt,ticket,width,height,seen=[]}={
   return {state:'seen'};
 }
 
+// Fixed phrases only. No conversation text or user input goes to speech.
+const speech=Object.freeze({recovered:'额度恢复啦！',hello:'你好呀，我是小白龙。',waiting:'有任务在等你确认哦。',low:'额度快用完啦。',
+  complete:'任务完成啦！',interrupted:'任务已经停止。',rest:'休息一下，喝口水吧。'});
+let speaking=false;
+function speak({key}={}){
+  if(!Object.hasOwn(speech,key)||speaking||process.platform!=='win32')return false;
+  const script="$ErrorActionPreference='Stop';Add-Type -AssemblyName System.Speech;"+
+    "$v=New-Object System.Speech.Synthesis.SpeechSynthesizer;try{"+
+    "$v.SelectVoiceByHints([System.Speech.Synthesis.VoiceGender]::Female,[System.Speech.Synthesis.VoiceAge]::Adult,0,[cultureinfo]'zh-CN');"+
+    "$v.Volume=65;$v.Rate=1;$v.Speak('"+speech[key]+"')}finally{$v.Dispose()}";
+  return new Promise(resolve=>{
+    const ps=join(process.env.SYSTEMROOT,'System32','WindowsPowerShell','v1.0','powershell.exe');
+    const p=spawn(ps,['-NoProfile','-NonInteractive','-Command',script],{windowsHide:true,stdio:'ignore',shell:false,timeout:7500});
+    speaking=true;
+    p.on('error',()=>resolve(false));
+    p.on('close',code=>{speaking=false;resolve(code===0)});
+  });
+}
 export default function localUsage({dataDir} = {}) {
   const readSummary = createReader(), readBar = createReader();
   const pluginUpdate=createUpdater(dataDir);
   const launchCheck=createLaunchCheck(dataDir,pluginUpdate);
   let summary = null;
   return {
-    pluginUpdate,
+    pluginUpdate,speak,
+    async background({ids}={}){
+      if(!Array.isArray(ids)||ids.length>32||ids.some(id=>typeof id!=='string'||!/^[-\w]{1,100}$/.test(id)))throw Error('任务编号不正确');
+      return readSummary({monitor:ids});
+    },
     startupUpdate(args){return existsSync(updater)?launchCheck(args):{state:'quiet'}},
     async usageHistory(){return usageCatalog()},
     async updateNotice(args){return updates(dataDir,args)},

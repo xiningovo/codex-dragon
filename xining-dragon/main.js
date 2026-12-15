@@ -23,6 +23,13 @@ window.codexPlus.extension(ctx=>{
   }
   function applyDaily(snapshot){
     if(!Number.isSafeInteger(snapshot?.today)||!Array.isArray(snapshot.limits)||!snapshot.at)return false;
+    if(snapshot.report&&widget?.assist.prefs.report){
+      const r=snapshot.report;
+      if(r.completed||r.tok)widget.assist.report({date:r.date,text:[
+        '完成 '+r.completed+' 轮 · 活跃 '+Math.round(r.seconds/60)+' 分钟',
+        dailyNumber.format(r.tok)+' Token'+(r.prior?' · 较前日 '+((r.tok/r.prior-1)*100).toFixed(1)+'%':''),
+        '缓存命中 '+(r.cache==null?'—':(r.cache*100).toFixed(1)+'%'),'常用 '+r.model].join('\n')});
+    }
     if(snapshot.at>=lastSummary){widget?.update(snapshot);lastSummary=snapshot.at}
     return true;
   }
@@ -53,6 +60,16 @@ window.codexPlus.extension(ctx=>{
     if(!anchor||anchor.getAttribute('data-composer-placement')==='home')return '';
     try{return String(ctx.currentSessionId()||'')}catch{return ''}
   }
+  let lastReport='',nextReport=0;
+  function yesterday(){
+    const now=Date.now(),stamp=day(new Date());
+    if(!widget.assist.prefs.report||lastReport===stamp||now<nextReport)return;
+    const provider=service();
+    if(!provider?.report){nextReport=now+5000;return}
+    const report=provider.report();
+    if(report){lastReport=stamp;widget.assist.report(report)}
+    else nextReport=now+5000;
+  }
   function track(){
     const id=currentThread();
     if(active!==id){active=id;job=null;phase=null;pollAt=0}
@@ -77,7 +94,7 @@ window.codexPlus.extension(ctx=>{
     if(!visible(anchor))anchor=Array.from(document.querySelectorAll('[data-codex-composer-root]')).find(visible)||null;
     widget.follow(anchor);
     if(!anchor){job=null;return}
-    track();
+    track();yesterday();
     if(Date.now()>=summaryAt)daily();
   }
   function schedule(){
@@ -90,7 +107,7 @@ window.codexPlus.extension(ctx=>{
   }});
   ctx.registerSlot({slot:'overlay',render:({container})=>{
     const pet=xiCompanion(ctx,container,()=>daily(true));
-    widget=pet;anchor=null;lastSummary=summaryAt=pollAt=0;layoutChecked=false;
+    lastReport='';widget=pet;anchor=null;lastSummary=summaryAt=pollAt=0;layoutChecked=false;
     schedule();
     return ()=>{
       if(widget===pet){widget=anchor=job=dailyJob=active=phase=null}
