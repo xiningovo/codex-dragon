@@ -108,7 +108,7 @@ function xiOnline(ctx,fields,links,btn,visible){
   const title=el('h4','','插件更新',head);
   el('small','','GitHub · 免登录',title);
   const all=btn(head,'check-all','检查更新',()=>start(keys,'check'));
-  all.title='匿名检查两个公开仓库的最新正式版，无需安装 GitHub CLI';
+  all.title='直接检查 GitHub 正式版，无需登录或使用 REST API。30 秒内复用成功结果';
   for(const key of keys){
     const row=el('div','package-row','',fields);
     row.dataset.plugin=key;

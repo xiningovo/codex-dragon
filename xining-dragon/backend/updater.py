@@ -1,5 +1,6 @@
 """Read stable releases on launch. Install only an explicitly selected version."""
 from http.client import HTTPException
+from html.parser import HTMLParser
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -62,89 +63,108 @@ def installed(root, key):
     return meta["version"]
 
 
-# A new opener has no GitHub account, cookie jar, netrc or auth handler.
-# Resolve releases by fixed repository names, never by URLs from the page or notes.
-API_HOST = "api.github.com"
+# GitHub's public "latest" asset follows the published stable release, unlike
+# the default branch, which may already point at a draft. No API or account.
 ASSET_HOSTS = {"release-assets.githubusercontent.com", "objects.githubusercontent.com",
                "github-releases.githubusercontent.com"}
-MAX_METADATA = 2 * 1024**2
+SUMS = "SHA256SUMS.txt"
 
 
-class AssetRedirect(HTTPRedirectHandler):
-    max_redirections = 3
+class ReleaseRedirect(HTTPRedirectHandler):
+    max_redirections = 2
+
+    def __init__(self, key):
+        self.repo, self.rid = REPOS[key]
+        self.key = key
+        self.number = None
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         origin, dest = urlsplit(req.full_url), urlsplit(newurl)
-        if not (origin.netloc == "github.com" and dest.scheme == "https"
-                and dest.netloc in ASSET_HOSTS and not dest.fragment):
+        root = f"/{self.repo}/releases/"
+        valid = (origin.scheme == dest.scheme == "https" and origin.netloc == "github.com"
+                 and not origin.query and not dest.fragment)
+        if origin.path == root + "latest/download/" + SUMS:
+            match = re.fullmatch(re.escape(root) + rf"download/v({VERSION})/" + re.escape(SUMS),
+                                 dest.path, re.ASCII)
+            valid = valid and dest.netloc == "github.com" and not dest.query and match
+            if valid:
+                self.number = match[1]
+        else:
+            match = re.fullmatch(re.escape(root) + rf"download/v({VERSION})/([^/]+)", origin.path, re.ASCII)
+            valid = (valid and match and match[2] in (SUMS, f"xining-{self.key}-{match[1]}.zip")
+                     and dest.netloc in ASSET_HOSTS
+                     and dest.path.startswith(f"/github-production-release-asset/{self.rid}/"))
+        if not valid:
             fp.close()
-            raise Problem("下载地址与 GitHub 官方地址不符，已停止更新")
+            raise Problem("发布地址或仓库编号不符，已停止更新")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def fetch(url, limit, *, attachment=False):
+def fetch(key, url, limit, *, attempts=4):
     target = urlsplit(url)
-    require(target.scheme == "https" and target.netloc == ("github.com" if attachment else API_HOST))
-    headers = {"User-Agent":"xining-dragon-updater", "Accept-Encoding":"identity",
-               "Accept":"application/octet-stream" if attachment else "application/vnd.github+json"}
-    opener = build_opener(AssetRedirect())
-    deadline = time.monotonic() + (55 if attachment else 25)
-    for attempt in range(4):
+    repo = REPOS[key][0]
+    require(target.scheme == "https" and not target.query and not target.fragment
+            and target.netloc in {"github.com", "raw.githubusercontent.com", "codeload.github.com"}
+            and target.path.startswith("/" + repo + "/"))
+    headers = {"User-Agent":"xining-dragon-updater", "Accept-Encoding":"identity"}
+    if "/releases/latest/" in target.path:
+        headers["Cache-Control"] = "no-cache"
+    large = limit >= MAX_ZIP
+    deadline = time.monotonic() + (55 if large else 20)
+    for attempt in range(attempts):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             break
+        redirect = ReleaseRedirect(key)
+        opener = build_opener(redirect)
         try:
-            with opener.open(Request(url, headers=headers), timeout=min(remaining, 20 if attachment else 9)) as response:
+            with opener.open(Request(url, headers=headers), timeout=min(remaining, 20 if large else 7)) as response:
                 require(response.status == 200, "GitHub 响应不完整")
+                if "/releases/latest/" in target.path or "/releases/download/" in target.path:
+                    require(urlsplit(response.geturl()).netloc in ASSET_HOSTS, "发布附件地址不符")
                 length = response.headers.get("Content-Length")
                 if length is not None:
                     require(length.isdigit() and 0 < int(length) <= limit, "GitHub 响应大小不符")
                 data = response.read(limit + 1)
                 require(len(data) <= limit, "GitHub 响应超出大小限制")
-                if data and (length is None or len(data) == int(length)) and (not attachment or len(data) == limit):
-                    return data
+                if data and (length is None or len(data) == int(length)):
+                    return data, redirect.number
         except HTTPError as err:
             err.close()
-            if err.code == 429 or (err.code == 403 and err.headers.get("X-RateLimit-Remaining") == "0"):
-                raise Problem("GitHub 匿名请求已达上限，请稍后重试") from None
+            if err.code in (429, 403):
+                raise Problem("GitHub 暂时限制访问，请稍后重试") from None
             if err.code == 404:
                 raise Problem("未找到公开的正式版或安装包") from None
             if err.code not in (408, 500, 502, 503, 504):
                 raise Problem("GitHub 暂时无法访问，请稍后重试") from None
         except (OSError, HTTPException):
             pass
-        if attempt < 3:
-            time.sleep(0.4 * (attempt + 1))
+        if attempt + 1 < attempts:
+            time.sleep(0.4 * (2 ** attempt))
     raise Problem("GitHub 连接中断或超时，请稍后重试")
 
 
-def api(key, suffix=""):
-    url = "https://" + API_HOST + "/repos/" + REPOS[key][0] + suffix
-    try:
-        return json.loads(fetch(url, MAX_METADATA))
-    except (ValueError, UnicodeError):
-        raise Problem("GitHub 版本信息格式不正确") from None
-
-
 def latest(key):
-    repo = api(key)
-    require(repo["full_name"] == REPOS[key][0] and repo["id"] == REPOS[key][1]
-            and repo["owner"]["id"] == OWNER and not repo["archived"]
-            and repo["visibility"] == "public" and repo["private"] is False,
-            "仓库身份或可见性已改变")
-    release = api(key, "/releases/latest")
-    tag = release["tag_name"]
-    require(not release["draft"] and not release["prerelease"] and tag.startswith("v"))
-    version(tag[1:])
-    name = f"xining-{key}-{tag[1:]}.zip"
-    assets = {a["name"]:a for a in release["assets"]}
-    require(len(release["assets"]) == 2 and set(assets) == {name, "SHA256SUMS.txt"}, "安装包或校验文件不完整")
-    for filename, asset in assets.items():
-        require(asset["state"] == "uploaded" and type(asset["size"]) is int and 0 < asset["size"] <= (MAX_ZIP if filename == name else 512)
-                and re.fullmatch(r"sha256:[0-9a-f]{64}", asset.get("digest") or ""), "附件缺少有效校验值")
-    notes = (release.get("body") or "").split("\n### 安装", 1)[0].strip().removeprefix("## ")
-    return dict(version=tag[1:], name=name, assets=assets, notes=notes[:600],
-                digest=assets[name]["digest"].split(":")[1])
+    prefix = f"https://github.com/{REPOS[key][0]}/releases/"
+    data, number = fetch(key, prefix + "latest/download/" + SUMS, 512)
+    version(number)
+    name = f"xining-{key}-{number}.zip"
+    match = re.fullmatch(rb"([0-9a-f]{64})  " + re.escape(name.encode()) + rb"\r?\n?", data)
+    require(match, "正式版标签和校验文件不符")
+    return dict(version=number, name=name, digest=match[1].decode(), sums=data)
+
+
+def notes(key, number):
+    version(number)
+    url = f"https://raw.githubusercontent.com/{REPOS[key][0]}/refs/tags/v{number}/CHANGELOG.md"
+    try:
+        data, _ = fetch(key, url, 512 * 1024, attempts=2)
+        entry = data.decode("utf-8-sig").replace("\r\n", "\n").partition(f"\n### {number} · ")[2]
+        if entry:
+            return entry.split("\n[下载 ", 1)[0].split("\n##", 1)[0].strip()[:600]
+    except (Problem, UnicodeError):
+        pass  # Release notes are optional and never determine what gets installed.
+    return "更新说明暂时无法读取，可稍后重新检查。"
 
 
 def check(root, key):
@@ -152,18 +172,60 @@ def check(root, key):
     info = latest(key)
     state = "absent" if not current else ("available" if version(info["version"]) > version(current)
             else "current" if info["version"] == current else "ahead")
-    return dict(state=state, current=current, version=info["version"], digest=info["digest"], notes=info["notes"])
+    return dict(state=state, current=current, version=info["version"], digest=info["digest"],
+                notes=notes(key, info["version"]) if state == "available" else "")
+
+
+# Cross-check the numeric owner and repository again before installing any code.
+class Identity(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.values = {}
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "meta":
+            meta = dict(attrs)
+            name = meta.get("name") or ""
+            if name.startswith("octolytics-dimension-"):
+                self.values.setdefault(name.removeprefix("octolytics-dimension-"), meta.get("content"))
+
+
+def verify_identity(key, number):
+    version(number)
+    repo, rid = REPOS[key]
+    data, _ = fetch(key, f"https://github.com/{repo}/releases/tag/v{number}", 2 * 1024**2)
+    parser = Identity()
+    parser.feed(data.decode("utf8").partition("</head>")[0])
+    fields = parser.values
+    require(fields.get("repository_id") == str(rid) and fields.get("user_id") == str(OWNER)
+            and fields.get("repository_nwo") == repo and fields.get("repository_public") == "true",
+            "无法确认发布仓库身份，已停止更新")
 
 
 def tree(key, number):
+    # Compare against GitHub's independent, tagged source archive. Read in
+    # memory only. Neither the source ZIP nor the installer is extracted here.
     version(number)
-    result = api(key, f"/git/trees/v{number}?recursive=1")
-    require(not result["truncated"])
-    return {e["path"]:e["sha"] for e in result["tree"] if e["type"] == "blob" and e["mode"] == "100644"}
-
-
-def blob(data):
-    return hashlib.sha1(f"blob {len(data)}\0".encode() + data).hexdigest()
+    repo = REPOS[key][0]
+    data, _ = fetch(key, f"https://codeload.github.com/{repo}/zip/refs/tags/v{number}", MAX_ZIP)
+    prefix = f"{repo.split('/')[1]}-{number}/"
+    files = {}
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        entries = z.infolist()
+        require(0 < len(entries) <= 1024 and sum(e.file_size for e in entries) <= MAX_EXPANDED)
+        for entry in entries:
+            require(entry.filename.startswith(prefix))
+            if entry.is_dir():
+                continue
+            path = entry.filename[len(prefix):]
+            # Git archive stores ordinary files with DOS host and zero attributes.
+            mode = entry.external_attr >> 16
+            regular = ((entry.create_system == 0 and entry.external_attr == 0)
+                       or (stat.S_ISREG(mode) and not mode & 0o111))
+            require(path and path not in files and regular, "版本源码包含异常文件")
+            files[path] = sha(z.read(entry))
+    require(SUMS in files and f"xining-{key}/codexpp.json" in files, "版本源码不完整")
+    return files
 
 
 def sources(entries, key):
@@ -176,7 +238,7 @@ def unchanged(folder, expected):
     for f in folder.rglob("*"):
         safe_path(f)
         if f.is_file() and "__pycache__" not in f.parts:
-            contents[f.relative_to(folder).as_posix()] = blob(f.read_bytes())
+            contents[f.relative_to(folder).as_posix()] = sha(f.read_bytes())
     require(contents == expected, "本地文件与已发布版本不同，已保留你的改动")
 
 
@@ -193,7 +255,7 @@ def unpack(data, key, number, expected):
                 require(part and not part.startswith(".") and not part.endswith((" ", "."))
                         and not re.search(r'[\x00-\x1f\\:*?"<>|]', part) and not Path(part).is_reserved())
             content = z.read(i)
-            require(blob(content) == expected[name], "安装包内容与版本标签不一致")
+            require(sha(content) == expected[name], "安装包内容与版本标签不一致")
             files[name] = content
     meta = json.loads(files["codexpp.json"])
     require(meta["id"] == "xining-" + key and meta["version"] == number and meta["renderer"]
@@ -205,18 +267,13 @@ def unpack(data, key, number, expected):
 
 def download(key, info):
     name, number = info["name"], info["version"]
-    base = f"https://github.com/{REPOS[key][0]}/releases/download/v{number}/"
-    def verified(filename):
-        asset = info["assets"][filename]
-        data = fetch(base + filename, asset["size"], attachment=True)
-        require(len(data) == asset["size"] and "sha256:" + sha(data) == asset["digest"],
-                "下载的附件校验失败，已保留原版")
-        return data
-    sums = verified("SHA256SUMS.txt")
-    require(sums.strip() == (info["digest"] + "  " + name).encode("ascii"), "校验文件与安装包不符")
+    verify_identity(key, number)
     remote = tree(key, number)
-    require(remote.get("SHA256SUMS.txt") == blob(sums), "校验文件与版本标签不符")
-    return unpack(verified(name), key, number, sources(remote, key))
+    require(remote.get(SUMS) == sha(info["sums"]), "校验文件与版本标签不符")
+    base = f"https://github.com/{REPOS[key][0]}/releases/download/v{number}/"
+    data, _ = fetch(key, base + name, MAX_ZIP)
+    require(sha(data) == info["digest"], "下载的附件校验失败，已保留原版")
+    return unpack(data, key, number, sources(remote, key))
 
 
 def reload_plugins(manager, keys):
@@ -298,7 +355,7 @@ def install_many(root, selected, store, manager, progress):
                 dest = staged / name
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_bytes(data)
-            unchanged(staged, {n:blob(b) for n,b in files.items()})
+            unchanged(staged, {n:sha(b) for n,b in files.items()})
             plans.append((folder, staged, backup / f"{folder.name}-{current}-{time.time_ns()}"))
         # Verify every source again after all downloads, before replacing either folder.
         for key, (current, previous) in originals.items():

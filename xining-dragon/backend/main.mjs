@@ -44,6 +44,12 @@ function createUpdater(dataDir) {
     const setAll=row=>{for(const k of selected)results.set(k,row)};
     const snapshot=status();
     if(selected.some(k=>jobs.has(k))||keys.some(k=>running.has(snapshot[k]?.state)))return snapshot;
+    // Share a recent success between startup, settings and repeated clicks.
+    // Never reuse errors or let a cached result authorize installation.
+    if(action==='check'){
+      const row=results.get(key),age=Date.now()-row?.checked;
+      if(age>=0&&age<30000&&['current','ahead','available'].includes(row?.state))return snapshot;
+    }
     const args=['-I','-B','-u',updater,action,key];
     if(action==='install'){
       // The installer re-fetches each release and checks its exact digest even
