@@ -140,7 +140,17 @@ function xiCompanion(ctx,container,refresh){
     render();check();
   }
   // Layout once per changed anchor or resize. The whole overlay remains click-through.
-  let bounds=null;
+  let bounds=null,nextProbe=0;
+  function dashboard(){
+    if(anchor?.getAttribute?.('data-composer-placement')!=='home')return null;
+    const panels=document.querySelectorAll('.xining-usage[data-codex-plus-ext="xining-usage"]');
+    for(const n of panels){
+      const b=n.shadowRoot?.querySelector('.frame article')?.getBoundingClientRect?.();
+      if(b?.width>0&&b.height>0&&b.bottom>0)return b;
+    }
+    return null;
+  }
+  const placement=(r,b)=>[r?.left,r?.top,r?.right,b?.left,b?.right,b?.top,b?.bottom].map(n=>Math.round(n||0)).join('/');
   function layout(){
     if(disposed||drag)return;
     const w=window.innerWidth||globalThis.innerWidth,h=window.innerHeight||globalThis.innerHeight;
@@ -161,14 +171,21 @@ function xiCompanion(ctx,container,refresh){
       const top=anchor.closest('[data-codex-composer-root]')?.getBoundingClientRect?.().top;
       bottom=Math.max(106,Math.min(bottom,top>50?top-9:rect.top-144));
     }
+    // Protect all calendar cells. On a narrow home surface, rest above the card.
+    const card=dashboard(),sideSpace=card?(left?card.left:w-card.right):w;
+    if(!panel&&card&&sideSpace<Math.max(pet,panelWidth)+margin+4&&bottom>card.top){
+      bottom=Math.min(bottom,Math.max(60,card.top-8));
+    }
     const clearance=reading?Math.min(424,Math.max(180,bottom-pet)):
       panel==='size'?364:panel?215:45;
     if(panel)bottom=Math.min(h-5,Math.max(bottom,clearance+56));
     pet=Math.min(pet,Math.max(56,bottom-clearance));
     const expanded=!panel&&!options.collapsed&&bottom>=pet+161;
     const min=Math.min(bottom-pet,expanded?159:clearance),max=bottom-pet;
-    const edge=assist.prefs.edge&&!panel&&rect.top>pet+175;
-    bounds={min,max,pet,w,margin};
+    const reach=Math.max(pet,panelWidth);
+    const fits=!card||(left?rect.left+10+reach<card.left-4:rect.right-10-reach>card.right+4);
+    const edge=assist.prefs.edge&&!panel&&rect.top>pet+175&&fits;
+    bounds={min,max,pet,w,margin,hadCard:!!card,placement:placement(rect,card)};
     const y=edge?Math.round(rect.top-pet+3):Math.round(min+options.y*(max-min));
     dock.style.setProperty('--pet',pet+'px');
     dock.style.setProperty('--panel-room',Math.max(68,y-42)+'px');
@@ -223,9 +240,9 @@ function xiCompanion(ctx,container,refresh){
     if(node===anchor){
       if(showing&&!drag){
         controls.checkUpdate();assist.tick();
-        if(assist.prefs.edge&&dock.classList.contains('perched')){
-          const r=anchor.getBoundingClientRect();
-          if(Math.abs(r.top-bounds.pet+3-parseFloat(dock.style.top))>1)later();
+        if(Date.now()>=nextProbe&&bounds&&(assist.prefs.edge||bounds.hadCard||anchor.getAttribute?.('data-composer-placement')==='home')){
+          nextProbe=Date.now()+140;
+          if(placement(anchor.getBoundingClientRect(),dashboard())!==bounds.placement)later();
         }
       }
       return

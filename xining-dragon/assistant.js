@@ -35,6 +35,8 @@ function xiAssistant(ctx,dock,motion,controls,layout){
    rest:'0',festival:true,birthday:'',edge:false,report:false,...load('assistant-v1',{})};
  let limits=[],visibleId='',start=Date.now(),lastTick=0,lastSpeak=0,probeAt=0,probing=false,active=null,disposed=false,dirty=true;
  const tasks=new Map(),requests=new Map(),queue=[],stops=[];
+ // Keep the last measured low snapshot while the bubble waits for the new period.
+ const lowBeforeReset=[null,null];
  const settings=el('details','assist','',fields);
  el('summary','','陪伴与提醒',settings);
  const events=el('details','assist','',fields);
@@ -55,6 +57,7 @@ function xiAssistant(ctx,dock,motion,controls,layout){
  function changed(){
    save('assistant-v1',{...prefs});dirty=true;
    if(active&&!prefs[active.option])dismiss();
+   if(!prefs.low)lowBeforeReset.fill(null);
    queue.splice(0,queue.length,...queue.filter(q=>prefs[q.option]));
    applyTime();draw();layout();
  }
@@ -89,6 +92,9 @@ function xiAssistant(ctx,dock,motion,controls,layout){
    let spring=false;
    try{spring=new Intl.DateTimeFormat('zh-CN-u-ca-chinese',{month:'numeric',day:'numeric'}).formatToParts(now)
      .filter(p=>['month','day'].includes(p.type)).map(p=>p.value).join('-')==='1-1'}catch{}
+   // Some bundled ICU versions put Chinese New Year 2027 one day late.
+   // https://www.labour.gov.hk/chs/news/latest_holidays2027.htm
+   if(now.getFullYear()===2027)spring=md==='02-06';
    const party=prefs.festival&&(md===prefs.birthday?'birthday':spring?'spring':['12-24','12-25'].includes(md)?'xmas':'');
    const costume=['spring','xmas'].includes(party)?party:prefs.cycle&&night?'sleepwear':prefs.outfit;
    const line=({birthday:'生日快乐！今天的第一颗星星送给你。',spring:'新年快乐，龙运满满！',xmas:'圣诞快乐，送你一片小雪花。'})[party]||
@@ -239,25 +245,40 @@ function xiAssistant(ctx,dock,motion,controls,layout){
  return {tick,prefs,visible:()=>!!active&&!controls.panel(),dismiss,
    unpin(){if(prefs.edge){prefs.edge=false;settings.querySelector('[data-option="edge"]').checked=false;save('assistant-v1',{...prefs})}},
    quota(rows){
-     const prior=limits;limits=rows;
+     limits=rows;
      if(!prefs.low)return;
+     const now=Date.now(),changed=[];
      for(const [i,r] of rows.entries()){
-       const prev=prior[i];
-       if(prev?.left!=null&&prev.left<=20&&r?.left>20&&r.reset>prev.reset&&prev.reset&&r.at>=prev.reset&&Date.now()-r.at<1800000){
-         enqueue('low','额度已恢复',(i?'每周':'5 小时')+'剩余 '+r.left+'%',null,'reset'+r.reset,'recovered');
+       if(r?.left==null||!r.reset||r.reset<=now||r.at>now+3000||now-r.at>1800000)continue;
+       const prev=lowBeforeReset[i];
+       if(prev&&r.at<prev.at)continue;
+       if(prev&&r.left>20&&r.reset>prev.reset&&r.at>=prev.reset){
+         changed.push({i,reset:r.reset,text:(i?'每周':'5 小时')+'剩余 '+r.left+'%'});
        }
+       lowBeforeReset[i]=r.left<=20?r:null;
+     }
+     if(changed.length){
+       if(active?.alerts)dismiss();
+       enqueue('low','额度已恢复',changed.map(x=>x.text).join('\n'),null,
+         'reset-'+changed.map(x=>x.i+'-'+x.reset).join('-'),'recovered');
      }
    },
    report(data){if(data?.text)enqueue('report','昨日简报 · '+data.date,data.text,null,data.date)},
    track(id,data,waiting,transition){
      if(id!==visibleId){visibleId=id;dirty=true}
      const phase=data?.phase;
-     if(waiting)observe(id,'waiting',false);
+     // A task_started record can still be the latest log event while input is pending.
+     const outstanding=id&&[...requests.values()].includes(id);
+     if(waiting||outstanding)observe(id,'waiting',false);
      else if(phase?.state==='working'||transition||tasks.get(id)?.state==='working'||tasks.get(id)?.state==='waiting'){
        const t=tasks.get(id);
        if(phase&&(!t||phase.at>=t.at-1500||t.state==='waiting'))observe(id,phase.state,false);
      }
-     if(transition)say(transition);
+     if(transition){
+       for(const [k,v] of requests)if(v===id)requests.delete(k);
+       if(phase)observe(id,phase.state,false);
+       say(transition);
+     }
    },
    dispose(){disposed=true;for(const fn of stops)fn()}
  };
