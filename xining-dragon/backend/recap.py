@@ -5,8 +5,12 @@ from functools import lru_cache
 import json
 import sqlite3
 from metrics import log_file,rows_from,zstd
+from segments import header,inherited
 
-def records(path):
+def records(path,include_baseline=False):
+    if include_baseline:
+        st=path.stat()
+        include_baseline=bool(header(path,st.st_size,st.st_mtime_ns)[2])
     with rows_from(path) as stream:
         for line in stream:
             h=line[:256]
@@ -28,6 +32,9 @@ def records(path):
                             window,used,reset=(item.get(key) for key in ('window_minutes','used_percent','resets_at'))
                             if window in (300,10080) and isinstance(used,(int,float)) and 0<=used<=100:
                                 values[window]=(when,used,reset)
+                    if include_baseline and total:
+                        yield when,'inherited',inherited(p['info'])[0],{}
+                        include_baseline=False
                     yield when,kind,total,values
                 elif kind in ('task_started','task_complete'):
                     yield when,kind,None,None
@@ -50,12 +57,14 @@ def recap(db,path,end):
     current=baseline=started=None
     prior={};observed={};first={};last={}
     sample=False
-    for ts,kind,total,values in records(path):
+    for ts,kind,total,values in records(path,True):
         if kind=='task_complete' and ts==end:break
         if ts>end:return None
         if kind=='task_started':
             started=ts;baseline=current or 0;prior=observed.copy()
             sample=False;first={};last={}
+        elif kind=='inherited':
+            current=baseline=total
         elif kind=='token_count':
             if isinstance(total,int) and total>=0:
                 current=total;sample=True
