@@ -1,4 +1,4 @@
-// Local metrics and an on-demand release check. No network listener or shell.
+// Local metrics and read-only startup checks. Installs require a separate request.
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
@@ -37,42 +37,130 @@ function createUpdater(dataDir) {
   const fail=message=>({state:'error',message});
   return function request({action,key,target}={}){
     if(action==='status')return status();
-    if(!keys.includes(key)||!['check','install'].includes(action))throw Error('无效的更新请求');
+    const both=action==='install'&&key==='all';
+    if((!keys.includes(key)&&!both)||!['check','install'].includes(action))throw Error('无效的更新请求');
+    const selected=both?keys:[key];
+    const wanted=k=>both?target?.[k]:target;
+    const setAll=row=>{for(const k of selected)results.set(k,row)};
     const snapshot=status();
-    if(jobs.has(key)||keys.some(k=>running.has(snapshot[k]?.state)))return snapshot;
+    if(selected.some(k=>jobs.has(k))||keys.some(k=>running.has(snapshot[k]?.state)))return snapshot;
     const args=['-I','-B','-u',updater,action,key];
     if(action==='install'){
-      const row=results.get(key);
-      if(row?.state!=='available'||row.version!==target||!validVersion(target)||
-         !/^[a-f0-9]{64}$/.test(row.digest)||Date.now()-row.checked>15*60000){
-        results.set(key,fail('请重新检查更新'));return status();
+      // The installer re-fetches each release and checks its exact digest even
+      // when a user has left the startup card open for a long time.
+      for(const k of selected){
+        const row=results.get(k);
+        if(row?.state!=='available'||row.version!==wanted(k)||!validVersion(wanted(k))||
+           !/^[a-f0-9]{64}$/.test(row.digest)){
+          setAll(fail('请重新检查更新'));return status();
+        }
+        args.push(row.version,row.digest);
       }
-      args.push(row.version,row.digest);
     }
     if(!existsSync(python)||!existsSync(updater)){
-      results.set(key,fail('缺少 Python 3.11 或更新组件'));return status();
+      setAll(fail('缺少 Python 3.11 或更新组件'));return status();
     }
     const env=Object.fromEntries(['SYSTEMROOT','WINDIR','USERPROFILE','LOCALAPPDATA','APPDATA','ProgramFiles',
       'TEMP','TMP','PATH','HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','NO_PROXY']
       .filter(k=>process.env[k]).map(k=>[k,process.env[k]]));
     const proc=spawn(python,args,{stdio:['ignore','pipe','ignore'],shell:false,windowsHide:true,env});
-    jobs.set(key,proc);
-    results.set(key,{state:action==='check'?'checking':'preparing',version:target});
+    for(const k of selected){
+      jobs.set(k,proc);
+      results.set(k,{state:action==='check'?'checking':'preparing',version:wanted(k)});
+    }
     const finish=()=>{
-      if(jobs.get(key)!==proc)return;
-      jobs.delete(key);
-      const row=results.get(key);
-      if(row.state==='checking'||running.has(row.state))results.set(key,fail('更新进程中断，请重试'));
+      for(const k of selected){
+        if(jobs.get(k)!==proc)continue;
+        jobs.delete(k);
+        const row=results.get(k);
+        if(row.state==='checking'||running.has(row.state))results.set(k,fail('更新进程中断，请重试'));
+      }
     };
     proc.once('error',finish);
     createInterface({input:proc.stdout}).on('line',line=>{
-      if(jobs.get(key)!==proc)return;
       try{
         const row=JSON.parse(line);
-        if(row?.state)results.set(key,{...row,checked:Date.now()});
+        for(const k of selected){
+          if(jobs.get(k)===proc&&row?.state&&(!row.key||row.key===k))results.set(k,{...row,checked:Date.now()});
+        }
       }catch{}
     }).once('close',finish);
     return status();
+  };
+}
+
+// Codex++ records its launch time once per app session, shared across windows.
+// No browser state or message data is needed. Fall back to the renderer lifetime.
+function launchId(openedAt){
+  try{
+    const file=join(homedir(),'.codex-session-delete','latest-status.json');
+    const {started_at_ms:start,status}=JSON.parse(readFileSync(file,'utf8'));
+    if(Number.isSafeInteger(start)&&start>0&&/^running/.test(status))return start;
+  }catch{}
+  return Math.floor(openedAt);
+}
+
+export function createLaunchCheck(dataDir,request,identify=launchId){
+  const keys=['dragon','usage'],wait={state:'wait'},quiet={state:'quiet'};
+  let boot,origin,started=false,finished=false,lease=null;
+  const file=dataDir&&join(dataDir,'online-launch.json');
+  const lock=dataDir&&join(dataDir,'online-offer.pending');
+  function read(path){
+    try{return JSON.parse(readFileSync(path,'utf8'))}catch{return null}
+  }
+  function complete(result,rows){
+    const states=Object.fromEntries(keys.map(k=>[k,rows[k]?.state||'unknown']));
+    writeFileSync(file,JSON.stringify({boot,result,states,at:Date.now()}));
+    finished=true;
+  }
+  function unlock(){
+    if(lease&&read(lock)?.ticket===lease.ticket)unlinkSync(lock);
+    lease=null;
+  }
+  return function poll({action,openedAt,ready,ticket}={}){
+    if(!file||!Number.isFinite(openedAt)||openedAt<=0)return quiet;
+    if(action==='shown'||action==='cancel'){
+      if(!ticket||ticket!==lease?.ticket||read(lock)?.ticket!==ticket)return quiet;
+      if(action==='shown')complete('shown',request({action:'status'}));
+      unlock();
+      return quiet;
+    }
+    if(action!=='poll')return quiet;
+    if(origin!==openedAt){
+      origin=openedAt;
+      const id=identify(openedAt);
+      if(id!==boot){
+        boot=id;started=false;finished=false;lease=null;
+      }
+    }
+    if(finished||read(file)?.boot===boot){finished=true;return quiet}
+    const rows=request({action:'status'});
+    if(keys.some(k=>['preparing','downloading','verifying','installing'].includes(rows[k]?.state)))return wait;
+    if(!started){
+      for(const key of keys)request({action:'check',key});
+      started=true;
+      return wait;
+    }
+    if(keys.some(k=>rows[k]?.state==='checking'))return wait;
+    const offers=keys.flatMap(key=>{
+      const row=rows[key];
+      if(row?.state!=='available'||!validVersion(row.current)||!validVersion(row.version))return [];
+      const {current,version,notes}=row;
+      return [{key,current,version,notes}];
+    });
+    if(!offers.length){complete('quiet',rows);return quiet}
+    if(!ready)return {state:'wait',waitingForSpace:true};
+    if(existsSync(lock)){
+      const held=read(lock);
+      if(held?.boot===boot&&Date.now()-held.at<12000)return wait;
+      unlinkSync(lock);
+    }
+    const claim={boot,ticket:randomUUID(),at:Date.now()};
+    try{writeFileSync(lock,JSON.stringify(claim),{flag:'wx'})}
+    catch(e){if(e.code==='EEXIST')return wait;throw e}
+    lease=claim;
+    if(read(file)?.boot===boot){unlock();return quiet}
+    return {state:'offer',ticket:claim.ticket,offers};
   };
 }
 
@@ -190,9 +278,12 @@ function updates(dataDir,{action,release,openedAt,ticket,width,height,seen=[]}={
 
 export default function localUsage({dataDir} = {}) {
   const readSummary = createReader(), readBar = createReader();
+  const pluginUpdate=createUpdater(dataDir);
+  const launchCheck=createLaunchCheck(dataDir,pluginUpdate);
   let summary = null;
   return {
-    pluginUpdate:createUpdater(dataDir),
+    pluginUpdate,
+    startupUpdate(args){return existsSync(updater)?launchCheck(args):{state:'quiet'}},
     async usageHistory(){return usageCatalog()},
     async updateNotice(args){return updates(dataDir,args)},
     async motion({kind,pose,frames,reduced,width,height}={}){

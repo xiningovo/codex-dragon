@@ -1,6 +1,12 @@
 // The dragon owns its overlay, approvals and selected-thread lifecycle.
 // It can reuse a fresh daily total, but never waits for a statistics slot.
 window.codexPlus.extension(ctx=>{
+  // Kick off both read-only requests without blocking a slot or waiting for the
+  // first composer. Only a visible foreground dragon can claim the result.
+  if(ctx.backend?.call&&globalThis.performance?.timeOrigin){
+    Promise.resolve().then(()=>!ctx.disposed&&ctx.backend.call('startupUpdate',
+      {action:'poll',openedAt:performance.timeOrigin,ready:false})).catch(()=>{});
+  }
   let widget=null,anchor=null,approvals=0,active=null,phase=null,job=null,dailyJob=null;
   let pollAt=0,summaryAt=0,waitingSince=0,lastSummary=0,queued=false,layoutChecked=false;
   function service(){

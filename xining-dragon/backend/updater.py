@@ -1,4 +1,4 @@
-"""On-demand Windows updater. The renderer never supplies a URL, path or command."""
+"""Read stable releases on launch. Install only an explicitly selected version."""
 import hashlib
 import io
 import json
@@ -195,7 +195,7 @@ def download(exe, key, info, folder):
     return unpack((dst / name).read_bytes(), key, number, sources(remote, key))
 
 
-def reload_plugins(manager, key):
+def reload_plugins(manager, keys):
     messages = [
         dict(id=1, method="initialize", params=dict(protocolVersion="2025-03-26", capabilities={},
              clientInfo=dict(name="xining-updater", version="1.0"))),
@@ -210,24 +210,33 @@ def reload_plugins(manager, key):
             continue
         for block in msg.get("result", {}).get("content", []):
             status = json.loads(block["text"])
-            if status["reload"]["reloaded"] and any(row.get("key") == "user:xining-" + key
-                    and row.get("status") in ("loaded","disabled") for row in status["items"]):
+            ready = {row.get("key") for row in status["items"] if row.get("status") in ("loaded","disabled")}
+            if status["reload"]["reloaded"] and all("user:xining-" + k in ready for k in keys):
                 return
     raise Problem("热重载未确认")
 
 
-def swap(target, staged, backup, reload):
+def swap(plans, reload):
     # Staging and backup live outside user_scripts on the same volume.
-    target.rename(backup)
+    moved = []
     try:
-        staged.rename(target)
+        for target, staged, backup in plans:
+            target.rename(backup)
+            moved.append((target, staged, backup))
+            staged.rename(target)
         reload()
     except BaseException as failure:
-        try:
-            if not staged.exists():
-                target.rename(staged)
-            backup.rename(target)
-        except OSError:
+        if not moved:
+            raise
+        incomplete = False
+        for target, staged, backup in reversed(moved):
+            try:
+                if not staged.exists():
+                    target.rename(staged)
+                backup.rename(target)
+            except OSError:
+                incomplete = True
+        if incomplete:
             raise Problem("还原受阻，请在扩展数据的 backups 中恢复备份") from failure
         try:
             reload()
@@ -237,33 +246,43 @@ def swap(target, staged, backup, reload):
 
 
 def install(exe, root, key, target, digest, store, manager, progress):
-    version(target)
-    current = installed(root, key)
-    require(current and version(target) > version(current), "本地版本已变化，请重新检查")
-    info = latest(exe, key)
-    require(target == info["version"] and info["digest"] == digest, "发布内容已变化，请重新检查")
+    return install_many(exe, root, {key:(target,digest)}, store, manager, progress)[key]
+
+
+def install_many(exe, root, selected, store, manager, progress):
+    require(selected and selected.keys() <= REPOS.keys())
     require(manager.is_file() and sha(manager.read_bytes()) == MANAGER_HASH, "Codex++ 版本已变化，需先核对兼容性")
-    progress("downloading")
+    plans, originals = [], {}
     with tempfile.TemporaryDirectory(dir=store) as tmp:
-        files = download(exe, key, info, Path(tmp))
-        progress("verifying")
-        previous = sources(tree(exe, key, current), key)
-        folder = root / ("xining-" + key)
-        staged = Path(tmp) / "staged"
-        for name, data in files.items():
-            dest = staged / name
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_bytes(data)
-        unchanged(staged, {n:blob(b) for n,b in files.items()})
         backup = store / "backups"
         backup.mkdir(exist_ok=True)
         safe_path(backup)
-        require(installed(root, key) == current, "本地版本已变化，请重新检查")
-        unchanged(folder, previous)
+        for key, (target, digest) in selected.items():
+            current = installed(root, key)
+            require(current and version(target) > version(current), "本地版本已变化，请重新检查")
+            info = latest(exe, key)
+            require(target == info["version"] and info["digest"] == digest, "发布内容已变化，请重新检查")
+            progress("downloading")
+            work = Path(tmp) / key
+            work.mkdir()
+            files = download(exe, key, info, work)
+            progress("verifying")
+            originals[key] = current, sources(tree(exe, key, current), key)
+            folder = root / ("xining-" + key)
+            staged = work / "staged"
+            for name, data in files.items():
+                dest = staged / name
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(data)
+            unchanged(staged, {n:blob(b) for n,b in files.items()})
+            plans.append((folder, staged, backup / f"{folder.name}-{current}-{time.time_ns()}"))
+        # Verify every source again after all downloads, before replacing either folder.
+        for key, (current, previous) in originals.items():
+            require(installed(root, key) == current, "本地版本已变化，请重新检查")
+            unchanged(root / ("xining-" + key), previous)
         progress("installing")
-        swap(folder, staged, backup / f"{folder.name}-{current}-{time.time_ns()}",
-             lambda:reload_plugins(manager, key))
-    return dict(state="installed", current=target, version=target)
+        swap(plans, lambda:reload_plugins(manager, list(selected)))
+    return {k:dict(state="installed", current=v, version=v) for k,(v,_) in selected.items()}
 
 
 def emit(row):
@@ -275,11 +294,14 @@ def emit(row):
 
 def main():
     action, key, *args = sys.argv[1:]
-    require(key in REPOS and action in ("check", "install"))
+    require((key in REPOS and action in ("check", "install")) or (key == "all" and action == "install"))
     root = Path(__file__).resolve().parents[2]
     exe = gh_path()
     if action == "check":
         return check(exe, root, key)
+    keys = ("dragon","usage") if key == "all" else (key,)
+    require(len(args) == len(keys)*2)
+    selected = {k:(args[i*2],args[i*2+1]) for i,k in enumerate(keys)}
     import msvcrt
     app = Path(os.environ["APPDATA"]) / "Codex++"
     require(root == app / "user_scripts" and Path(__file__).resolve().parents[1].name == "xining-dragon")
@@ -294,20 +316,22 @@ def main():
             msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
         except OSError:
             raise Problem("已有更新正在安装")
-        def record(row):
-            path = store / (key + ".json")
+        def record(k, row):
+            path = store / (k + ".json")
             tmp = path.with_suffix(".tmp")
             tmp.write_bytes(json.dumps(dict(row, at=int(time.time()*1000))).encode())
             tmp.replace(path)
-            emit(row)
+            emit(dict(row, key=k))
         def progress(stage):
-            record(dict(state=stage, version=args[0]))
+            for k,(v,_) in selected.items():
+                record(k, dict(state=stage, version=v))
         try:
             progress("preparing")
-            result = install(exe, root, key, *args, store, manager, progress)
+            result = install_many(exe, root, selected, store, manager, progress)
         except Exception as error:
-            result = dict(state="error", message=reason(error))
-        record(result)
+            result = {k:dict(state="error", message=reason(error)) for k in keys}
+        for k in keys:
+            record(k, result[k])
 
 
 def reason(error):

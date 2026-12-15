@@ -83,6 +83,11 @@ const xiControlsCss=`
 .whats-new footer button:hover{background:#eee8fc}
 .whats-new footer .accept{background:#7253b4;color:white;padding:6px 14px;font-weight:600}
 .whats-new footer .accept:hover{background:#5f409e}
+.available-updates .module-tag .update-one{padding:3px 8px;background:#ebe3fc;border-radius:7px;font-weight:600}
+.available-updates .module-tag .update-one:hover{background:#dfd2f9;text-decoration:none}
+.available-updates .release-copy{white-space:pre-wrap;overflow-wrap:anywhere;font-size:11.5px;color:#53496b;line-height:1.55}
+.available-updates .release-list{padding-bottom:12px}
+.available-updates footer .defer{margin-right:auto}
 .recap .number{color:#5a3997;font-weight:750;font-size:17px;font-variant-numeric:tabular-nums;margin:4px 0}
 .recap .number small{font-size:11px;font-weight:500}
 .recap .quota-caption{font-size:10.5px;color:#705b90;margin:6px 0 4px;padding-top:5px;border-top:1px solid #e5dff4}
@@ -92,7 +97,7 @@ const xiControlsCss=`
 .dock[data-panel] .size{opacity:1;pointer-events:auto}
 .dock[data-panel] .preview{opacity:0;pointer-events:none}
 `;
-// The gear loads local status only. A click is required for any network access.
+// The gear and the startup card share the same checked versions and install state.
 function xiOnline(ctx,fields,links,btn,visible){
   const keys=['dragon','usage'],rows={},data={},names={dragon:'小白龙桌宠',usage:'用量统计'};
   const phases={checking:'正在检查…',preparing:'正在确认版本…',downloading:'正在下载安装包…',
@@ -160,19 +165,27 @@ function xiOnline(ctx,fields,links,btn,visible){
   async function start(selected,action){
     if(disposed||!visible()||active())return;
     const seq=++epoch;
-    const requests=selected.map(key=>({key,action,target:data[key]?.version}));
+    const requests=action==='install'&&selected.length===2?
+      [{key:'all',action,target:Object.fromEntries(selected.map(k=>[k,data[k].version]))}]:
+      selected.map(key=>({key,action,target:data[key]?.version}));
     for(const {key} of requests)data[key]={state:action==='install'?'preparing':'checking'};
     draw();
     clearTimeout(timer);
     await Promise.all(requests.map(async args=>{
       let result;
-      try{result=(await call(args))?.[args.key]}catch{}
-      if(!disposed&&seq===epoch)data[args.key]=result||error();
+      try{result=await call(args)}catch{}
+      if(!disposed&&seq===epoch){
+        for(const key of args.key==='all'?selected:[args.key])data[key]=result?.[key]||error();
+      }
     }));
     if(!disposed&&seq===epoch)draw();
   }
   draw();
-  return {refresh,draw,dispose(){disposed=true;epoch++;clearTimeout(timer)}};
+  function install(offers,selected){
+    for(const offer of offers)data[offer.key]={...offer,state:'available'};
+    start(selected,'install');
+  }
+  return {refresh,draw,install,dispose(){disposed=true;epoch++;clearTimeout(timer)}};
 }
 function xiQuotaDescription(row){
   const [status,amount]=row||[];
@@ -277,6 +290,84 @@ function xiControls(ctx,dock,size,options,layout,save){
   };
   const inFront=()=>!closing&&!ctx.disposed&&!document.hidden&&dock.isConnected&&
     (!document.hasFocus||document.hasFocus())&&!dock.classList.contains('dragging');
+  // Available downloads are separate from the one-time, post-install history.
+  let launchDone=false,launchBusy=false,launchAt=0,claim='',waitingForSpace=false,failures=0;
+  const startup=async(action,extra={})=>ctx.backend.call('startupUpdate',
+    {action,openedAt:performance.timeOrigin,...extra},{timeout:5000});
+  const room=()=>inFront()&&window.innerHeight>=260&&window.innerWidth>=230&&
+    (!dock.checkVisibility||dock.checkVisibility({visibilityProperty:true,opacityProperty:true}));
+  const canOffer=()=>done&&pane.hidden&&notice.hidden&&room();
+  function finishOffer(clicked=false){
+    if(!claim)return;
+    const held=claim;claim='';
+    const b=card.getBoundingClientRect();
+    const visible=clicked||(room()&&b.width>10&&b.height>10&&b.top>=0&&b.left>=0&&
+      b.bottom<=window.innerHeight+1&&b.right<=window.innerWidth+1&&
+      (!card.checkVisibility||card.checkVisibility({visibilityProperty:true,opacityProperty:true})));
+    launchDone=visible;launchAt=Date.now()+600;
+    startup(visible?'shown':'cancel',{ticket:held}).catch(()=>{});
+    if(!visible&&!closing)close();
+  }
+  function showOffers(result){
+    claim=result.ticket;
+    const offers=result.offers;
+    const labels={dragon:'小白龙桌宠',usage:'用量统计'};
+    card?.remove();
+    const root=card=el('section','whats-new available-updates','',pane);
+    root.setAttribute('aria-label','发现新版本');root.setAttribute('aria-live','polite');
+    const head=el('div','release-nav','',root);
+    el('h4','',offers.length===2?'✦ 两个插件有新版本':'✦ 发现新版本',head);
+    btn(head,'update-close','×',close).setAttribute('aria-label','稍后更新');
+    const body=el('div','release-list','',root);body.setAttribute('tabindex','0');
+    function install(selected){
+      if(root!==card||root.hidden||closing||ctx.disposed)return;
+      leaveUpdate();
+      dock.setAttribute('data-panel','size');
+      online.install(offers,selected);
+      layout();
+    }
+    for(const item of offers){
+      const block=el('div','module-notes','',body);block.dataset.plugin=item.key;
+      const tag=el('div','module-tag','',block);
+      el('strong','',labels[item.key],tag);
+      el('span','','v'+item.current+' → v'+item.version,tag);
+      if(offers.length>1)btn(tag,'update-one','更新',()=>install([item.key]))
+        .setAttribute('aria-label','只更新'+labels[item.key]);
+      const [title,... lines]=String(item.notes||'').trim().split(/\r?\n/);
+      el('h4','',title||'新版本已发布',block);
+      if(lines.length)el('div','release-copy',lines.join('\n').trim().replace(/^- /gm,'• '),block);
+    }
+    const footer=el('footer','','',root);
+    btn(footer,'defer','稍后',close).title='本次启动不再提醒';
+    btn(footer,'accept install-offer',offers.length===2?'全部更新':'一键更新',
+        ()=>install(offers.map(item=>item.key))).title='下载、校验、备份并热重载';
+    fields.hidden=true;pane.hidden=false;pane.classList.add('reading');
+    size.setAttribute('aria-expanded','true');dock.setAttribute('data-panel','update');
+    layout();
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{if(!closing&&claim===result.ticket)finishOffer()}));
+  }
+  function pollStartup(){
+    if(launchDone||launchBusy||claim||Date.now()<launchAt||!ctx.backend?.call||
+       typeof requestAnimationFrame!=='function'||!globalThis.performance?.timeOrigin||closing||ctx.disposed)return;
+    const ready=canOffer();
+    if(waitingForSpace&&!ready)return;
+    launchBusy=true;
+    startup('poll',{ready}).then(result=>{
+      failures=0;
+      if(result?.state==='wait'){
+        waitingForSpace=!!result.waitingForSpace;launchAt=Date.now()+650;return;
+      }
+      if(result?.state!=='offer'||!result.ticket){launchDone=true;return}
+      if(!canOffer()){
+        launchAt=Date.now()+500;
+        startup('cancel',{ticket:result.ticket}).catch(()=>{});return;
+      }
+      showOffers(result);
+    }).catch(()=>{
+      launchAt=Date.now()+2500;
+      if(++failures>=3)launchDone=true;
+    }).finally(()=>{launchBusy=false});
+  }
   const send=async(action,params)=>ctx.backend.call('updateNotice',{action,release:version,...params});
   function finishUpdate(clicked=false){
     if(!ticket)return;
@@ -298,6 +389,7 @@ function xiControls(ctx,dock,size,options,layout,save){
   }
   function leaveUpdate(){
     if(!card||card.hidden)return;
+    if(claim)finishOffer(true);
     if(ticket)finishUpdate(true);
     card.hidden=true;fields.hidden=false;pane.classList.remove('reading');
   }
@@ -329,6 +421,7 @@ function xiControls(ctx,dock,size,options,layout,save){
   // Called from the existing composer lifecycle. Do not interrupt settings,
   // a completion notice, another window, or the session that installed the update.
   function checkUpdate(){
+    pollStartup();
     if(done||busy||!pane.hidden||!notice.hidden||Date.now()<retryAt||!inFront()||
        !ctx.backend?.call||typeof requestAnimationFrame!=='function'||!globalThis.performance?.timeOrigin||
        window.innerHeight<260||window.innerWidth<230)return;
@@ -469,6 +562,7 @@ function xiControls(ctx,dock,size,options,layout,save){
     close,settings,
     dispose(){
       closing=true;online.dispose();clearTimeout(timer);dock.removeEventListener('keydown',escape,true);
+      if(claim)startup('cancel',{ticket:claim}).catch(()=>{});
       if(ticket)send('cancel',{ticket}).catch(()=>{});
     }
   };
