@@ -84,7 +84,7 @@ def gh(exe, *args, timeout=15):
         if any(x in detail for x in (b"http 401", b"gh auth login", b"not logged in")):
             raise Problem("请先用 GitHub CLI 登录有权限的账号")
         if b"http 404" in detail:
-            raise Problem("未找到版本，请检查私有仓库权限")
+            raise Problem("未找到版本，请检查仓库地址或访问权限")
         if b"http 403" in detail:
             raise Problem("GitHub 限制访问，请检查权限或稍后重试")
         if attempt < 2:
@@ -99,7 +99,9 @@ def api(exe, key, suffix=""):
 def latest(exe, key):
     repo = api(exe, key)
     require(repo["full_name"] == REPOS[key][0] and repo["id"] == REPOS[key][1]
-            and repo["owner"]["id"] == OWNER and repo["private"] and not repo["archived"],
+            and repo["owner"]["id"] == OWNER and not repo["archived"]
+            and repo["visibility"] in ("public", "private")
+            and repo["private"] is (repo["visibility"] == "private"),
             "仓库身份或可见性已改变")
     release = api(exe, key, "/releases/latest")
     tag = release["tag_name"]
