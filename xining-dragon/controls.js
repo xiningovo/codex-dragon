@@ -14,6 +14,24 @@ const xiControlsCss=`
 .tools .recent{color:#685388;display:block;text-align:center;font-size:11px;width:100%;padding-top:8px;
  border-top:1px solid #e7e0f5;margin-top:8px}
 .tools .recent:hover{text-decoration:underline}
+.tools{width:min(264px,calc(100vw - 28px))}
+.update-heading{margin-top:11px;padding-top:10px;border-top:1px solid #e2daf2}
+.update-heading h4{display:flex;align-items:center;gap:5px}
+.update-heading small{color:#77678e;font-weight:400;font-size:10px}
+.tools .check-all,.tools .package-action{font-size:11px;line-height:16px;font-weight:600;
+ color:#674799;background:#eae3fa;border-radius:8px;padding:4px 9px;flex:none}
+.tools .check-all:hover,.tools .package-action:hover{background:#dbd0f6}
+.tools .check-all,.package-row[data-state=available] .package-action{color:white;background:#7151b1}
+.tools .check-all:hover,.package-row[data-state=available] .package-action:hover{background:#593997}
+.tools button:disabled{opacity:.65;cursor:default}
+.package-row{display:flex;gap:6px;align-items:center;justify-content:space-between;margin-top:5px}
+.package-message{font-size:11px;color:#736589;line-height:1.45;overflow-wrap:anywhere}
+.package-row[data-state=error] .package-message{color:#9d452e}
+.package-row[data-state=current] .package-message,.package-row[data-state=installed] .package-message{color:#26725f}
+.package-row[data-state=available] .package-message{color:#593893;font-weight:600}
+.package-notes{margin-top:5px;color:#62537f;font-size:11px;line-height:1.5}
+.package-notes summary{cursor:pointer}
+.package-notes div{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:4px;padding:6px 8px;background:#eee8fb;border-radius:8px}
 .tools,.recap{max-height:var(--panel-room,calc(100vh - 32px));overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
 .tools .version-link{display:flex;width:100%;align-items:center;justify-content:space-between;gap:6px;margin-top:9px;
  padding:8px 0 0;border-top:1px solid #e3dcf3;font-size:11.5px;color:#695788}
@@ -74,6 +92,88 @@ const xiControlsCss=`
 .dock[data-panel] .size{opacity:1;pointer-events:auto}
 .dock[data-panel] .preview{opacity:0;pointer-events:none}
 `;
+// The gear loads local status only. A click is required for any network access.
+function xiOnline(ctx,fields,links,btn,visible){
+  const keys=['dragon','usage'],rows={},data={},names={dragon:'小白龙桌宠',usage:'用量统计'};
+  const phases={checking:'正在检查…',preparing:'正在确认版本…',downloading:'正在下载安装包…',
+    verifying:'正在校验文件…',installing:'正在安装并重载…'};
+  let timer,epoch=0,disposed=false;
+  const head=el('div','widgetrow update-heading','',fields);
+  fields.insertBefore(head,links.dragon);
+  const title=el('h4','','插件更新',head);
+  el('small','','GitHub',title);
+  const all=btn(head,'check-all','检查更新',()=>start(keys,'check'));
+  all.title='分别检查两个插件的 GitHub 正式版';
+  for(const key of keys){
+    const row=el('div','package-row','',fields);
+    row.dataset.plugin=key;
+    const message=el('span','package-message','',row);
+    message.setAttribute('role','status');
+    const action=btn(row,'package-action','检查',()=>start([key],data[key]?.state==='available'?'install':'check'));
+    const notes=el('details','package-notes','',fields);
+    el('summary','','本版变化',notes);
+    const detail=el('div','','',notes);
+    links[key].after(row,notes);
+    rows[key]={row,message,action,notes,detail};
+  }
+  const active=()=>keys.some(k=>Object.hasOwn(phases,data[k]?.state));
+  const call=args=>ctx.backend.call('pluginUpdate',args,{timeout:5000});
+  const error=()=>({state:'error',message:'暂时无法连接更新服务'});
+  function draw(){
+    const working=active();
+    all.disabled=working;
+    all.textContent=working?(keys.some(k=>data[k]?.state==='checking')?'检查中…':'更新中…'):'检查更新';
+    for(const key of keys){
+      const {row,message,action,notes,detail}=rows[key], item=data[key]||{},state=item.state;
+      row.hidden=links[key].hidden&&!state;
+      row.dataset.state=state||'ready';
+      const statuses={current:'✓ 已是最新版本',available:'发现新版 v'+item.version,
+        absent:'用量统计未安装',ahead:'本地版本较新',installed:'✓ 已更新至 v'+item.version,
+        error:item.message||'检查失败，请重试'};
+      message.textContent=phases[state]||statuses[state]||'codex-'+key;
+      message.title='xiningovo/codex-'+key;
+      action.disabled=working;
+      action.hidden=!!phases[state]||state==='absent';
+      action.textContent=state==='available'?'一键更新':state==='error'?'重试':'检查';
+      action.setAttribute('aria-label',action.textContent+names[key]+(state==='available'?'至 v'+item.version:''));
+      action.title=state==='available'?'校验、备份并更新'+names[key]+'，随后热重载扩展':'检查'+names[key]+'的最新正式版';
+      notes.hidden=state!=='available'||!item.notes;
+      if(notes.hidden)notes.open=false;
+      if(!notes.hidden)detail.textContent=item.notes;
+    }
+    clearTimeout(timer);
+    if(working&&visible()&&!disposed)timer=setTimeout(refresh,550);
+  }
+  async function refresh(){
+    if(disposed||!visible()||!ctx.backend?.call)return;
+    const seq=++epoch;
+    try{
+      const result=await call({action:'status'});
+      if(disposed||seq!==epoch)return;
+      for(const key of keys)data[key]=result?.[key]||null;
+    }catch{
+      if(disposed||seq!==epoch)return;
+      for(const key of keys)if(phases[data[key]?.state])data[key]=error();
+    }
+    draw();
+  }
+  async function start(selected,action){
+    if(disposed||!visible()||active())return;
+    const seq=++epoch;
+    const requests=selected.map(key=>({key,action,target:data[key]?.version}));
+    for(const {key} of requests)data[key]={state:action==='install'?'preparing':'checking'};
+    draw();
+    clearTimeout(timer);
+    await Promise.all(requests.map(async args=>{
+      let result;
+      try{result=(await call(args))?.[args.key]}catch{}
+      if(!disposed&&seq===epoch)data[args.key]=result||error();
+    }));
+    if(!disposed&&seq===epoch)draw();
+  }
+  draw();
+  return {refresh,draw,dispose(){disposed=true;epoch++;clearTimeout(timer)}};
+}
 function xiQuotaDescription(row){
   const [status,amount]=row||[];
   if(status==='reset')return '周期已变';
@@ -147,6 +247,7 @@ function xiControls(ctx,dock,size,options,layout,save){
   const statsLink=btn(fields,'version-link usage-version','用量统计',()=>{if(usage)openHistory(usage)});
   statsLink.hidden=true;statsLink.setAttribute('aria-expanded','false');
   const statsBadge=el('b','','',statsLink);
+  const online=xiOnline(ctx,fields,{dragon:versionLink,usage:statsLink},btn,()=>!closing&&!pane.hidden&&!fields.hidden);
   function setUsage(data){
     if(closing)return;
     usage=data?.id===statsId&&data.entries?.[0]?.version===data.version?{...data,label:'用量统计'}:null;
@@ -155,6 +256,7 @@ function xiControls(ctx,dock,size,options,layout,save){
       statsBadge.textContent='v'+usage.version;
       statsLink.setAttribute('aria-label','用量统计 v'+usage.version+'，查看更新日志');
     }
+    online.draw();
   }
   const history=el('section','release-log','',pane);
   history.hidden=true;history.setAttribute('aria-label','更新日志');
@@ -287,6 +389,7 @@ function xiControls(ctx,dock,size,options,layout,save){
     activeLink().setAttribute('aria-expanded','false');
     if(restore){
       dock.setAttribute('data-panel','size');layout();
+      online.refresh();
       activeLink().focus?.({preventScroll:true});
     }
   }
@@ -332,6 +435,7 @@ function xiControls(ctx,dock,size,options,layout,save){
     clearTimeout(timer);notice.hidden=true;pane.hidden=false;
     size.setAttribute('aria-expanded','true');dock.setAttribute('data-panel','size');
     recent.hidden=!last;
+    online.refresh();
     if(ctx.backend?.call)Promise.resolve().then(()=>ctx.backend.call('usageHistory',{})).then(setUsage).catch(()=>{});
     apply(options.size,false);
     report('size',pane);
@@ -364,7 +468,7 @@ function xiControls(ctx,dock,size,options,layout,save){
     },
     close,settings,
     dispose(){
-      closing=true;clearTimeout(timer);dock.removeEventListener('keydown',escape,true);
+      closing=true;online.dispose();clearTimeout(timer);dock.removeEventListener('keydown',escape,true);
       if(ticket)send('cancel',{ticket}).catch(()=>{});
     }
   };

@@ -1,4 +1,4 @@
-// Private stdin/stdout pipes only. No network listener or shell commands.
+// Local metrics and an on-demand release check. No network listener or shell.
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
@@ -14,6 +14,67 @@ const {version}=JSON.parse(readFileSync(manifest,'utf8'));
 const installedAt=statSync(manifest).mtimeMs;
 const python = join(process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'),
   'Programs', 'Python', 'Python311', 'python.exe');
+const updater = fileURLToPath(new URL('./updater.py', import.meta.url));
+
+// Keep slow downloads outside the request timeout. Only the current, checked
+// version can be installed. Neither a URL nor a file path comes from the page.
+function createUpdater(dataDir) {
+  const keys=['dragon','usage'], jobs=new Map(), results=new Map();
+  const running=new Set(['preparing','downloading','verifying','installing']);
+  function last(key){
+    if(!dataDir)return null;
+    try{
+      const row=JSON.parse(readFileSync(join(dataDir,'updater',key+'.json'),'utf8'));
+      if(!Number.isFinite(row.at)||Date.now()-row.at>300000)return null;
+      if(running.has(row.state)&&Date.now()-row.at>180000)return {state:'error',message:'更新已中断，请重新检查'};
+      if(running.has(row.state)||row.state==='installed'||row.state==='error')return row;
+    }catch{}
+    return null;
+  }
+  function status(){
+    return Object.fromEntries(keys.map(key=>[key,results.get(key)||last(key)]));
+  }
+  const fail=message=>({state:'error',message});
+  return function request({action,key,target}={}){
+    if(action==='status')return status();
+    if(!keys.includes(key)||!['check','install'].includes(action))throw Error('无效的更新请求');
+    const snapshot=status();
+    if(jobs.has(key)||keys.some(k=>running.has(snapshot[k]?.state)))return snapshot;
+    const args=['-I','-B','-u',updater,action,key];
+    if(action==='install'){
+      const row=results.get(key);
+      if(row?.state!=='available'||row.version!==target||!validVersion(target)||
+         !/^[a-f0-9]{64}$/.test(row.digest)||Date.now()-row.checked>15*60000){
+        results.set(key,fail('请重新检查更新'));return status();
+      }
+      args.push(row.version,row.digest);
+    }
+    if(!existsSync(python)||!existsSync(updater)){
+      results.set(key,fail('缺少 Python 3.11 或更新组件'));return status();
+    }
+    const env=Object.fromEntries(['SYSTEMROOT','WINDIR','USERPROFILE','LOCALAPPDATA','APPDATA','ProgramFiles',
+      'TEMP','TMP','PATH','HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','NO_PROXY']
+      .filter(k=>process.env[k]).map(k=>[k,process.env[k]]));
+    const proc=spawn(python,args,{stdio:['ignore','pipe','ignore'],shell:false,windowsHide:true,env});
+    jobs.set(key,proc);
+    results.set(key,{state:action==='check'?'checking':'preparing',version:target});
+    const finish=()=>{
+      if(jobs.get(key)!==proc)return;
+      jobs.delete(key);
+      const row=results.get(key);
+      if(row.state==='checking'||running.has(row.state))results.set(key,fail('更新进程中断，请重试'));
+    };
+    proc.once('error',finish);
+    createInterface({input:proc.stdout}).on('line',line=>{
+      if(jobs.get(key)!==proc)return;
+      try{
+        const row=JSON.parse(line);
+        if(row?.state)results.set(key,{...row,checked:Date.now()});
+      }catch{}
+    }).once('close',finish);
+    return status();
+  };
+}
 
 function createReader() {
   let worker, idle;
@@ -131,6 +192,7 @@ export default function localUsage({dataDir} = {}) {
   const readSummary = createReader(), readBar = createReader();
   let summary = null;
   return {
+    pluginUpdate:createUpdater(dataDir),
     async usageHistory(){return usageCatalog()},
     async updateNotice(args){return updates(dataDir,args)},
     async motion({kind,pose,frames,reduced,width,height}={}){

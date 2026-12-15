@@ -95,7 +95,7 @@ function xiCompanion(ctx,container,refresh){
   const today=el('b','','—',daily);
   el('span','',' tok',daily);
   const size=button('size','小白龙设置、用量和更新日志');
-  size.textContent='⚙︎';size.title='小白龙设置、用量和更新日志';
+  size.textContent='⚙︎';size.title='小白龙设置、检查更新和更新日志';
   const motion=xiDragon(ctx,dock,face,photo,button,check);
   const controls=xiControls(ctx,dock,size,options,layout,save);
   let limits=[],todayTokens=null,date='',received=0,source=null,anchor=null,drag=null,nextCheck=0,
@@ -153,13 +153,13 @@ function xiCompanion(ctx,container,refresh){
     let bottom=h-5;
     // Keep the send button accessible even with a narrow chat or an open side panel.
     const reading=panel==='history'||panel==='update';
-    const panelWidth=reading?336:panel?220:options.collapsed?0:136;
+    const panelWidth=reading?336:panel==='size'?264:panel?220:options.collapsed?0:136;
     if(gap<Math.max(pet,panelWidth)+margin+4 && rect.bottom>h-300){
       const top=anchor.closest('[data-codex-composer-root]')?.getBoundingClientRect?.().top;
       bottom=Math.max(106,Math.min(bottom,top>50?top-9:rect.top-144));
     }
     const clearance=reading?Math.min(424,Math.max(180,bottom-pet)):
-      panel==='size'?258:panel?215:45;
+      panel==='size'?364:panel?215:45;
     if(panel)bottom=Math.min(h-5,Math.max(bottom,clearance+56));
     pet=Math.min(pet,Math.max(56,bottom-clearance));
     const expanded=!panel&&!options.collapsed&&bottom>=pet+161;
