@@ -312,7 +312,21 @@ export default function localUsage({dataDir} = {}) {
       if(!Array.isArray(ids)||ids.length>32||ids.some(id=>typeof id!=='string'||!/^[-\w]{1,100}$/.test(id)))throw Error('任务编号不正确');
       return readSummary({monitor:ids});
     },
-    startupUpdate(args){return existsSync(updater)?launchCheck(args):{state:'quiet'}},
+    startupUpdate(args){
+      if(!existsSync(updater))return {state:'quiet'};
+      if(args?.action==='poll'){
+        const rows=Object.values(pluginUpdate({action:'status'}));
+        // An extension reload can land before the installer records its result.
+        if(rows.some(r=>['preparing','downloading','verifying','installing'].includes(r?.state)))
+          return {state:'wait',animation:'transfer'};
+        if(rows.some(r=>r?.state==='installed'&&Date.now()-r.at<12000))
+          return {...launchCheck(args),animation:'success'};
+      }
+      const result=launchCheck(args);
+      if(args?.action!=='poll')return result;
+      const checking=Object.values(pluginUpdate({action:'status'})).some(r=>r?.state==='checking');
+      return {...result,animation:checking?'check':''};
+    },
     async usageHistory(){return usageCatalog()},
     async updateNotice(args){return updates(dataDir,args)},
     async motion({kind,pose,frames,reduced,width,height}={}){

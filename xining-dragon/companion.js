@@ -139,7 +139,8 @@ function xiCompanion(ctx,container,refresh){
     if(!quota.hidden)return true;
     try{return !!ctx.get?.('xiningUsageDetailsV1')?.isOpen?.()}catch{return false}
   }
-  const controls=xiControls(ctx,dock,size,options,layout,save,blocked);
+  const controls=xiControls(ctx,dock,size,options,layout,save,blocked,
+    key=>{if(assist.prefs.updates)motion.updateAction?.(key)});
   const assist=xiAssistant(ctx,dock,motion,controls,layout,blocked);
   let limits=[],todayTokens=null,date='',received=0,source=null,anchor=null,drag=null,nextCheck=0,
     disposed=false,verified=false,frame=0,showing=false,clickAfterDrag=false,lastRequest=0;
@@ -425,6 +426,7 @@ function xiCompanion(ctx,container,refresh){
     if(!quota.hidden&&quotaThread!==id){hideQuota(false);layout()}
     quotaThread=id;
     const transition=motion.sync(id,data,waiting);
+    if(transition==='complete')motion.burst?.();
     controls.sync(id,data,transition);assist.track(id,data,waiting,transition);
   },dispose(){
     disposed=true;stopClock();resize?.disconnect();assist.dispose();motion.dispose();controls.dispose();

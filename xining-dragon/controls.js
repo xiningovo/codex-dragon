@@ -98,11 +98,21 @@ const xiControlsCss=`
 .dock[data-panel] .preview{opacity:0;pointer-events:none}
 `;
 // The gear and the startup card share the same checked versions and install state.
-function xiOnline(ctx,fields,links,btn,visible){
+function xiUpdatePose(items){
+  const active=items.filter(Boolean);
+  if(active.some(row=>row.state==='downloading'&&/重试|自动续传/.test(row.message)))return 'retry';
+  if(active.some(row=>['downloading','preparing','installing'].includes(row.state)))return 'transfer';
+  if(active.some(row=>['checking','verifying'].includes(row.state)))return 'check';
+  if(active.some(row=>row.state==='error'&&/连接|超时|网络|中断/.test(row.message)))return 'lost';
+  if(active.some(row=>row.state==='error'))return 'failed';
+  if(active.some(row=>row.state==='installed'))return 'success';
+  return active.some(row=>row.state==='available')?'ready':'';
+}
+function xiOnline(ctx,fields,links,btn,visible,animate=()=>{}){
   const keys=['dragon','usage'],rows={},data={},names={dragon:'小白龙桌宠',usage:'用量统计'};
   const phases={checking:'正在检查…',preparing:'正在确认版本…',downloading:'正在下载安装包…',
     verifying:'正在校验文件…',installing:'正在安装并重载…'};
-  let timer,epoch=0,disposed=false;
+  let timer,epoch=0,disposed=false,observing=false,tracking=[];
   const head=el('div','widgetrow update-heading','',fields);
   fields.insertBefore(head,links.dragon);
   const title=el('h4','','插件更新',head);
@@ -147,10 +157,14 @@ function xiOnline(ctx,fields,links,btn,visible){
       if(!notes.hidden)detail.textContent=item.notes;
     }
     clearTimeout(timer);
-    if(working&&visible()&&!disposed)timer=setTimeout(refresh,550);
+    if(observing){
+      animate(xiUpdatePose(tracking.map(key=>data[key])));
+      if(!working)observing=false;
+    }
+    if(working&&(visible()||observing)&&!disposed)timer=setTimeout(refresh,550);
   }
   async function refresh(){
-    if(disposed||!visible()||!ctx.backend?.call)return;
+    if(disposed||(!visible()&&!observing)||!ctx.backend?.call)return;
     const seq=++epoch;
     try{
       const result=await call({action:'status'});
@@ -168,7 +182,8 @@ function xiOnline(ctx,fields,links,btn,visible){
     const requests=action==='install'&&selected.length===2?
       [{key:'all',action,target:Object.fromEntries(selected.map(k=>[k,data[k].version]))}]:
       selected.map(key=>({key,action,target:data[key]?.version}));
-    for(const {key} of requests)data[key]={state:action==='install'?'preparing':'checking'};
+    observing=true;tracking=selected;
+    for(const key of selected)data[key]={state:action==='install'?'preparing':'checking'};
     draw();
     clearTimeout(timer);
     await Promise.all(requests.map(async args=>{
@@ -194,7 +209,7 @@ function xiQuotaDescription(row){
   if(amount===0)return '快照未变';
   return amount.toLocaleString('zh-CN',{maximumFractionDigits:3})+' 个百分点';
 }
-function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false){
+function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=()=>{}){
   const pane=el('section','tools','',dock);
   pane.hidden=true;pane.setAttribute('aria-label','小白龙设置');
   const fields=el('div','settings-fields','',pane);
@@ -260,7 +275,7 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false){
   const statsLink=btn(fields,'version-link usage-version','用量统计',()=>{if(usage)openHistory(usage)});
   statsLink.hidden=true;statsLink.setAttribute('aria-expanded','false');
   const statsBadge=el('b','','',statsLink);
-  const online=xiOnline(ctx,fields,{dragon:versionLink,usage:statsLink},btn,()=>!closing&&!pane.hidden&&!fields.hidden);
+  const online=xiOnline(ctx,fields,{dragon:versionLink,usage:statsLink},btn,()=>!closing&&!pane.hidden&&!fields.hidden,animate);
   function setUsage(data){
     if(closing)return;
     usage=data?.id===statsId&&data.entries?.[0]?.version===data.version?{...data,label:'用量统计'}:null;
@@ -346,6 +361,7 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false){
     layout();
     requestAnimationFrame(()=>requestAnimationFrame(()=>{if(!closing&&claim===result.ticket)finishOffer()}));
   }
+  let startupPose=false;
   function pollStartup(){
     if(launchDone||launchBusy||claim||Date.now()<launchAt||!ctx.backend?.call||
        typeof requestAnimationFrame!=='function'||!globalThis.performance?.timeOrigin||closing||ctx.disposed)return;
@@ -354,6 +370,10 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false){
     launchBusy=true;
     startup('poll',{ready}).then(result=>{
       failures=0;
+      if(result?.animation||startupPose){
+        animate(result?.animation||'');
+        startupPose=result?.animation==='check'||result?.animation==='transfer';
+      }
       if(result?.state==='wait'){
         waitingForSpace=!!result.waitingForSpace;launchAt=Date.now()+650;return;
       }
@@ -362,7 +382,7 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false){
         launchAt=Date.now()+500;
         startup('cancel',{ticket:result.ticket}).catch(()=>{});return;
       }
-      showOffers(result);
+      animate('ready');showOffers(result);
     }).catch(()=>{
       launchAt=Date.now()+2500;
       if(++failures>=3)launchDone=true;

@@ -1,6 +1,8 @@
 // Preferences live separately from the legacy layout and update receipts.
 const xiAssistCss=`
 .assist{border-top:1px solid #e0d9f2;margin-top:9px;padding-top:7px}
+.assist :is(.scene-preview,.update-preview){font-size:11px;background:#eae3fa;color:#65449b;border-radius:7px;padding:4px 7px;margin:0 4px 4px 0}
+.assist .scene-preview:disabled{opacity:.45}
 .assist summary{font-weight:600;cursor:pointer;color:#614399;padding:3px 0}
 .assist label,.tasks button{display:flex;align-items:center;justify-content:space-between;gap:4px;margin:6px 0;font-size:11.5px}
 .assist input[type=checkbox]{width:15px;height:15px;margin:0;cursor:pointer}
@@ -32,7 +34,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
  const load=(k,f)=>{try{return ctx.storage?.get(k)??memory.get(k)??f}catch{return memory.get(k)??f}};
  const save=(k,v)=>{memory.set(k,v);try{ctx.storage?.set(k,v)}catch{}};
  const prefs={low:true,tasks:true,interact:true,outfit:'classic',cycle:false,voice:false,
-   rest:'0',festival:true,birthday:'',edge:false,report:false,...load('assistant-v1',{})};
+   scene:'auto',updates:true,rest:'0',festival:true,birthday:'',edge:false,report:false,...load('assistant-v1',{})};
  let limits=[],visibleId='',start=Date.now(),lastTick=0,lastSpeak=0,probeAt=0,probing=false,active=null,disposed=false,dirty=true;
  const tasks=new Map(),requests=new Map(),queue=[],stops=[];
  // Keep the last measured low snapshot while the bubble waits for the new period.
@@ -79,7 +81,15 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
  option('voice','本机中文语音');
  option('interact','摸头、戳脸与拖拽互动');
  option('edge','趴在输入框边缘');
- option('outfit','服装',[['classic','白龙原装'],['sleepwear','星月睡衣'],['maid','茶会女仆'],['spring','新春红袄'],['xmas','圣诞冬装']]);
+ option('outfit','服装',[['classic','白龙原装'],['sleepwear','星月睡衣'],['maid','茶会女仆'],['spring','新春红袄'],['xmas','圣诞冬装'],
+   ['starlight','星河占星师'],['raincoat','小鸭雨衣'],['sakura','樱花和服']]);
+ option('scene','互动场景',[['auto','跟随服装'],['stars','流星'],['rain','阵雨'],['petals','落樱'],['off','关闭']]);
+ const sceneDemo=el('button','scene-preview','试试场景',settings);
+ sceneDemo.type='button';sceneDemo.onclick=()=>motion.playScene?.();
+ const demo=el('button','update-preview','预览更新动作',settings);
+ demo.type='button';demo.title='仅预览动作，不会联网或更新。再次点击结束';
+ demo.onclick=()=>motion.previewUpdate?.();
+ option('updates','更新互动动画');
  option('cycle','昼夜自动换装与问候');
  option('festival','节日与生日彩蛋');
  const birth=el('input','','',el('label','','生日（月-日）',settings));
@@ -101,6 +111,9 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
      (prefs.cycle?(night?'夜深啦，别忘了休息。':hour<12?'早安，今天也一起加油！':hour<18?'下午好，喝杯茶吧。':'晚上好，辛苦啦！'):'');
    greeting.textContent=line;
    motion.dress?.(costume,night&&prefs.cycle,party);
+   motion.scenery?.(prefs.scene);
+   sceneDemo.disabled=prefs.scene==='off';
+   if(!prefs.updates)motion.updateAction?.('');
    if(line)enqueue(party?'festival':'cycle',party?'小白龙的祝福':'小白龙',line,null,day(now)+(party||Math.floor(hour/6)));
  }
  let nextTime=0;
