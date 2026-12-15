@@ -60,7 +60,8 @@ function createUpdater(dataDir) {
     if(!existsSync(python)||!existsSync(updater)){
       setAll(fail('缺少 Python 3.11 或更新组件'));return status();
     }
-    const env=Object.fromEntries(['SYSTEMROOT','WINDIR','USERPROFILE','LOCALAPPDATA','APPDATA','ProgramFiles',
+    // Only Python and the local manager run here. Never forward GitHub tokens or CLI configuration.
+    const env=Object.fromEntries(['SYSTEMROOT','WINDIR','USERPROFILE','LOCALAPPDATA','APPDATA',
       'TEMP','TMP','PATH','HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','NO_PROXY']
       .filter(k=>process.env[k]).map(k=>[k,process.env[k]]));
     const proc=spawn(python,args,{stdio:['ignore','pipe','ignore'],shell:false,windowsHide:true,env});

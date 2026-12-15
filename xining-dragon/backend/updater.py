@@ -1,4 +1,8 @@
 """Read stable releases on launch. Install only an explicitly selected version."""
+from http.client import HTTPException
+from urllib.error import HTTPError
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 import hashlib
 import io
 import json
@@ -15,7 +19,6 @@ import zipfile
 REPOS = {"dragon": ("xiningovo/codex-dragon", 1498076226),
          "usage": ("xiningovo/codex-usage", 1498076655)}
 OWNER = 243949881
-GH_HASH = "76f889ffbbae5ea459b92e11208bcf1d88a60f915655b5c39100e4033d900cf3"
 MANAGER_HASH = "b3a3d5bafeeafc2f6bbb8ee9fa81fdd9a59bd4d295862f69337d31648976387f"
 VERSION = r"(?:0|[1-9]\d{0,7})\.(?:0|[1-9]\d{0,7})\.(?:0|[1-9]\d{0,7})"
 MAX_ZIP = 24 * 1024**2
@@ -59,51 +62,77 @@ def installed(root, key):
     return meta["version"]
 
 
-def gh_path():
-    private = Path(os.environ["LOCALAPPDATA"]) / "Programs/XiningPlugins/gh.exe"
-    if private.is_file():
-        require(sha(private.read_bytes()) == GH_HASH, "本地 GitHub CLI 校验失败")
-        return private
-    standard = Path(os.environ["ProgramFiles"]) / "GitHub CLI/gh.exe"
-    require(standard.is_file(), "请先安装 GitHub CLI 并登录")
-    return standard
+# A new opener has no GitHub account, cookie jar, netrc or auth handler.
+# Resolve releases by fixed repository names, never by URLs from the page or notes.
+API_HOST = "api.github.com"
+ASSET_HOSTS = {"release-assets.githubusercontent.com", "objects.githubusercontent.com",
+               "github-releases.githubusercontent.com"}
+MAX_METADATA = 2 * 1024**2
 
 
-def gh(exe, *args, timeout=15):
-    env = dict(os.environ, GH_HOST="github.com", GH_PROMPT_DISABLED="1", GH_PAGER="",
-               GH_NO_UPDATE_NOTIFIER="1", GH_NO_EXTENSION_UPDATE_NOTIFIER="1")
-    for attempt in range(3):
+class AssetRedirect(HTTPRedirectHandler):
+    max_redirections = 3
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        origin, dest = urlsplit(req.full_url), urlsplit(newurl)
+        if not (origin.netloc == "github.com" and dest.scheme == "https"
+                and dest.netloc in ASSET_HOSTS and not dest.fragment):
+            fp.close()
+            raise Problem("下载地址与 GitHub 官方地址不符，已停止更新")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def fetch(url, limit, *, attachment=False):
+    target = urlsplit(url)
+    require(target.scheme == "https" and target.netloc == ("github.com" if attachment else API_HOST))
+    headers = {"User-Agent":"xining-dragon-updater", "Accept-Encoding":"identity",
+               "Accept":"application/octet-stream" if attachment else "application/vnd.github+json"}
+    opener = build_opener(AssetRedirect())
+    deadline = time.monotonic() + (55 if attachment else 25)
+    for attempt in range(4):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
         try:
-            result = subprocess.run([str(exe), *args], stdin=subprocess.DEVNULL, capture_output=True,
-                                    env=env, timeout=timeout, creationflags=subprocess.CREATE_NO_WINDOW)
-        except subprocess.TimeoutExpired:
-            raise Problem("GitHub 连接超时，请重试")
-        if result.returncode == 0:
-            return result.stdout
-        detail = result.stderr.lower()
-        if any(x in detail for x in (b"http 401", b"gh auth login", b"not logged in")):
-            raise Problem("请先用 GitHub CLI 登录有权限的账号")
-        if b"http 404" in detail:
-            raise Problem("未找到版本，请检查仓库地址或访问权限")
-        if b"http 403" in detail:
-            raise Problem("GitHub 限制访问，请检查权限或稍后重试")
-        if attempt < 2:
-            time.sleep(0.6 * (attempt + 1))
-    raise Problem("GitHub 访问失败，请重试")
+            with opener.open(Request(url, headers=headers), timeout=min(remaining, 20 if attachment else 9)) as response:
+                require(response.status == 200, "GitHub 响应不完整")
+                length = response.headers.get("Content-Length")
+                if length is not None:
+                    require(length.isdigit() and 0 < int(length) <= limit, "GitHub 响应大小不符")
+                data = response.read(limit + 1)
+                require(len(data) <= limit, "GitHub 响应超出大小限制")
+                if data and (length is None or len(data) == int(length)) and (not attachment or len(data) == limit):
+                    return data
+        except HTTPError as err:
+            err.close()
+            if err.code == 429 or (err.code == 403 and err.headers.get("X-RateLimit-Remaining") == "0"):
+                raise Problem("GitHub 匿名请求已达上限，请稍后重试") from None
+            if err.code == 404:
+                raise Problem("未找到公开的正式版或安装包") from None
+            if err.code not in (408, 500, 502, 503, 504):
+                raise Problem("GitHub 暂时无法访问，请稍后重试") from None
+        except (OSError, HTTPException):
+            pass
+        if attempt < 3:
+            time.sleep(0.4 * (attempt + 1))
+    raise Problem("GitHub 连接中断或超时，请稍后重试")
 
 
-def api(exe, key, suffix=""):
-    return json.loads(gh(exe, "api", "--hostname", "github.com", "repos/" + REPOS[key][0] + suffix))
+def api(key, suffix=""):
+    url = "https://" + API_HOST + "/repos/" + REPOS[key][0] + suffix
+    try:
+        return json.loads(fetch(url, MAX_METADATA))
+    except (ValueError, UnicodeError):
+        raise Problem("GitHub 版本信息格式不正确") from None
 
 
-def latest(exe, key):
-    repo = api(exe, key)
+def latest(key):
+    repo = api(key)
     require(repo["full_name"] == REPOS[key][0] and repo["id"] == REPOS[key][1]
             and repo["owner"]["id"] == OWNER and not repo["archived"]
-            and repo["visibility"] in ("public", "private")
-            and repo["private"] is (repo["visibility"] == "private"),
+            and repo["visibility"] == "public" and repo["private"] is False,
             "仓库身份或可见性已改变")
-    release = api(exe, key, "/releases/latest")
+    release = api(key, "/releases/latest")
     tag = release["tag_name"]
     require(not release["draft"] and not release["prerelease"] and tag.startswith("v"))
     version(tag[1:])
@@ -111,24 +140,24 @@ def latest(exe, key):
     assets = {a["name"]:a for a in release["assets"]}
     require(len(release["assets"]) == 2 and set(assets) == {name, "SHA256SUMS.txt"}, "安装包或校验文件不完整")
     for filename, asset in assets.items():
-        require(asset["state"] == "uploaded" and 0 < asset["size"] <= (MAX_ZIP if filename == name else 512)
+        require(asset["state"] == "uploaded" and type(asset["size"]) is int and 0 < asset["size"] <= (MAX_ZIP if filename == name else 512)
                 and re.fullmatch(r"sha256:[0-9a-f]{64}", asset.get("digest") or ""), "附件缺少有效校验值")
     notes = (release.get("body") or "").split("\n### 安装", 1)[0].strip().removeprefix("## ")
     return dict(version=tag[1:], name=name, assets=assets, notes=notes[:600],
                 digest=assets[name]["digest"].split(":")[1])
 
 
-def check(exe, root, key):
+def check(root, key):
     current = installed(root, key)
-    info = latest(exe, key)
+    info = latest(key)
     state = "absent" if not current else ("available" if version(info["version"]) > version(current)
             else "current" if info["version"] == current else "ahead")
     return dict(state=state, current=current, version=info["version"], digest=info["digest"], notes=info["notes"])
 
 
-def tree(exe, key, number):
+def tree(key, number):
     version(number)
-    result = api(exe, key, f"/git/trees/v{number}?recursive=1")
+    result = api(key, f"/git/trees/v{number}?recursive=1")
     require(not result["truncated"])
     return {e["path"]:e["sha"] for e in result["tree"] if e["type"] == "blob" and e["mode"] == "100644"}
 
@@ -174,27 +203,20 @@ def unpack(data, key, number, expected):
     return files
 
 
-def download(exe, key, info, folder):
+def download(key, info):
     name, number = info["name"], info["version"]
-    # Each attempt has its own directory. Never overwrite a partial download.
-    for attempt in range(2):
-        dst = folder / str(attempt)
-        dst.mkdir()
-        try:
-            gh(exe, "release", "download", "v"+number, "--repo", REPOS[key][0], "--dir", str(dst),
-               "--pattern", name, "--pattern", "SHA256SUMS.txt", timeout=45)
-            break
-        except Problem as failure:
-            if attempt or not any(s in str(failure) for s in ("访问失败", "连接超时")):
-                raise
-    for filename, asset in info["assets"].items():
-        path = dst / filename
-        require(path.stat().st_size == asset["size"] and "sha256:" + sha(path.read_bytes()) == asset["digest"])
-    sums = (dst / "SHA256SUMS.txt").read_bytes()
-    require(sums.decode("ascii").strip() == info["digest"] + "  " + name)
-    remote = tree(exe, key, number)
+    base = f"https://github.com/{REPOS[key][0]}/releases/download/v{number}/"
+    def verified(filename):
+        asset = info["assets"][filename]
+        data = fetch(base + filename, asset["size"], attachment=True)
+        require(len(data) == asset["size"] and "sha256:" + sha(data) == asset["digest"],
+                "下载的附件校验失败，已保留原版")
+        return data
+    sums = verified("SHA256SUMS.txt")
+    require(sums.strip() == (info["digest"] + "  " + name).encode("ascii"), "校验文件与安装包不符")
+    remote = tree(key, number)
     require(remote.get("SHA256SUMS.txt") == blob(sums), "校验文件与版本标签不符")
-    return unpack((dst / name).read_bytes(), key, number, sources(remote, key))
+    return unpack(verified(name), key, number, sources(remote, key))
 
 
 def reload_plugins(manager, keys):
@@ -247,11 +269,11 @@ def swap(plans, reload):
         raise Problem("安装失败，已还原旧版") from failure
 
 
-def install(exe, root, key, target, digest, store, manager, progress):
-    return install_many(exe, root, {key:(target,digest)}, store, manager, progress)[key]
+def install(root, key, target, digest, store, manager, progress):
+    return install_many(root, {key:(target,digest)}, store, manager, progress)[key]
 
 
-def install_many(exe, root, selected, store, manager, progress):
+def install_many(root, selected, store, manager, progress):
     require(selected and selected.keys() <= REPOS.keys())
     require(manager.is_file() and sha(manager.read_bytes()) == MANAGER_HASH, "Codex++ 版本已变化，需先核对兼容性")
     plans, originals = [], {}
@@ -262,14 +284,14 @@ def install_many(exe, root, selected, store, manager, progress):
         for key, (target, digest) in selected.items():
             current = installed(root, key)
             require(current and version(target) > version(current), "本地版本已变化，请重新检查")
-            info = latest(exe, key)
+            info = latest(key)
             require(target == info["version"] and info["digest"] == digest, "发布内容已变化，请重新检查")
             progress("downloading")
             work = Path(tmp) / key
             work.mkdir()
-            files = download(exe, key, info, work)
+            files = download(key, info)
             progress("verifying")
-            originals[key] = current, sources(tree(exe, key, current), key)
+            originals[key] = current, sources(tree(key, current), key)
             folder = root / ("xining-" + key)
             staged = work / "staged"
             for name, data in files.items():
@@ -298,9 +320,8 @@ def main():
     action, key, *args = sys.argv[1:]
     require((key in REPOS and action in ("check", "install")) or (key == "all" and action == "install"))
     root = Path(__file__).resolve().parents[2]
-    exe = gh_path()
     if action == "check":
-        return check(exe, root, key)
+        return check(root, key)
     keys = ("dragon","usage") if key == "all" else (key,)
     require(len(args) == len(keys)*2)
     selected = {k:(args[i*2],args[i*2+1]) for i,k in enumerate(keys)}
@@ -329,7 +350,7 @@ def main():
                 record(k, dict(state=stage, version=v))
         try:
             progress("preparing")
-            result = install_many(exe, root, selected, store, manager, progress)
+            result = install_many(root, selected, store, manager, progress)
         except Exception as error:
             result = {k:dict(state="error", message=reason(error)) for k in keys}
         for k in keys:

@@ -106,9 +106,9 @@ function xiOnline(ctx,fields,links,btn,visible){
   const head=el('div','widgetrow update-heading','',fields);
   fields.insertBefore(head,links.dragon);
   const title=el('h4','','插件更新',head);
-  el('small','','GitHub',title);
+  el('small','','GitHub · 免登录',title);
   const all=btn(head,'check-all','检查更新',()=>start(keys,'check'));
-  all.title='分别检查两个插件的 GitHub 正式版';
+  all.title='匿名检查两个公开仓库的最新正式版，无需安装 GitHub CLI';
   for(const key of keys){
     const row=el('div','package-row','',fields);
     row.dataset.plugin=key;
