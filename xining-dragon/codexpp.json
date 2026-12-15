@@ -1,0 +1,23 @@
+{
+  "id": "xining-dragon",
+  "name": "小白龙 · 桌宠",
+  "version": "1.12.0",
+  "description": "独立的页内桌宠。跟随对话切换动作，显示剩余额度、今日 Token 和完成提示。",
+  "engines": {
+    "codexpp": ">=2.9.12 <3"
+  },
+  "renderer": [
+    "common.js",
+    "dragon.js",
+    "releases.js",
+    "controls.js",
+    "companion.js",
+    "main.js"
+  ],
+  "backend": {
+    "script": "backend/main.mjs"
+  },
+  "permissions": {
+    "routes": []
+  }
+}

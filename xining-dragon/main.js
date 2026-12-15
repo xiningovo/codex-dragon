@@ -1,0 +1,102 @@
+// The dragon owns its overlay, approvals and selected-thread lifecycle.
+// It can reuse a fresh daily total, but never waits for a statistics slot.
+window.codexPlus.extension(ctx=>{
+  let widget=null,anchor=null,approvals=0,active=null,phase=null,job=null,dailyJob=null;
+  let pollAt=0,summaryAt=0,waitingSince=0,lastSummary=0,queued=false,layoutChecked=false;
+  function service(){
+    try{return ctx.get?.('xiningUsageDailyV1')}catch{return null}
+  }
+  function adopt(){
+    if(!widget||layoutChecked)return;
+    try{
+      const daily=service();
+      if(!daily)return;
+      widget.inherit(daily.previousLayout?.());
+      layoutChecked=true;
+    }catch{}
+  }
+  function applyDaily(snapshot){
+    if(!Number.isSafeInteger(snapshot?.today)||!Array.isArray(snapshot.limits)||!snapshot.at)return false;
+    if(snapshot.at>=lastSummary){widget?.update(snapshot);lastSummary=snapshot.at}
+    return true;
+  }
+  function daily(force=false){
+    if(!widget||!anchor||dailyJob||ctx.disposed||document.hidden)return;
+    const now=Date.now();
+    let shared;
+    try{
+      const provider=service();
+      if(provider){
+        shared=provider.read(force);
+        if(shared&&now-shared.at<60000&&applyDaily(shared)){
+          waitingSince=0;summaryAt=now+(force?700:3000);return;
+        }
+        if(!waitingSince)waitingSince=now;
+        if(now-waitingSince<5000){summaryAt=now+450;return}
+      }
+    }catch{}
+    const current={};
+    dailyJob=current;
+    ctx.backend.call('snapshot',{id:'',home:true},{timeout:7500}).then(value=>{
+      if(ctx.disposed||dailyJob!==current)return;
+      if(!applyDaily(value))throw Error('Invalid daily total');
+      waitingSince=0;summaryAt=Date.now()+(active?30000:15000);
+    }).catch(()=>{summaryAt=Date.now()+4500}).finally(()=>{if(dailyJob===current)dailyJob=null});
+  }
+  function currentThread(){
+    if(!anchor||anchor.getAttribute('data-composer-placement')==='home')return '';
+    try{return String(ctx.currentSessionId()||'')}catch{return ''}
+  }
+  function track(){
+    const id=currentThread();
+    if(active!==id){active=id;job=null;phase=null;pollAt=0}
+    widget.track(id,phase,approvals>0);
+    if(!id||job||Date.now()<pollAt)return;
+    const current={};job=current;
+    ctx.backend.call('snapshot',{id,home:false},{timeout:4500}).then(value=>{
+      if(ctx.disposed||job!==current||!widget||id!==currentThread()||!anchor?.isConnected||document.hidden)return;
+      const finished=phase?.phase?.state==='working'&&value?.phase?.state==='complete';
+      phase=value;pollAt=Date.now()+2000;
+      widget.track(id,phase,approvals>0);
+      if(finished)daily(true);
+    }).catch(()=>{if(job===current)pollAt=Date.now()+2000}).finally(()=>{if(job===current)job=null});
+  }
+  function visible(node){
+    return node?.isConnected&&(!node.checkVisibility||node.checkVisibility({visibilityProperty:true,opacityProperty:true}));
+  }
+  function sync(){
+    queued=false;
+    if(ctx.disposed||!widget||document.hidden)return;
+    adopt();
+    if(!visible(anchor))anchor=Array.from(document.querySelectorAll('[data-codex-composer-root]')).find(visible)||null;
+    widget.follow(anchor);
+    if(!anchor){job=null;return}
+    track();
+    if(Date.now()>=summaryAt)daily();
+  }
+  function schedule(){
+    if(queued||ctx.disposed||!widget||document.hidden)return;
+    queued=true;Promise.resolve().then(sync);
+  }
+  ctx.registerSlot({slot:'approval',render:()=>{
+    approvals++;schedule();
+    return ()=>{approvals=Math.max(0,approvals-1);schedule()};
+  }});
+  ctx.registerSlot({slot:'overlay',render:({container})=>{
+    const pet=xiCompanion(ctx,container,()=>daily(true));
+    widget=pet;anchor=null;lastSummary=summaryAt=pollAt=0;layoutChecked=false;
+    schedule();
+    return ()=>{
+      if(widget===pet){widget=anchor=job=dailyJob=active=phase=null}
+      pet.dispose();
+    };
+  }});
+  const wake=()=>{summaryAt=pollAt=0;anchor=null;schedule()};
+  ctx.on?.('extension/apply',wake);
+  ctx.on?.('extension/dispose',wake);
+  ctx.onScan(schedule,{phase:'light'});
+  ctx.listen(document,'visibilitychange',wake);
+  ctx.listen(window,'focus',wake);
+  ctx.listen(window,'pageshow',wake);
+  ctx.setInterval(schedule,400);
+});

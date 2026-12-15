@@ -1,0 +1,293 @@
+// Page companion. Shares the calendar summary and the selected chat's lifecycle markers.
+const xiCompanionCSS=`
+:host{position:fixed;inset:0;display:block;pointer-events:none!important;
+ font:12px/1.3 "Segoe UI","Microsoft YaHei UI",sans-serif;color:#382e58;font-variant-numeric:tabular-nums}
+:host([hidden]),[hidden]{display:none!important}
+*{box-sizing:border-box}
+.dock{position:absolute;bottom:5px;right:12px;width:var(--pet,110px);height:var(--pet,110px);pointer-events:none;user-select:none}
+button{appearance:none;font:inherit;text-align:inherit;cursor:pointer;color:inherit;padding:0;border:none;background:none;
+ pointer-events:auto;-webkit-app-region:no-drag;outline-offset:3px}
+button:focus-visible{outline:2px solid #a491f0}
+.portrait{position:absolute;inset:0;display:flex;align-items:end;justify-content:center;cursor:grab;touch-action:none;border-radius:43%}
+.portrait:active{cursor:grabbing}
+img{display:block;width:100%;height:100%;object-fit:contain;object-position:center bottom;pointer-events:none;
+ filter:drop-shadow(0 2px 3px #170e3844);transform-origin:bottom center;transition:transform .2s ease}
+.left img{scale:-1 1}
+.portrait:hover img{transform:translateY(-2px) rotate(-3deg)}
+.portrait:active img{transform:scale(.95,.9)}
+.bubble{position:absolute;bottom:calc(100% + 14px);right:0;width:136px;padding:8px 10px 9px;border-radius:21px;
+ background:linear-gradient(145deg,#fff 15%,#f4f0ff 88%);border:1.5px solid #c0b4ed;
+ box-shadow:0 4px 16px #130f3929,0 0 0 1px #261b4829;text-align:center}
+.left .bubble{right:auto;left:0}
+.bubble:after,.bubble:before{content:"";position:absolute;background:#f6f2ff;border:1px solid #b5a5ea;border-radius:50%;pointer-events:none}
+.bubble:before{bottom:-9px;left:57%;width:10px;height:7px;transform:rotate(-14deg)}
+.bubble:after{bottom:-16px;left:52%;width:5px;height:4px}
+.left .bubble:before{left:34%}.left .bubble:after{left:43%}
+.heading{display:flex;align-items:center;gap:5px;justify-content:center;font-size:11px;color:#69559d;font-weight:650}
+.heading:before{content:"";display:block;height:6px;width:6px;border-radius:50%;background:#9374da;box-shadow:0 0 0 2px #e5defa}
+[data-wait] .heading:before{background:#d69539;box-shadow:0 0 0 2px #faecd5}
+.numbers{display:grid;grid-template-columns:1fr 1fr;margin:6px -4px 5px}
+.value{font-size:10.5px;color:#776c91}
+.value+.value{border-left:1px solid #dfd9ef}
+strong{display:block;font-size:17px;letter-spacing:-.4px;font-weight:740;line-height:1.15;color:#59438e;margin-bottom:2px}
+strong[data-small]{font-size:13px;line-height:19.5px}
+strong[data-low]{color:#ae5227}
+.today{padding-top:5px;border-top:1px solid #dfd9ef;font-size:11px;color:#6c5b8e;white-space:nowrap}
+.today b{font-size:12px;font-weight:680;color:#574788}
+.size{position:absolute;right:-3px;top:1px;border-radius:9px;width:21px;height:21px;font-size:14px;
+ text-align:center;color:#f2ecff;background:#63548a;opacity:0;pointer-events:none;box-shadow:0 1px 4px #08172844}
+.left .size{right:auto;left:-3px}
+.dock:hover .size,.dock:focus-within .size{opacity:1;pointer-events:auto}
+.dragging button:not(.portrait){visibility:hidden}
+@media(prefers-reduced-motion:reduce){img{transition:none}.portrait:hover img,.portrait:active img{transform:none}}
+`;
+function xiQuotaRows(limits,now){
+  // Do not label a different period as a 5-hour or 7-day allowance.
+  return [300,10080].map(minutes=>{
+    const r=limits?.find(x=>x[1]===minutes);
+    if(!r||!Number.isFinite(r[2])||!Number.isFinite(Date.parse(r[0])))return null;
+    const reset=Number.isFinite(r[3])?r[3]*1000:null;
+    const stale=reset?reset<=now:now-Date.parse(r[0])>minutes*60000;
+    const n=Math.max(0,Math.min(100,100-r[2]));
+    return {left:stale?null:Number(n.toFixed(1)),reset,at:Date.parse(r[0])};
+  });
+}
+function xiCompanion(ctx,container,refresh){
+  const key='companion-layout-v1';
+  const clamp=(x,a,b)=>Math.min(Math.max(x,a),Math.max(a,b));
+  let prefs;
+  try{prefs=ctx.storage?.get(key)}catch{}
+  const normalized=prefs=>({side:prefs?.side==='left'?'left':'right',
+    y:Number.isFinite(prefs?.y)?clamp(prefs.y,0,1):1,
+    size:Number.isInteger(prefs?.size)?clamp(prefs.size,56,240):110,collapsed:prefs?.collapsed===true});
+  const options=normalized(prefs);
+  const save=()=>{try{ctx.storage?.set(key,{...options});prefs={...options}}catch{}};
+  function inherit(prior){
+    if(prefs||!prior||drag||disposed)return;
+    Object.assign(options,normalized(prior));
+    save();layout();
+    if(prefs)ctx.backend?.call('rendered',{view:'layout',width:options.size,height:options.size}).catch(()=>{});
+  }
+  const host=el('div','xi-companion','',container);
+  host.setAttribute('data-codex-plus-ext','xining-dragon');
+  host.style.setProperty('pointer-events','none','important');host.hidden=true;
+  const root=host.attachShadow({mode:'open'});
+  el('style','',xiCompanionCSS+xiDragonCss+xiControlsCss,root);
+  const dock=el('div','dock','',root);
+  const button=(name,label)=>{
+    const b=el('button',name,'',dock);b.type='button';b.setAttribute('aria-label',label);return b;
+  };
+  const face=button('portrait','小白龙，展开或收起用量气泡');
+  face.title='小白龙 · 单击收起或展开 · 拖到两侧吸附 · 右键复位';
+  const photo=el('img','','',face);
+  photo.alt='';photo.draggable=false;photo.decoding='async';
+  const bubble=button('bubble','Codex 剩余额度和今日用量');
+  el('div','heading','Codex 剩余',bubble);
+  const numbers=el('div','numbers','',bubble);
+  const labels=['5 小时','每周'];
+  const amounts=labels.map(label=>{
+    const cell=el('div','value','',numbers);
+    const amount=el('strong','','—',cell);
+    el('span','',label,cell);return amount;
+  });
+  const daily=el('div','today','',bubble);
+  el('span','','今日 ',daily);
+  const today=el('b','','—',daily);
+  el('span','',' tok',daily);
+  const size=button('size','小白龙设置、用量和更新日志');
+  size.textContent='⚙︎';size.title='小白龙设置、用量和更新日志';
+  const motion=xiDragon(ctx,dock,face,photo,button,check);
+  const controls=xiControls(ctx,dock,size,options,layout,save);
+  let limits=[],todayTokens=null,date='',received=0,source=null,anchor=null,drag=null,nextCheck=0,
+    disposed=false,verified=false,frame=0,showing=false,clickAfterDrag=false,lastRequest=0;
+  function stamp(ms){
+    return new Date(ms).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+  }
+  function render(){
+    const now=Date.now(), rows=xiQuotaRows(limits,now);
+    const midnight=new Date(now);midnight.setHours(24,0,0,0);
+    nextCheck=Math.min(now+91000,midnight.getTime(),...rows.map(r=>r?.reset).filter(n=>n>now));
+    const details=['Codex 本机额度快照'];
+    rows.forEach((r,i)=>{
+      const n=r?.left;
+      const label=n!=null?n+'%':r?'待更新':'—';
+      const node=amounts[i];
+      if(node.textContent!==label)node.textContent=label;
+      node.toggleAttribute('data-small',label.length>4||label==='待更新');
+      node.toggleAttribute('data-low',n!=null&&n<=20);
+      details.push(labels[i]+'剩余 '+label+(r?.reset?' · '+stamp(r.reset)+' 重置':''));
+    });
+    const latest=rows.find(Boolean);
+    if(latest)details.push('额度记录于 '+stamp(latest.at));
+    const n=day(new Date(now))===date?todayTokens:null;
+    const tokenLabel=n==null?'—':dailyNumber.format(n);
+    if(today.textContent!==tokenLabel)today.textContent=tokenLabel;
+    const stale=now-received>90000;
+    details.push('本机今日 '+exact(n)+' Token'+(n!=null?' · '+stamp(received)+' 汇总':''));
+    const wait=stale||rows.some(r=>r?.left==null);
+    bubble.toggleAttribute('data-wait',wait);
+    details.push('单击气泡刷新本机记录');
+    bubble.title=details.join('\n');bubble.setAttribute('aria-label',details.join('，'));
+  }
+  function update(data){
+    if(disposed||!data||data===source)return;
+    source=data;
+    received=data.at||Date.now();
+    date=day(new Date(received));todayTokens=Number.isSafeInteger(data.today)?data.today:null;
+    limits=data.limits||[];
+    render();check();
+  }
+  // Layout once per changed anchor or resize. The whole overlay remains click-through.
+  let bounds=null;
+  function layout(){
+    if(disposed||drag)return;
+    const w=window.innerWidth||globalThis.innerWidth,h=window.innerHeight||globalThis.innerHeight;
+    const rect=anchor?.getBoundingClientRect?.();
+    if(!rect||rect.width<=0||rect.height<=0||!anchor?.isConnected||w<192||h<155){
+      showing=false;host.hidden=true;motion.show(false);return;
+    }
+    const left=options.side==='left',margin=12;
+    const gap=left?rect.left:w-rect.right;
+    const panel=controls.panel();
+    let pet=clamp(options.size,56,Math.min(240,h-74,w-28));
+    let bottom=h-5;
+    // Keep the send button accessible even with a narrow chat or an open side panel.
+    const reading=panel==='history'||panel==='update';
+    const panelWidth=reading?336:panel?220:options.collapsed?0:136;
+    if(gap<Math.max(pet,panelWidth)+margin+4 && rect.bottom>h-300){
+      const top=anchor.closest('[data-codex-composer-root]')?.getBoundingClientRect?.().top;
+      bottom=Math.max(106,Math.min(bottom,top>50?top-9:rect.top-144));
+    }
+    const clearance=reading?Math.min(424,Math.max(180,bottom-pet)):
+      panel==='size'?258:panel?215:45;
+    if(panel)bottom=Math.min(h-5,Math.max(bottom,clearance+56));
+    pet=Math.min(pet,Math.max(56,bottom-clearance));
+    const expanded=!panel&&!options.collapsed&&bottom>=pet+161;
+    const min=Math.min(bottom-pet,expanded?159:clearance),max=bottom-pet;
+    bounds={min,max,pet,w,margin};
+    const y=Math.round(min+options.y*(max-min));
+    dock.style.setProperty('--pet',pet+'px');
+    dock.style.setProperty('--panel-room',Math.max(68,y-42)+'px');
+    dock.style.left=left?margin+'px':'auto';
+    dock.style.right=left?'auto':margin+'px';
+    dock.style.top=y+'px';
+    dock.style.bottom='auto';
+    dock.classList.toggle('left',left);
+    bubble.hidden=!expanded;
+    face.setAttribute('aria-expanded',String(expanded));
+    host.hidden=false;showing=true;motion.show(true);
+    check();
+    controls.checkUpdate();
+  }
+  function later(){
+    if(disposed||frame)return;
+    if(typeof requestAnimationFrame!=='function'){layout();return}
+    frame=requestAnimationFrame(()=>{frame=0;layout()});
+  }
+  let checking=false;
+  function check(){
+    if(!showing||disposed||verified||checking||document.hidden||bubble.hidden||
+       (motion.surface()===photo&&!photo.naturalWidth)||!source?.activityUntil||typeof requestAnimationFrame!=='function')return;
+    checking=true;
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{
+      checking=false;
+      if(disposed||!showing||!host.isConnected||document.hidden||bubble.hidden||drag)return;
+      const visible=n=>{
+        const b=n.getBoundingClientRect();
+        return b.width>1&&b.height>1&&b.left>=0&&b.top>=0&&
+          b.bottom<=innerHeight+1&&b.right<=innerWidth+1&&
+          (!n.checkVisibility||n.checkVisibility({opacityProperty:true,visibilityProperty:true}));
+      };
+      const surface=motion.surface();
+      if(!visible(surface)||!visible(bubble))return;
+      const rect=surface.getBoundingClientRect(),b=bubble.getBoundingClientRect();
+      const quotaRows=xiQuotaRows(limits,Date.now()).filter(r=>r?.left!=null).length;
+      verified=true;
+      ctx.backend.call('rendered',{view:'companion',width:Math.round(rect.width),height:Math.round(rect.height),
+        bubbleWidth:Math.round(b.width),bubbleHeight:Math.round(b.height),
+        quotaRows,hasToday:today.textContent!=='—'}).then(ok=>{if(!ok)verified=false}).catch(()=>{verified=false});
+    }));
+  }
+  const resize=typeof ResizeObserver==='function'?new ResizeObserver(later):null;
+  function follow(node){
+    if(node&&Date.now()>=nextCheck)render();
+    if(node===anchor){if(showing&&!drag)controls.checkUpdate();return}
+    resize?.disconnect();
+    anchor=node;
+    if(!node){showing=false;host.hidden=true;motion.show(false);drag=null;dock.classList.remove('dragging');return}
+    resize?.observe(node);
+    const composer=node.closest('[data-codex-composer-root]');
+    if(composer)resize?.observe(composer);
+    later();
+  }
+  function change(patch){
+    Object.assign(options,patch);save();layout();
+  }
+  const reset=()=>{controls.close();change({side:'right',size:110,collapsed:false,y:1})};
+  face.oncontextmenu=e=>{e.preventDefault();reset()};
+  face.onclick=e=>{
+    if(clickAfterDrag&&e.detail){clickAfterDrag=false;return}
+    if(controls.panel()){controls.close();return}
+    change({collapsed:!options.collapsed});
+  };
+  face.onkeydown=e=>{
+    if(e.key==='Escape'){change({collapsed:true});return}
+    if(e.key==='Home'){e.preventDefault();reset();return}
+    if(e.key==='ArrowLeft'||e.key==='ArrowRight'){
+      e.preventDefault();change({side:e.key==='ArrowLeft'?'left':'right'});
+    }else if(e.key==='ArrowUp'||e.key==='ArrowDown'){
+      e.preventDefault();change({y:clamp(options.y+(e.key==='ArrowUp'?-.06:.06),0,1)});
+    }
+  };
+  face.onpointerdown=e=>{
+    if(e.button!==0||drag||!bounds)return;
+    const box=face.getBoundingClientRect();
+    clickAfterDrag=false;
+    face.setPointerCapture?.(e.pointerId);
+    drag={id:e.pointerId,x:e.clientX,y:e.clientY,left:box.left,top:box.top};
+  };
+  face.onpointermove=e=>{
+    if(!drag||e.pointerId!==drag.id)return;
+    const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
+    if(!clickAfterDrag&&Math.hypot(dx,dy)<5)return;
+    const {min,max,w,pet}=bounds;
+    clickAfterDrag=true;
+    dock.classList.add('dragging');
+    dock.style.right='auto';
+    dock.style.left=clamp(drag.left+dx,0,w-pet)+'px';
+    dock.style.top=clamp(drag.top+dy,min,max)+'px';
+  };
+  function finish(e,commit){
+    if(!drag||e.pointerId!==drag.id)return;
+    const {w,min,max}=bounds;
+    const y=clamp((drag.top+e.clientY-drag.y-min)/Math.max(1,max-min),0,1);
+    drag=null;dock.classList.remove('dragging');
+    if(commit&&clickAfterDrag)change({side:e.clientX<w/2?'left':'right',y});
+    else layout();
+  }
+  face.onpointerup=e=>finish(e,true);
+  face.onpointercancel=face.onlostpointercapture=e=>finish(e,false);
+  bubble.onclick=()=>{
+    if(Date.now()-lastRequest<1200)return;
+    lastRequest=Date.now();render();refresh();
+  };
+  // No document-wide pointer listeners, cursor tracking, or independent polling.
+  bubble.onmouseenter=render;
+  photo.onload=check;
+  photo.onerror=()=>{photo.hidden=true;el('span','','✦',face)};
+  const url=ctx.asset?.('assets/companion.webp');
+  if(url)photo.src=url;else photo.onerror();
+  window.addEventListener('resize',later);
+  const wake=()=>{if(!document.hidden){render();later()}};
+  document.addEventListener('visibilitychange',wake);
+  return {follow,update,inherit,track(id,data,waiting){
+    controls.sync(id,data,motion.sync(id,data,waiting));
+  },dispose(){
+    disposed=true;resize?.disconnect();motion.dispose();controls.dispose();
+    if(frame&&typeof cancelAnimationFrame==='function')cancelAnimationFrame(frame);
+    window.removeEventListener('resize',later);
+    document.removeEventListener('visibilitychange',wake);
+    photo.onload=photo.onerror=null;
+    host.remove();
+  }};
+}
