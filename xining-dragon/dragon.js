@@ -41,6 +41,36 @@ const xiDragonClips={
 };
 const xiDragonTitles={idle:'喝茶休息',working:'工作中',waiting:'等待确认',complete:'任务完成',
   interrupted:'任务中止',sleep:'打盹中'};
+// Each strip was illustrated for the same 4-by-3 grid. Register silhouettes
+// against the horns and shoes. Values are pixels on the 252px display canvas.
+const xiNewLooks={
+ pilot:{name:'云海领航员',idle:'折纸飞机',sky:'breeze'},
+ baker:{name:'草莓烘焙师',idle:'准备奶油',sky:'sugar'},
+ garden:{name:'青芽花匠',idle:'照看幼苗',sky:'leaves'}
+};
+const xiStories={
+ letter:['拆开来信','letters',0,[620,590,880,1250]],
+ heart:['给你比心','letters',4,[530,440,630,1200]],
+ bubbles:['吹泡泡','letters',8,[540,720,800,850]],
+ pilot:['放纸飞机','pilot',0,[580,510,630,1110]],
+ baker:['做草莓蛋糕','baker',0,[550,820,720,1250]],
+ garden:['种向日葵','garden',0,[570,810,650,1250]]
+};
+const xiCostumeFrames={
+  working:[[4,280],[5,180],[4,360],[5,240],[4,290],[5,180],[4,780],[6,160],[4,380]],
+  complete:[[8,770],[9,930],[8,870],[9,2100]],
+  interrupted:[[10,1450],[7,670],[10,1050]],
+  waiting:[[7,2500],[4,850]],idle:[[0,4000]],sleep:[[11,4000]]
+};
+function xiPaintIllustration(pen,sheet,id,index){
+  const w=sheet.naturalWidth/4,h=sheet.naturalHeight/3;
+  const dx=id==='baker'?[-8,1,6,13,-8,0,4,10,-6,1,5,12][index]:id==='letters'?-6:id==='pilot'?-4:0;
+  const dy=id==='baker'?[0,0,0,0,1,1,1,1,3,3,3,3][index]:0;
+  const side=id==='baker'?226:238;
+  const y=id==='baker'?17:10;
+  pen.clearRect(0,0,252,252);
+  pen.drawImage(sheet,(index%4)*w,Math.floor(index/4)*h,w,h,(252-side)/2+dx,y+dy,side,side);
+}
 // Register the feet and laptop against a common baseline so typing doesn't slide the whole body.
 const xiDragonOffsets=[
   [-2,6],[6,6],[13,6],[-5,8],[4,7],[10,8],[-3,8],[5,10],[12,9],
@@ -69,6 +99,11 @@ const xiDragonCss=`
   color:#fa84ad;font-size:15px;text-shadow:0 0 3px #fff9}
 .scene-fx[data-sky=stars] i{animation-name:xi-star;color:#ffcd5b}
 .scene-fx[data-sky=rain] i{animation-name:xi-shower;color:#75cfff;font-weight:700}
+.scene-fx[data-sky=breeze] i{animation-name:xi-breeze;color:#65b4df;font-size:13px}
+.scene-fx[data-sky=sugar] i{animation-name:xi-star;color:#f28ba8;font-size:13px}
+.scene-fx[data-sky=leaves] i{animation-name:xi-petal;color:#7cb94b;border-radius:90% 0;background:currentColor;width:9px;height:6px}
+@keyframes xi-breeze{0%{transform:translate(-22px,19px) rotate(-12deg)}28%,66%{opacity:1}100%{transform:translate(36px,-26px) rotate(-28deg);opacity:0}}
+.dock[data-story] .pose-name{opacity:1}
 @keyframes xi-petal{0%{opacity:0;transform:translate(9px,-12px)}23%,65%{opacity:1}100%{opacity:0;transform:translate(-15px,58px) rotate(210deg)}}
 @keyframes xi-star{0%{transform:translateY(5px) scale(.4)}40%{opacity:1}100%{transform:translateY(-30px) scale(1.3);opacity:0}}
 @keyframes xi-shower{0%{transform:translate(8px,-12px)}18%,72%{opacity:1}100%{transform:translate(-8px,65px);opacity:0}}
@@ -112,6 +147,70 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
   let ward=null,row=-1,night=false,party='',reaction='',reactionEnd=0;
   let play=null,perched=false,seasons=null,seasonRow=-1,scene='auto',fxTimer,fxUntil=0,delivery='',deliveryUntil=0;
   const fx=el('span','scene-fx','',face);fx.setAttribute('aria-hidden','true');
+  const illustrations=new Map();
+  let outfit='classic',story=null,autoStories=false,idleDue=0,rotation=0,route;
+  function validSheet(image){
+    return image?.naturalWidth>0&&image.naturalWidth*3===image.naturalHeight*4;
+  }
+  function sheetFor(key){
+    if(illustrations.has(key))return illustrations.get(key);
+    const url=ctx.asset('assets/'+key+'.webp');
+    if(!url)return null;
+    const image=document.createElement('img');
+    illustrations.set(key,image);image.decoding='async';
+    image.onload=()=>{
+      if(!validSheet(image)){image.onerror?.();return}
+      if(disposed||!mode||!showing||document.hidden)return;
+      if((story?.sheet||outfit)===key){previous=-1;step=0;tick()}
+    };
+    image.onerror=()=>{
+      illustrations.set(key,null);
+      if(disposed)return;
+      if(story?.sheet===key)stopStory();
+      else if(!story&&outfit===key){previous=-1;step=0;tick()}
+    };
+    image.src=url;return image;
+  }
+  function stopStory(){
+    story=null;delete dock.dataset.story;delete dock.dataset.storyFrame;
+    idleDue=Date.now()+28000;previous=-1;mode='';step=0;configure();
+  }
+  function playStory(id,manual=true){
+    if(disposed||!showing||document.hidden||waiting||!Object.hasOwn(xiStories,id))return false;
+    if(manual&&story?.id===id){stopStory();return true}
+    const [title,sheet,base,times]=xiStories[id];
+    if(!sheetFor(sheet))return false;
+    demoStart=previewStart=null;reaction='';
+    story={id,title,sheet,base,times,manual,started:Date.now(),from:state.mode(Date.now(),waiting)};
+    previous=-1;mode='';configure();return true;
+  }
+  function automatic(flag){
+    if(autoStories!==!!flag)idleDue=0;
+    autoStories=!!flag;
+    if(!flag&&story&&!story.manual)stopStory();
+  }
+  function considerStory(){
+    const now=Date.now();
+    if(story||!showing||mode!=='idle'||delivery||reaction||activeDelivery||demoStart!=null||previewStart!=null||
+       document.hidden||!autoStories||media?.matches||night||perched)return;
+    if(!idleDue)idleDue=now+14000;
+    if(now<idleDue)return;
+    idleDue=now+28000;
+    const key=xiNewLooks[outfit]?outfit:outfit==='classic'?['letter','heart','bubbles'][rotation++%3]:'';
+    if(key)playStory(key,false);
+  }
+  function paintExtra(key,slot){
+    const img=sheetFor(key);
+    if(!validSheet(img)||!img.complete)return false;
+    const marker=key+'-'+slot;
+    if(previous!==marker){
+      xiPaintIllustration(pen,img,key,slot);previous=marker;
+    }
+    canvas.hidden=false;photo.hidden=true;
+    if(!story)witness(marker);
+    if(!ready){ready=true;onSurface()}
+    return true;
+  }
   function atlas(){
     if(seasons)return;
     const url=ctx.asset('assets/seasons.webp');if(!url)return;
@@ -125,11 +224,11 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
   }
   function burst(manual=false){
     if(!showing||disposed||media?.matches||document.hidden||scene==='off'||!manual&&Date.now()<fxUntil)return;
-    const sky=scene==='auto'?(['stars','rain','petals'][seasonRow]||'stars'):scene;
+    const sky=scene==='auto'?(xiNewLooks[story?.sheet||outfit]?.sky||['stars','rain','petals'][seasonRow]||'stars'):scene;
     fx.dataset.sky=sky;fx.replaceChildren();
     fxUntil=Date.now()+2000;
     for(let i=0;i<9;i++){
-      const spark=el('i','',({stars:'✦',rain:'╱',petals:'❀'})[sky],fx);
+      const spark=el('i','',({stars:'✦',rain:'╱',petals:'❀',breeze:'➤',sugar:i%2?'♡':'✧',leaves:''})[sky],fx);
       spark.style.left=(i*37%88+3)+'%';spark.style.top=((sky==='stars'?32:0)+i*13%31)+'%';
       spark.style.setProperty('--delay',i*65+'ms');
     }
@@ -150,6 +249,7 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
   let activeDelivery='',previewStart=null;
   const previews=['check','ready','transfer','lost','retry','failed','success'];
   function previewUpdate(){
+    if(story)stopStory();
     previewStart=previewStart===null?Date.now():null;
     if(previewStart!==null){atlas();demoStart=null;reaction=''}
     mode='';previous=-1;configure();
@@ -174,7 +274,10 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
   function dress(key,dark,holiday){
     const index=['sleepwear','maid','spring','xmas'].indexOf(key);
     const extra=['starlight','raincoat','sakura'].indexOf(key);
-    if(row===index&&seasonRow===extra&&night===dark&&party===holiday)return;
+    if(outfit===key&&row===index&&seasonRow===extra&&night===dark&&party===holiday)return;
+    outfit=key;dock.dataset.outfit=outfit;idleDue=0;
+    if(story)stopStory();
+    if(Object.hasOwn(xiNewLooks,key))sheetFor(key);
     seasonRow=extra;if(extra>=0)atlas();
     row=index;night=dark;party=holiday;
     if(row>=0&&!ward){
@@ -185,7 +288,7 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
     previous=-1;mode='';configure();
   }
   function react(key){
-    if(!reactions[key]||demoStart!=null||Date.now()<reactionEnd&&key===reaction)return;
+    if(!reactions[key]||waiting||story||demoStart!=null||Date.now()<reactionEnd&&key===reaction)return;
     if(['pat','poke','carry'].includes(key))burst();
     playAtlas();previous=-1;reaction=key;reactionEnd=Date.now()+1250;mode='';configure();
   }
@@ -196,7 +299,7 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
     const kind=demoStart==null?'live':'preview',key=kind+'-'+mode;
     if(activeDelivery||reports.has(key)||drawn.has(cel))return;
     drawn.add(cel);
-    const min=media?.matches?1:2;
+    const min=media?.matches||xiNewLooks[outfit]&&['idle','sleep'].includes(mode)?1:2;
     if(drawn.size<min||typeof requestAnimationFrame!=='function')return;
     const version=token;
     requestAnimationFrame(()=>requestAnimationFrame(()=>{
@@ -251,6 +354,30 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
     clearTimeout(timer);
     if(disposed||!showing||document.hidden)return;
     const event=xiDelivery[activeDelivery];
+    if(story){
+      if(Date.now()-story.started>6500||step>=4){stopStory();return}
+      const index=media?.matches?3:step;
+      if(!paintExtra(story.sheet,story.base+index)){
+        timer=setTimeout(tick,120);return;
+      }
+      dock.dataset.storyFrame=String(index);
+      if(index===3&&!media?.matches)burst(true);
+      step=index+1;
+      timer=setTimeout(tick,media?.matches?2200:story.times[index]);
+      return;
+    }
+    if(Object.hasOwn(xiNewLooks,outfit)&&!event?.[2]){
+      const pose=activeDelivery==='transfer'?'working':activeDelivery==='success'?'complete':mode;
+      const frames=xiCostumeFrames[pose]||xiCostumeFrames.idle;
+      const [slot,duration]=frames[media?.matches?0:step%frames.length];
+      const reactionSlot={pat:9,poke:3,carry:8,spark:3,happy:8,worried:10}[reaction];
+      if(paintExtra(outfit,reactionSlot??slot)){
+        if(!media?.matches&&frames.length>1&&!reaction){
+          step=(step+1)%frames.length;timer=setTimeout(tick,duration);
+        }
+        return;
+      }
+    }
     const clip=event?.[2]||xiDragonClips[activeDelivery==='transfer'?'working':activeDelivery==='success'?'complete':mode];
     const [cel,ms]=clip[step];
     paint(event?(media?.matches?clip[0][0]:cel):reaction?reactions[reaction][2]:media?.matches?({sleep:7,complete:4}[mode]??clip[0][0]):cel);
@@ -263,7 +390,10 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
     if(disposed||!showing||document.hidden)return;
     const now=Date.now();
     let next=state.mode(now,waiting);
-    if(reaction&&(now>=reactionEnd||demoStart!=null)){reaction='';previous=-1;mode=''}
+    if(story&&(next==='waiting'||next==='working'&&story.from!=='working'||
+       !story.manual&&(next!=='idle'||delivery||night||perched||media?.matches))){stopStory();return}
+    if(next!=='idle')idleDue=0;
+    if(reaction&&(now>=reactionEnd||demoStart!=null||waiting)){reaction='';previous=-1;mode=''}
     if(night&&next==='idle')next='sleep';
     if(demoStart!=null){
       let elapsed=now-demoStart;
@@ -274,7 +404,7 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
     if(now>=deliveryUntil)delivery='';
     const sample=previewStart!==null?previews[Math.floor((now-previewStart)/1550)]:'';
     if(!sample)previewStart=null;
-    const effect=sample||(demoStart==null&&!reaction&&['idle','sleep'].includes(next)?delivery:'');
+    const effect=sample||(demoStart==null&&!story&&!reaction&&['idle','sleep'].includes(next)?delivery:'');
     if(next===mode&&effect===activeDelivery)return;
     if(effect!==activeDelivery)previous=-1;
     activeDelivery=effect;
@@ -288,21 +418,25 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
     preview.setAttribute('aria-pressed',String(previewing));
     if(reaction)dock.dataset.reaction=reaction;else delete dock.dataset.reaction;
     charm.textContent=xiDelivery[effect]?.[1]||reactions[reaction]?.[1]||({birthday:'🎂',xmas:'❄',spring:'福'})[party]||(row>=0&&mode==='sleep'?'Zz':'');
-    label.textContent=sample?'预览 · '+xiDelivery[sample][0]:xiDelivery[effect]?.[0]||reactions[reaction]?.[0]||(previewing?'预览 · ':'')+xiDragonTitles[mode];
+    if(story)dock.dataset.story=story.id;
+    const poseTitle=mode==='idle'&&xiNewLooks[outfit]?xiNewLooks[outfit].idle:xiDragonTitles[mode];
+    label.textContent=story?story.title:sample?'预览 · '+xiDelivery[sample][0]:xiDelivery[effect]?.[0]||reactions[reaction]?.[0]||(previewing?'预览 · ':'')+poseTitle;
     face.setAttribute('aria-label','小白龙 · '+label.textContent+'，展开或收起用量气泡');
     tick();
   }
   function pause(){
     clearTimeout(timer);clearTimeout(fxTimer);fx.replaceChildren();token++;mode='';demoStart=previewStart=null;
+    story=null;idleDue=0;delete dock.dataset.story;delete dock.dataset.storyFrame;
   }
   function beginPreview(){
+    if(story)stopStory();
     previewStart=null;
     demoStart=demoStart==null?Date.now():null;mode='';configure();
   }
   preview.onclick=beginPreview;
   function wake(){state.wake(Date.now());configure()}
   function visibility(){if(document.hidden)pause();else configure()}
-  function reduce(){mode='';configure()}
+  function reduce(){if(media?.matches){fx.replaceChildren();clearTimeout(fxTimer)}mode='';configure()}
   face.addEventListener('pointerenter',wake);
   document.addEventListener('visibilitychange',visibility);
   media?.addEventListener?.('change',reduce);
@@ -320,7 +454,10 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
   return {
     sync(id,data,request){
       const transition=state.observe(id,data?.phase,Date.now());
-      waiting=request;configure();
+      waiting=request;
+      if(story&&(route!==id||transition||request))stopStory();
+      if(route!==id)idleDue=0;
+      route=id;configure();considerStory();
       return transition;
     },
     show(flag){
@@ -330,9 +467,11 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
       if(!sheets[0]&&!sheets[1])load();
       configure();
     },
-    dress,react,perch,previewUpdate,updateAction,scenery,playScene,burst,surface:()=>canvas.hidden?photo:canvas,
+    dress,react,perch,previewUpdate,updateAction,scenery,playScene,playStory,automatic,burst,surface:()=>canvas.hidden?photo:canvas,
     dispose(){
       disposed=true;pause();if(seasons)seasons.onload=null;if(ward)ward.onload=null;if(play)play.onload=null;
+      for(const img of illustrations.values())if(img)img.onload=img.onerror=null;
+      illustrations.clear();
       for(const img of sheets)if(img)img.onload=img.onerror=null;
       document.removeEventListener('visibilitychange',visibility);
       face.removeEventListener('pointerenter',wake);

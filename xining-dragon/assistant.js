@@ -12,6 +12,22 @@ const xiAssistCss=`
 .tasks span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tasks b{color:#6a4faa;flex:none}
 .assist small{display:block;color:#76628c;line-height:1.5}
+.assist .atelier{border-block:1px solid #e6def6;padding:3px 0 6px;margin:5px 0 9px}
+.atelier .look-grid,.atelier .story-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
+.atelier .look-grid button,.atelier .story-grid button{border-radius:8px;min-width:0;border:1px solid transparent;font-size:11px;
+  color:#604c87;background:#ede7fb;line-height:1.35;padding:4px 1px;text-align:center}
+.atelier .look-grid button{background:linear-gradient(150deg,#fdfbff,#ebe6fb);border-color:#dfd5f5;padding:4px 0 5px}
+.atelier .look-grid button[data-look=pilot]{background:linear-gradient(150deg,#fbffff,#e0f2fc)}
+.atelier .look-grid button[data-look=baker]{background:linear-gradient(150deg,#fffafa,#fde4ed)}
+.atelier .look-grid button[data-look=garden]{background:linear-gradient(150deg,#fdfff6,#e2f1df)}
+.atelier .look-grid button[aria-pressed=true],.atelier button:is(:focus-visible,:hover){border-color:#9065d6;box-shadow:0 0 0 1px #9065d666}
+.atelier .mini-look{display:block;margin:0 auto 2px;height:auto;width:min(58px,100%);aspect-ratio:1;overflow:hidden;pointer-events:none}
+.atelier .mini-look img{display:block;width:400%;height:300%;max-width:none;max-height:none;scale:none;transform:translateX(-75%);object-fit:fill;filter:none}
+.atelier .story-grid button{padding:5px 0}
+.atelier .story-note{margin:5px 0}
+.atelier .look-note:empty{display:none}
+.dock[data-story=letter] [data-act=letter],.dock[data-story=heart] [data-act=heart],.dock[data-story=bubbles] [data-act=bubbles],
+.dock[data-story=baker] [data-act=baker],.dock[data-story=pilot] [data-act=pilot],.dock[data-story=garden] [data-act=garden]{background:#7053ae;color:white}
 .assist-alert .alert-body{line-height:1.6;white-space:pre-line;padding-top:5px;color:#634d84}
 .assist-alert .jump{color:#6345aa;margin-top:4px;text-decoration:underline}
 .dock .task-count{left:50%;right:auto;top:-4px;transform:translateX(-50%);width:auto;max-width:100%;min-width:20px;padding:0 5px;font-size:11px;opacity:1;pointer-events:auto}
@@ -34,7 +50,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
  const load=(k,f)=>{try{return ctx.storage?.get(k)??memory.get(k)??f}catch{return memory.get(k)??f}};
  const save=(k,v)=>{memory.set(k,v);try{ctx.storage?.set(k,v)}catch{}};
  const prefs={low:true,tasks:true,interact:true,outfit:'classic',cycle:false,voice:false,
-   scene:'auto',updates:true,rest:'0',festival:true,birthday:'',edge:false,report:false,...load('assistant-v1',{})};
+   scene:'auto',updates:true,stories:true,rest:'0',festival:true,birthday:'',edge:false,report:false,...load('assistant-v1',{})};
  let limits=[],visibleId='',start=Date.now(),lastTick=0,lastSpeak=0,probeAt=0,probing=false,active=null,disposed=false,dirty=true;
  const tasks=new Map(),requests=new Map(),queue=[],stops=[];
  // Keep the last measured low snapshot while the bubble waits for the new period.
@@ -63,8 +79,8 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
    queue.splice(0,queue.length,...queue.filter(q=>prefs[q.option]));
    applyTime();draw();layout();
  }
- function option(k,label,choices){
-   const r=el('label','',label,settings);
+ function option(k,label,choices,parent=settings){
+   const r=el('label','',label,parent);
    const input=el(choices?'select':'input','','',r);
    if(choices)for(const [value,name] of choices){
      const opt=el('option','',name,input);opt.value=value;opt.selected=prefs[k]===value;
@@ -73,7 +89,41 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
    input.onchange=()=>{prefs[k]=choices?input.value:input.checked;
      if(k==='rest')start=Date.now();
      changed();if(k==='voice'&&prefs.voice)say('hello')};
+   return input;
  }
+ const atelier=el('section','atelier','',settings);
+ const outfit=option('outfit','服装',[['classic','白龙原装'],['sleepwear','星月睡衣'],['maid','茶会女仆'],['spring','新春红袄'],['xmas','圣诞冬装'],
+   ['starlight','星河占星师'],['raincoat','小鸭雨衣'],['sakura','樱花和服'],...Object.entries(xiNewLooks).map(([key,x])=>[key,x.name])],atelier);
+ const looks=el('div','look-grid','',atelier);
+ const cards=Object.entries(xiNewLooks).map(([key,look])=>{
+   const b=el('button','','',looks);b.type='button';b.dataset.look=key;
+   b.setAttribute('aria-label','换上'+look.name);b.title=look.name+' · '+xiStories[key][0];
+   const icon=el('span','mini-look','',b);
+   el('span','',look.name,b);
+   b.onclick=()=>{outfit.value=key;prefs.outfit=key;changed()};
+   return {b,icon,key};
+ });
+ const lookNote=el('small','look-note','',atelier);
+ settings.addEventListener('toggle',()=>{
+   if(!settings.open||disposed)return;
+   for(const {icon,key} of cards){
+     if(icon.firstChild||!ctx.asset)continue;
+     const url=ctx.asset('assets/'+key+'.webp');if(!url)continue;
+     const img=el('img','','',icon);img.alt='';img.decoding='async';img.src=url;
+   }
+   layout();
+ });
+ option('stories','空闲时自动表演',null,atelier);
+ const shows=el('div','story-grid','',atelier);
+ for(const [key,[label]] of Object.entries(xiStories)){
+   const b=el('button','',label,shows);b.type='button';b.dataset.act=key;
+   b.title='预览'+label+'，再点一次停止';
+   b.onclick=()=>{
+     const ok=motion.playStory?.(key);
+     storyNote.textContent=ok?'再点一次可结束，播放后恢复当前服装。':'暂时无法播放，请先处理待确认任务。';
+   };
+ }
+ const storyNote=el('small','story-note','点动作即可预览，不会改变已选服装。',atelier);
  option('low','低额度提醒 · 20 / 10 / 5%');
  option('tasks','其他对话的任务提醒');
  option('report','每日首次显示昨日简报');
@@ -81,9 +131,8 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
  option('voice','本机中文语音');
  option('interact','摸头、戳脸与拖拽互动');
  option('edge','趴在输入框边缘');
- option('outfit','服装',[['classic','白龙原装'],['sleepwear','星月睡衣'],['maid','茶会女仆'],['spring','新春红袄'],['xmas','圣诞冬装'],
-   ['starlight','星河占星师'],['raincoat','小鸭雨衣'],['sakura','樱花和服']]);
- option('scene','互动场景',[['auto','跟随服装'],['stars','流星'],['rain','阵雨'],['petals','落樱'],['off','关闭']]);
+ option('scene','互动场景',[['auto','跟随服装'],['stars','流星'],['rain','阵雨'],['petals','落樱'],
+   ['breeze','纸翼'],['sugar','糖霜'],['leaves','绿叶'],['off','关闭']]);
  const sceneDemo=el('button','scene-preview','试试场景',settings);
  sceneDemo.type='button';sceneDemo.onclick=()=>motion.playScene?.();
  const demo=el('button','update-preview','预览更新动作',settings);
@@ -110,6 +159,9 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
    const line=({birthday:'生日快乐！今天的第一颗星星送给你。',spring:'新年快乐，龙运满满！',xmas:'圣诞快乐，送你一片小雪花。'})[party]||
      (prefs.cycle?(night?'夜深啦，别忘了休息。':hour<12?'早安，今天也一起加油！':hour<18?'下午好，喝杯茶吧。':'晚上好，辛苦啦！'):'');
    greeting.textContent=line;
+   for(const {b,key} of cards)b.setAttribute('aria-pressed',String(key===prefs.outfit));
+   lookNote.textContent=costume===prefs.outfit?'':(party==='spring'||party==='xmas'?'节日':'夜间')+'换装中，结束后将恢复所选服装。';
+   motion.automatic?.(prefs.stories);
    motion.dress?.(costume,night&&prefs.cycle,party);
    motion.scenery?.(prefs.scene);
    sceneDemo.disabled=prefs.scene==='off';
