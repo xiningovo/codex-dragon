@@ -101,6 +101,7 @@ const xiDragonCss=`
 .portrait canvas{display:block;width:100%;height:100%;pointer-events:none;filter:drop-shadow(0 2px 3px #170e3844);
  opacity:1;transition:opacity 135ms cubic-bezier(.22,.61,.36,1),filter 135ms ease}
 .portrait canvas.xi-blending{opacity:.68;filter:drop-shadow(0 2px 3px #170e3844) blur(.15px)}
+@media(prefers-reduced-motion:reduce){.portrait canvas{transition:none}.portrait canvas.xi-blending{opacity:1;filter:drop-shadow(0 2px 3px #170e3844)}}
 .left .portrait canvas{scale:-1 1}
 .dock[data-reaction] .pose-name{opacity:1}
 .charm{position:absolute;top:16%;right:2%;pointer-events:none;color:#da5699;text-shadow:0 1px 3px white,0 0 4px white;font:bold 22px Georgia}
@@ -224,7 +225,9 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
   const illustrations=new Map();
   let outfit='classic',story=null,autoStories=false,idleDue=0,rotation=0,route,storyListener,blendTimer=0;
   function soften(){
-    if(disposed||canvas.hidden||!canvas.isConnected)return;
+    if(disposed||canvas.hidden||!canvas.isConnected||media?.matches){
+      canvas.classList.remove('xi-blending');canvas.style.opacity='1';return;
+    }
     clearTimeout(blendTimer);
     canvas.classList.remove('xi-blending');
     // Force a style boundary so repeated story clicks still get a complete
