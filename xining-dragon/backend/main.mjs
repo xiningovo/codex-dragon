@@ -338,10 +338,14 @@ export default function localUsage({dataDir} = {}) {
       await writeFile(join(dataDir,'motion-'+kind+'-'+pose+'.json'),JSON.stringify(record)+'\n','utf8');
       return true;
     },
-    async rendered({view,width,height,bubbleWidth,bubbleHeight,quotaRows,hasToday,shownVersion,historyId,releases,scrollable} = {}) {
+    async rendered({view,width,height,bubbleWidth,bubbleHeight,quotaRows,hasToday,shownVersion,historyId,releases,scrollable,
+      tabs,shownTabs,previews,overflowPx,dragFrames,maxShiftPx} = {}) {
       if (!dataDir || !['layout','companion','size','history','recent','finish','quota-detail'].includes(view)
           || ![width,height].every(x=>Number.isInteger(x)&&x>0&&x<=32768)) return false;
       const record = {version, at:new Date().toISOString(), view, width, height};
+      if(view==='size'&&[tabs,shownTabs,previews,overflowPx,dragFrames,maxShiftPx].every(n=>Number.isSafeInteger(n)&&n>=0&&n<=100000)
+          &&tabs>0&&tabs<=20&&shownTabs<=tabs&&previews<=100)
+        Object.assign(record,{tabs,shownTabs,previews,overflowPx,dragFrames,maxShiftPx});
       if(view==='history'){
         if(shownVersion!==(historyId===statsId?usageCatalog()?.version:version)||!Number.isSafeInteger(releases)||releases<1||typeof scrollable!=='boolean')return false;
         Object.assign(record,{historyId,shownVersion,releases,scrollable});

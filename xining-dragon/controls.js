@@ -7,25 +7,79 @@ const xiControlsCss=`
 .widgetrow{display:flex;align-items:center;justify-content:space-between;gap:6px}
 .widgetrow h4{font-size:12px;margin:0;font-weight:650}
 .widgetrow output{font-size:13px;color:#5e449d;font-weight:660;white-space:nowrap}
-.tools input{display:block;width:100%;height:16px;cursor:ew-resize;accent-color:#8266cb;margin:10px 0 9px}
-.tools .choice,.recap .dismiss{padding:4px 8px;color:#513f80;border-radius:8px;font-size:11px;text-align:center;background:#e9e2fb}
-.tools .choice:hover,.recap .dismiss:hover{background:#ded3f8}
-.tools .choice:last-child{background:#7255b6;color:white}
-.tools .recent{color:#685388;display:block;text-align:center;font-size:11px;width:100%;padding-top:8px;
- border-top:1px solid #e7e0f5;margin-top:8px}
-.tools .recent:hover{text-decoration:underline}
-.tools{width:min(264px,calc(100vw - 28px))}
-.update-heading{margin-top:11px;padding-top:10px;border-top:1px solid #e2daf2}
-.update-heading h4{display:flex;align-items:center;gap:5px}
-.update-heading small{color:#77678e;font-weight:400;font-size:10px}
-.tools .check-all,.tools .package-action{font-size:11px;line-height:16px;font-weight:600;
- color:#674799;background:#eae3fa;border-radius:8px;padding:4px 9px;flex:none}
+.recap .dismiss{color:#513f80;border-radius:8px;text-align:center;background:#e9e2fb}
+.recap .dismiss:hover{background:#ded3f8}
+.tools{
+ --accent:#7052b4;--ink:#34264e;--quiet:#74668a;--line:#eae4f5;--tint:#f1ecfc;
+ width:min(348px,calc(100vw - 28px));padding:0;color-scheme:light;
+ color:var(--ink);border-radius:20px;border:1px solid #cdbdf0;
+ background:linear-gradient(146deg,#f0ebff 0,#faf7ff 28%,#fff 54%);
+ box-shadow:inset 0 1px 0 white,0 10px 32px #1b0b4236,0 2px 9px #24124812}
+.dock:is([data-panel=size],[data-panel=history]) .tools{bottom:calc(100% + var(--settings-lift,10px));z-index:3}
+.settings-beside .tools{right:252px}
+.settings-beside.left .tools{left:252px;right:auto}
+.dock .tools[data-resizing]{position:fixed!important;inset:var(--hold-top) auto auto var(--hold-left)!important;z-index:4;--panel-room:var(--hold-height)}
+.settings-fields{height:min(506px,calc(var(--panel-room,510px) - 2px));display:flex;flex-direction:column;
+ font:12.5px/1.45 "Segoe UI","Microsoft YaHei UI",sans-serif;font-variant-numeric:tabular-nums}
+.settings-head{display:flex;align-items:center;padding:12px 15px 10px;gap:7px;flex:none}
+.settings-head h3{font-size:15px;font-weight:700;letter-spacing:.1px;margin:0;white-space:nowrap}
+.settings-avatar{position:relative;width:34px;height:34px;overflow:hidden;border:1px solid white;
+ border-radius:50%;background:linear-gradient(#e7ddff,#fff);box-shadow:0 0 0 1px #d7c9f1;flex:none}
+.settings-avatar img{position:absolute;left:-19%;top:1%;width:138%;height:138%;object-fit:contain;object-position:center top;filter:none}
+.settings-version{border-radius:7px;padding:3px 6px;font-size:11px;line-height:1.4;
+ font-weight:600;background:#e9e0fd;color:#604299;white-space:nowrap}
+.settings-version:hover{color:white;background:var(--accent)}
+.settings-done{margin-left:auto;padding:5px 12px;border-radius:10px;font-weight:600;font-size:12px;
+ color:#fff;background:var(--accent);box-shadow:0 2px 4px #46298721;white-space:nowrap}
+.settings-done:hover{background:#583b9e}
+.settings-nav{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:3px;padding:3px;
+ background:#ebe5f8;border-radius:12px;margin:0 14px 4px;flex:none}
+.settings-nav button{position:relative;text-align:center;min-width:0;border-radius:9px;
+ font-size:12px;font-weight:600;height:29px;color:#726185;white-space:nowrap}
+.settings-nav button:not([aria-selected=true]):hover{background:#ffffff8c;color:var(--accent)}
+.settings-nav button[aria-selected=true]{background:#fff;color:#613baa;box-shadow:0 1px 4px #37205f1a,0 0 0 1px #6749990d}
+.settings-nav button[data-count]:after{content:"";position:absolute;top:4px;right:5px;width:6px;height:6px;
+ border-radius:50%;background:#d6577b;box-shadow:0 0 0 1px #fff}
+.settings-body{flex:1;min-height:0;display:flex;overflow:hidden;container:settings-body / size}
+.settings-page{flex:1;min-height:0;min-width:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;
+ padding:8px 17px 14px;scrollbar-width:thin;scrollbar-color:#cec1e8 transparent;scroll-padding:8px}
+.settings-page[data-page=updates]:after{content:"点击版本号查看历史更新";display:block;font-size:11px;text-align:center;
+ color:#746585;margin:17px 0 2px}
+.settings-page h4,.settings-page .widgetrow h4{font-size:13px;font-weight:650;margin:0}
+.settings-page :is(button,input,select,summary):focus-visible,.settings-head button:focus-visible,.settings-nav button:focus-visible{
+ outline:2px solid #8d65da;outline-offset:1px}
+.size-settings{display:grid;grid-template-columns:auto 1fr auto;column-gap:8px;align-items:center;padding:3px 0 7px;border-bottom:1px solid var(--line)}
+.size-settings .widgetrow{display:contents}
+.size-settings h4{grid-area:1/1}
+.size-settings output{grid-area:1/3}
+.size-settings .size-choices{grid-area:1/2;gap:3px}
+.size-settings .choice{font-size:11px;padding:4px 1px;white-space:nowrap;border-radius:7px}
+.size-settings input[type=range]{grid-area:2/1/3/4}
+.size-settings output{min-width:55px;text-align:right;font-size:13px;font-weight:650;color:#6842ac}
+.size-settings input[type=range]{display:block;appearance:none;margin:5px 0 0;width:100%;height:20px;
+ background:none;cursor:ew-resize;accent-color:var(--accent)}
+.size-settings input::-webkit-slider-runnable-track{height:5px;border-radius:6px;
+ background:linear-gradient(90deg,#8764cb var(--progress),#e8e1f4 var(--progress))}
+.size-settings input::-webkit-slider-thumb{appearance:none;width:15px;height:15px;margin-top:-5px;
+ border:2px solid #fff;background:#7951bd;box-shadow:0 1px 5px #502e9877,0 0 0 1px #ae94df;border-radius:50%}
+.size-choices{display:grid;grid-template-columns:repeat(3,1fr);gap:7px}
+.tools .choice,.tools .recent{padding:5px;color:#5b457f;border-radius:9px;font-size:12px;text-align:center;
+ background:#f5f1fc;border:1px solid #ede7f8}
+.tools .choice:hover,.tools .recent:hover{background:#ece4fd}
+.tools .choice[aria-pressed=true]{color:#5a329e;background:#ece3ff;border-color:#b7a0e7;font-weight:650}
+.tools .recent{width:100%;padding:8px;margin:4px 0 8px;color:var(--accent);font-weight:600}
+.tools .recent:after{content:"  ›";margin-left:4px}
+.update-heading{margin:4px 0 12px}
+.update-heading h4{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.update-heading small{color:#75648d;font-weight:400;font-size:11px}
+.tools .check-all,.tools .package-action{font-size:12px;line-height:17px;font-weight:600;
+ color:#674799;background:#efe9ff;border-radius:8px;padding:5px 10px;flex:none}
 .tools .check-all:hover,.tools .package-action:hover{background:#dbd0f6}
 .tools .check-all,.package-row[data-state=available] .package-action{color:white;background:#7151b1}
 .tools .check-all:hover,.package-row[data-state=available] .package-action:hover{background:#593997}
 .tools button:disabled{opacity:.65;cursor:default}
-.package-row{display:flex;gap:6px;align-items:center;justify-content:space-between;margin-top:5px}
-.package-message{font-size:11px;color:#736589;line-height:1.45;overflow-wrap:anywhere}
+.package-row{display:flex;gap:6px;align-items:center;justify-content:space-between;margin-top:6px;min-height:27px}
+.package-message{font-size:12px;color:#736589;line-height:1.45;overflow-wrap:anywhere}
 .package-row[data-state=error] .package-message{color:#9d452e}
 .package-row[data-state=current] .package-message,.package-row[data-state=installed] .package-message{color:#26725f}
 .package-row[data-state=available] .package-message{color:#593893;font-weight:600}
@@ -33,13 +87,15 @@ const xiControlsCss=`
 .package-notes summary{cursor:pointer}
 .package-notes div{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:4px;padding:6px 8px;background:#eee8fb;border-radius:8px}
 .tools,.recap,.quota-detail{max-height:var(--panel-room,calc(100vh - 32px));overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
-.tools .version-link{display:flex;width:100%;align-items:center;justify-content:space-between;gap:6px;margin-top:9px;
- padding:8px 0 0;border-top:1px solid #e3dcf3;font-size:11.5px;color:#695788}
-.tools .version-link b{background:#eae4fc;color:#593a96;border-radius:9px;padding:3px 7px;font-weight:650}
+.tools .version-link{display:flex;width:100%;align-items:center;justify-content:space-between;gap:6px;margin-top:12px;
+ padding:12px 0 0;border-top:1px solid #e3dcf3;font-size:13px;font-weight:600;color:#463464}
+.tools .version-link b{background:#efe9ff;color:#593a96;border-radius:9px;padding:4px 9px;font-size:12px;font-weight:650}
 .tools .version-link b:after{content:" ›";font-weight:750}
 .tools .version-link:hover b,.tools .version-link:focus-visible b{background:#7050af;color:#fff}
 .tools.reading{width:min(336px,calc(100vw - 28px));padding:0;overflow:hidden;background:#fbfaff}
+.dock[data-panel=history] .tools.reading{width:min(348px,calc(100vw - 28px))}
 .release-log{display:flex;flex-direction:column;max-height:min(384px,calc(var(--panel-room,390px) - 2px))}
+.dock[data-panel=history] .release-log{max-height:none;height:min(506px,calc(var(--panel-room,510px) - 2px))}
 .release-nav{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;padding:10px 12px;
  border-bottom:1px solid #e5dff4;background:#f3effe}
 .release-nav h4{margin:0;font-size:13px}
@@ -108,7 +164,7 @@ function xiUpdatePose(items){
   if(active.some(row=>row.state==='installed'))return 'success';
   return active.some(row=>row.state==='available')?'ready':'';
 }
-function xiOnline(ctx,fields,links,btn,visible,animate=()=>{}){
+function xiOnline(ctx,fields,links,btn,visible,animate=()=>{},notify=()=>{}){
   const keys=['dragon','usage'],rows={},data={},names={dragon:'小白龙桌宠',usage:'用量统计'};
   const phases={checking:'正在检查…',preparing:'正在确认版本…',downloading:'正在下载安装包…',
     verifying:'正在校验文件…',installing:'正在安装并重载…'};
@@ -136,6 +192,7 @@ function xiOnline(ctx,fields,links,btn,visible,animate=()=>{}){
   const error=()=>({state:'error',message:'暂时无法连接更新服务'});
   function draw(){
     const working=active();
+    notify(keys.filter(k=>data[k]?.state==='available').length);
     all.disabled=working;
     all.textContent=working?(keys.some(k=>data[k]?.state==='checking')?'检查中…':'更新中…'):'检查更新';
     for(const key of keys){
@@ -145,7 +202,7 @@ function xiOnline(ctx,fields,links,btn,visible,animate=()=>{}){
       const statuses={current:'✓ 已是最新版本',available:'发现新版 v'+item.version,
         absent:'用量统计未安装',ahead:'本地版本较新',installed:'✓ 已更新至 v'+item.version,
         error:item.message||'检查失败，请重试'};
-      message.textContent=state==='downloading'&&item.message?item.message:phases[state]||statuses[state]||'codex-'+key;
+      message.textContent=state==='downloading'&&item.message?item.message:phases[state]||statuses[state]||'尚未检查';
       message.title='xiningovo/codex-'+key;
       action.disabled=working;
       action.hidden=!!phases[state]||state==='absent';
@@ -209,20 +266,91 @@ function xiQuotaDescription(row){
   if(amount===0)return '快照未变';
   return amount.toLocaleString('zh-CN',{maximumFractionDigits:3})+' 个百分点';
 }
+// One page per group. Controls stay mounted while switching tabs so focus,
+// progress, unsaved edits and per-page scroll positions are preserved.
+function xiSettingPages(parent,btn,version,done,history){
+  const head=el('div','settings-head','',parent);
+  const avatar=el('span','settings-avatar','',head);
+  avatar.setAttribute('aria-hidden','true');
+  el('h3','','小白龙设置',head);
+  const about=btn(head,'settings-version','v'+version,()=>history(about));
+  about.setAttribute('aria-label','小白龙 v'+version+'，查看更新日志');
+  about.setAttribute('aria-expanded','false');
+  about.title='查看小白龙更新日志';
+  const finish=btn(head,'settings-done','完成',done);
+  finish.title='关闭设置，修改已自动保存';
+  const nav=el('div','settings-nav','',parent);
+  nav.setAttribute('role','tablist');nav.setAttribute('aria-label','设置分类');
+  const tabs=new Map(),pages={},labels=[['look','外观'],['actions','互动'],['alerts','提醒'],['tasks','任务'],['updates','更新']];
+  const body=el('div','settings-body','',parent),resetScroll=new Set();
+  const ui={pages,show,flag};
+  for(const [id,label] of labels){
+    const tab=btn(nav,'',label,()=>show(id,true));
+    tab.dataset.tab=id;tab.id='xi-tab-'+id;tab.setAttribute('role','tab');
+    tab.setAttribute('aria-controls','xi-settings-'+id);
+    const page=el('section','settings-page','',body);
+    page.id='xi-settings-'+id;page.dataset.page=id;
+    page.setAttribute('role','tabpanel');page.setAttribute('aria-labelledby',tab.id);
+    tabs.set(id,tab);pages[id]=page;
+  }
+  function show(id,focus=false){
+    if(!tabs.has(id))id='look';
+    for(const [key,tab] of tabs){
+      const current=key===id;
+      tab.setAttribute('aria-selected',String(current));tab.tabIndex=current?0:-1;
+      pages[key].hidden=!current;
+    }
+    parent.dataset.active=id;
+    // Chromium ignores scrollTop writes while a panel has display:none.
+    // Reset only the first time each page is revealed after reopening.
+    if(resetScroll.delete(id))pages[id].scrollTop=0;
+    if(id==='look')ui.onLook?.();
+    if(focus)tabs.get(id).focus?.({preventScroll:true});
+    ui.onShow?.();
+  }
+  function flag(id,count,description){
+    const tab=tabs.get(id);
+    if(!tab)return;
+    if(count){tab.dataset.count=String(count);tab.title=description;tab.setAttribute('aria-label',tab.textContent+'，'+description)}
+    else {delete tab.dataset.count;tab.title='';tab.removeAttribute('aria-label')}
+  }
+  nav.addEventListener('keydown',e=>{
+    const i=labels.findIndex(([id])=>tabs.get(id)===e.target);
+    if(i<0||e.altKey||e.metaKey||e.ctrlKey)return;
+    const n=labels.length,index={ArrowLeft:(i+n-1)%n,ArrowRight:(i+1)%n,Home:0,End:n-1}[e.key];
+    if(!Number.isInteger(index))return;
+    e.preventDefault();e.stopPropagation();show(labels[index][0],true);
+  });
+  ui.open=id=>{
+    if(!avatar.firstChild){
+      const image=parent.closest('.dock')?.querySelector('.portrait img')?.cloneNode?.(false);
+      if(image){image.hidden=false;image.alt='';avatar.appendChild(image)}
+    }
+    for(const key of tabs.keys())resetScroll.add(key);
+    show(id,true);
+  };
+  show('look');
+  return ui;
+}
 function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=()=>{}){
   const pane=el('section','tools','',dock);
   pane.hidden=true;pane.setAttribute('aria-label','小白龙设置');
-  const fields=el('div','settings-fields','',pane);
-  const title=el('div','widgetrow','',fields);
-  el('h4','','小白龙大小',title);
-  const value=el('output','','',title);
-  const slider=el('input','','',fields);
-  slider.type='range';slider.min='56';slider.max='240';slider.step='1';
-  slider.setAttribute('aria-label','小白龙大小，像素');
-  const choices=el('div','widgetrow','',fields);
+  const settingsRoot=el('div','settings-fields','',pane);
   const btn=(parent,cls,text,tap)=>{
     const node=el('button',cls,text,parent);node.type='button';node.onclick=tap;return node;
   };
+  const version=ctx.manifest?.version||xiReleases[0].version;
+  const ui=xiSettingPages(settingsRoot,btn,version,()=>{close();size.focus?.({preventScroll:true})},from=>openHistory(own,from));
+  const fields=ui.pages.updates;
+  const scale=el('div','size-settings','',ui.pages.look);
+  const title=el('div','widgetrow','',scale);
+  el('h4','','角色大小',title);
+  const value=el('output','','',title);
+  const slider=el('input','','',scale);
+  slider.type='range';slider.min='56';slider.max='240';slider.step='1';
+  slider.setAttribute('aria-label','小白龙大小，像素');
+  const choices=el('div','size-choices','',scale);
+  const presets=new Map();
   const notice=el('section','recap','',dock);
   notice.setAttribute('role','status');notice.setAttribute('aria-live','polite');notice.hidden=true;
   const top=el('div','widgetrow','',notice);
@@ -240,6 +368,7 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=
   let timer,last=null,thread,closing=false,reported='',pending=null;
   function close(){
     const bill=pending;
+    releaseSlider();
     leaveUpdate();
     clearTimeout(timer);pending=null;leaveHistory(false);
     save();
@@ -253,18 +382,57 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=
     options.size=Math.min(240,Math.max(56,Math.round(n)));
     slider.value=String(options.size);
     value.textContent=options.size+' px';
+    slider.setAttribute('aria-valuetext',options.size+' 像素');
+    slider.style.setProperty('--progress',(options.size-56)/184*100+'%');
+    for(const [n,button] of presets)button.setAttribute('aria-pressed',String(n===options.size));
     if(write)save();
     layout();
   }
-  slider.oninput=()=>apply(Number(slider.value),false);
-  slider.onchange=()=>apply(Number(slider.value),true);
-  for(const [label,n] of [['小',76],['默认',110],['大',180]]){
-    const p=btn(choices,'choice',label,()=>apply(n,true));p.title=n+' px';
+  // Keep measurements in the page. Persist counts and the maximum displacement
+  // only, never the pointer position, selected options, or the event sequence.
+  let gesture=null,shift=0,dragFrames=0,framePending=false;
+  function measure(g){
+    if(!g||closing||pane.hidden||settingsRoot.hidden||ui.pages.look.hidden||
+       g.w!==window.innerWidth||g.h!==window.innerHeight)return;
+    const p=pane.getBoundingClientRect(),s=slider.getBoundingClientRect();
+    shift=Math.max(shift,Math.abs(p.x-g.p.x),Math.abs(p.y-g.p.y),Math.abs(s.x-g.s.x),Math.abs(s.y-g.s.y));
+    dragFrames++;
   }
-  btn(choices,'choice','完成',settings);
-  const recent=btn(fields,'recent','查看最近一轮用量',()=>display(last,true));
+  slider.oninput=()=>{
+    apply(Number(slider.value),false);
+    if(!gesture||framePending||typeof requestAnimationFrame!=='function')return;
+    const g=gesture;g.changed=true;framePending=true;
+    requestAnimationFrame(()=>{framePending=false;if(gesture===g)measure(g)});
+  };
+  function releaseSlider(){
+    if(!pane.hasAttribute('data-resizing'))return;
+    const g=gesture;gesture=null;
+    pane.removeAttribute('data-resizing');
+    for(const key of ['--hold-top','--hold-left','--hold-height'])pane.style.removeProperty(key);
+    if(g?.changed&&!closing&&typeof requestAnimationFrame==='function')requestAnimationFrame(()=>{
+      if(gesture||closing||pane.hidden)return;
+      measure(g);report('size',pane);
+    });
+  }
+  // Also protect an active gesture from unrelated layout changes in the
+  // underlying chat, for instance when the composer grows while a task runs.
+  slider.onpointerdown=e=>{
+    if(e.button!==0||!pane.getBoundingClientRect)return;
+    const rect=pane.getBoundingClientRect();
+    gesture={p:rect,s:slider.getBoundingClientRect(),w:window.innerWidth,h:window.innerHeight,changed:false};
+    pane.style.setProperty('--hold-top',rect.top+'px');
+    pane.style.setProperty('--hold-left',rect.left+'px');
+    pane.style.setProperty('--hold-height',rect.height+'px');
+    pane.setAttribute('data-resizing','');
+  };
+  for(const event of ['pointerup','pointercancel','lostpointercapture','blur'])slider.addEventListener(event,releaseSlider);
+  slider.onchange=()=>{apply(Number(slider.value),true);releaseSlider()};
+  for(const [label,n] of [['小号',76],['默认',110],['大号',180]]){
+    const p=btn(choices,'choice',label,()=>apply(n,true));p.title=n+' px';
+    presets.set(n,p);
+  }
+  const recent=btn(ui.pages.tasks,'recent','最近一轮用量',()=>display(last,true));
   recent.hidden=true;
-  const version=ctx.manifest?.version||xiReleases[0].version;
   const petId='xining-dragon',statsId='xining-usage';
   const own={id:petId,version,entries:xiReleases,label:'小白龙桌宠'};
   let usage=null,selected=own;
@@ -275,7 +443,8 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=
   const statsLink=btn(fields,'version-link usage-version','用量统计',()=>{if(usage)openHistory(usage)});
   statsLink.hidden=true;statsLink.setAttribute('aria-expanded','false');
   const statsBadge=el('b','','',statsLink);
-  const online=xiOnline(ctx,fields,{dragon:versionLink,usage:statsLink},btn,()=>!closing&&!pane.hidden&&!fields.hidden,animate);
+  const online=xiOnline(ctx,fields,{dragon:versionLink,usage:statsLink},btn,()=>!closing&&!pane.hidden&&!settingsRoot.hidden,animate,
+    n=>ui.flag('updates',n,n+' 个插件可更新'));
   function setUsage(data){
     if(closing)return;
     usage=data?.id===statsId&&data.entries?.[0]?.version===data.version?{...data,label:'用量统计'}:null;
@@ -338,6 +507,7 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=
       if(root!==card||root.hidden||closing||ctx.disposed)return;
       leaveUpdate();
       dock.setAttribute('data-panel','size');
+      ui.open('updates');
       online.install(offers,selected);
       layout();
     }
@@ -356,7 +526,7 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=
     btn(footer,'defer','稍后',close).title='本次启动不再提醒';
     btn(footer,'accept install-offer',offers.length===2?'全部更新':'一键更新',
         ()=>install(offers.map(item=>item.key))).title='下载、校验、备份并热重载';
-    fields.hidden=true;pane.hidden=false;pane.classList.add('reading');
+    settingsRoot.hidden=true;pane.hidden=false;pane.classList.add('reading');
     size.setAttribute('aria-expanded','true');dock.setAttribute('data-panel','update');
     layout();
     requestAnimationFrame(()=>requestAnimationFrame(()=>{if(!closing&&claim===result.ticket)finishOffer()}));
@@ -411,7 +581,7 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=
     if(!card||card.hidden)return;
     if(claim)finishOffer(true);
     if(ticket)finishUpdate(true);
-    card.hidden=true;fields.hidden=false;pane.classList.remove('reading');
+    card.hidden=true;settingsRoot.hidden=false;pane.classList.remove('reading');
   }
   function buildUpdate(){
     const root=el('section','whats-new','',pane);
@@ -463,7 +633,7 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=
       }
       ticket=result.ticket;
       card?.remove();card=buildUpdate();
-      fields.hidden=true;pane.hidden=card.hidden=false;pane.classList.add('reading');
+      settingsRoot.hidden=true;pane.hidden=card.hidden=false;pane.classList.add('reading');
       size.setAttribute('aria-expanded','true');dock.setAttribute('data-panel','update');
       layout();
       requestAnimationFrame(()=>requestAnimationFrame(()=>{if(!closing&&ticket===result.ticket)finishUpdate()}));
@@ -490,25 +660,29 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=
     }
   }
   const activeLink=()=>selected.id===statsId?statsLink:versionLink;
-  function openHistory(item){
+  let historyTrigger=null;
+  function openHistory(item,from){
     selected=item;
+    if(!from)ui.show('updates');
+    historyTrigger=from||activeLink();
     historyHeading.textContent=item.label+'更新日志';
     populateHistory();
-    fields.hidden=true;history.hidden=false;pane.classList.add('reading');
-    activeLink().setAttribute('aria-expanded','true');
+    settingsRoot.hidden=true;history.hidden=false;pane.classList.add('reading');
+    historyTrigger.setAttribute('aria-expanded','true');
     dock.setAttribute('data-panel','history');layout();
     back.focus?.({preventScroll:true});
     report('history',pane);
   }
   function leaveHistory(restore){
     if(history.hidden)return;
-    fields.hidden=false;history.hidden=true;pane.classList.remove('reading');
-    activeLink().setAttribute('aria-expanded','false');
+    settingsRoot.hidden=false;history.hidden=true;pane.classList.remove('reading');
+    historyTrigger?.setAttribute('aria-expanded','false');
     if(restore){
       dock.setAttribute('data-panel','size');layout();
       online.refresh();
-      activeLink().focus?.({preventScroll:true});
+      historyTrigger?.focus?.({preventScroll:true});
     }
+    historyTrigger=null;
   }
   function display(data,manual){
     if(!data)return;
@@ -532,38 +706,59 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=
     if(!manual)timer=setTimeout(close,12000);
     report(manual?'recent':'finish',notice);
   }
+  const seenPages=new Set();
+  let sizeQueued=false,lastSize='';
+  ui.onShow=()=>report('size',pane);
   function report(kind,box){
-    if(typeof requestAnimationFrame!=='function'||(reported===kind&&kind!=='history'))return;
+    if(!ctx.backend?.call||typeof requestAnimationFrame!=='function'||(reported===kind&&!['history','size'].includes(kind)))return;
+    if(kind==='size'){
+      if(sizeQueued||pane.hidden||settingsRoot.hidden)return;
+      sizeQueued=true;
+    }
     requestAnimationFrame(()=>requestAnimationFrame(()=>{
+      if(kind==='size')sizeQueued=false;
       if(closing||document.hidden||!box.isConnected||box.hidden||
-         (kind==='history'&&history.hidden)||(kind==='size'&&!history.hidden)||
+         (kind==='history'&&history.hidden)||(kind==='size'&&settingsRoot.hidden)||
          (box.checkVisibility&&!box.checkVisibility({opacityProperty:true,visibilityProperty:true})))return;
       const b=box.getBoundingClientRect();
       if(b.width<10||b.height<10||b.top<0||b.bottom>innerHeight+1||b.left<0||b.right>innerWidth+1)return;
       reported=kind;
       const extra=kind==='history'?{historyId:selected.id,shownVersion:selected.version,releases:list.querySelectorAll('details[data-version]').length,
         scrollable:list.scrollHeight>list.clientHeight}:{};
+      if(kind==='size'){
+        const id=settingsRoot.dataset.active,page=ui.pages[id];
+        if(!page||page.hidden||page.clientHeight<1)return;
+        seenPages.add(id);
+        Object.assign(extra,{tabs:settingsRoot.querySelectorAll('[role=tab]').length,shownTabs:seenPages.size,
+          previews:[...ui.pages.look.querySelectorAll('.mini-look img')].filter(i=>i.complete&&i.naturalWidth>0).length,
+          overflowPx:Math.max(0,box.scrollWidth-box.clientWidth,page.scrollWidth-page.clientWidth),
+          dragFrames:Math.min(dragFrames,100000),maxShiftPx:Math.ceil(shift)});
+        const signature=JSON.stringify([b.width,b.height,extra]);
+        if(signature===lastSize)return;
+        lastSize=signature;
+      }
       ctx.backend.call('rendered',{view:kind,width:Math.round(b.width),height:Math.round(b.height),...extra}).catch(()=>{});
     }));
   }
-  function settings(){
+  function settings(tab){
     if(!pane.hidden){
       close();return;
     }
     clearTimeout(timer);notice.hidden=true;pane.hidden=false;
     size.setAttribute('aria-expanded','true');dock.setAttribute('data-panel','size');
     recent.hidden=!last;
+    ui.open(typeof tab==='string'?tab:'look');
     online.refresh();
     if(ctx.backend?.call)Promise.resolve().then(()=>ctx.backend.call('usageHistory',{})).then(setUsage).catch(()=>{});
     apply(options.size,false);
-    report('size',pane);
   }
   size.setAttribute('aria-expanded','false');
   size.onclick=settings;
   function escape(e){
     if(e.key==='Escape'&&(!pane.hidden||!notice.hidden)){
       e.stopPropagation();e.preventDefault();
-      if(!history.hidden)leaveHistory(true);else close();
+      if(!history.hidden)leaveHistory(true);
+      else {close();size.focus?.({preventScroll:true})}
     }
   }
   dock.addEventListener('keydown',escape,true);
@@ -584,7 +779,7 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=
       if(!pane.hidden){pending=bill;return}
       display(bill,false);
     },
-    close,settings,
+    close,settings,ui,
     dispose(){
       closing=true;online.dispose();clearTimeout(timer);dock.removeEventListener('keydown',escape,true);
       if(claim)startup('cancel',{ticket:claim}).catch(()=>{});

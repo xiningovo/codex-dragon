@@ -1,31 +1,134 @@
 // Preferences live separately from the legacy layout and update receipts.
 const xiAssistCss=`
-.assist{border-top:1px solid #e0d9f2;margin-top:9px;padding-top:7px}
-.assist :is(.scene-preview,.update-preview){font-size:11px;background:#eae3fa;color:#65449b;border-radius:7px;padding:4px 7px;margin:0 4px 4px 0}
-.assist .scene-preview:disabled{opacity:.45}
-.assist summary{font-weight:600;cursor:pointer;color:#614399;padding:3px 0}
-.assist label,.tasks button{display:flex;align-items:center;justify-content:space-between;gap:4px;margin:6px 0;font-size:11.5px}
-.assist input[type=checkbox]{width:15px;height:15px;margin:0;cursor:pointer}
-.assist input[type=text],.assist select{border:1px solid #dacded;background:white;border-radius:6px;color:#533a80;padding:3px;width:103px;font:inherit;cursor:pointer;margin:0;height:25px}
-.tasks{max-height:135px;overflow:auto;scrollbar-width:thin}
-.tasks button{width:100%;padding:4px 5px;border-radius:6px;margin:2px auto;background:#ebe5fa}
+.pref-row,.tasks button{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:38px;font-size:12.5px}
+.pref-row{cursor:pointer}
+.pref-row+.pref-row{border-top:1px solid var(--line)}
+.pref-row:has(select),.pref-row:has(input[type=text]){min-height:42px}
+.pref-label{min-width:0;overflow-wrap:anywhere}
+.pref-row input[type=checkbox]{appearance:none;flex:none;display:block;width:32px;height:19px;
+ background:#ddd7e9;border-radius:20px;cursor:pointer;margin:0;position:relative}
+.pref-row input[type=checkbox]:checked{background:#7757bc}
+.pref-row input[type=checkbox]:before{content:"";position:absolute;top:3px;left:3px;width:13px;height:13px;
+ border-radius:50%;background:#fff;box-shadow:0 1px 3px #2a1d4c33}
+.pref-row input[type=checkbox]:checked:before{transform:translateX(13px)}
+.pref-row select,.pref-row input[type=text]{border:1px solid #ded5f0;color:#4e3878;border-radius:8px;
+ background-color:white;font:inherit;font-size:12px;min-width:0;max-width:52%;width:122px;padding:4px 6px;margin:0;height:28px}
+.pref-row select{cursor:pointer}
+.pref-row select:hover,.pref-row input[type=text]:hover{border-color:#aa92da}
+.settings-page small{display:block;color:#75658d;font-size:11px;line-height:1.5}
+.settings-page .pref-detail{margin-top:2px}
+.settings-page .setting-caption{color:#6b4b9d;margin:6px 0;font-size:12px}
+.settings-page .pref-row+.setting-caption{margin-top:10px}
+[data-page=alerts] .pref-row{min-height:34px}
+[data-page=alerts] .pref-row:has(select),[data-page=alerts] .pref-row:has(input[type=text]){min-height:37px}
+[data-page=alerts] .pref-row:has(.pref-detail){padding:4px 0 7px}
+.greeting:not(:empty){margin-top:5px}
+.atelier{padding:0 0 8px;border-bottom:1px solid var(--line)}
+.atelier .pref-label{font-size:13px;font-weight:650}
+.story-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+.look-grid{--spacing:6px;display:flex;flex-wrap:wrap;justify-content:center;gap:var(--spacing)}
+.look-grid button{flex:0 0 calc((100% - 3 * var(--spacing))/4)}
+.look-grid button,.story-grid button,.try-actions button{position:relative;min-width:0;border:1px solid #e7def6;
+ border-radius:12px;text-align:center;background:#f7f4fe;color:#563f82;font-size:11.5px;line-height:1.4}
+.look-grid button{padding:2px 1px 4px;font-size:11px;font-weight:550;border-radius:10px}
+.look-grid button:is([data-look=maid],[data-look=sleepwear],[data-look=starlight]){background:linear-gradient(165deg,#fbfaff,#efe7ff)}
+.look-grid button:is([data-look=spring],[data-look=xmas]){background:linear-gradient(165deg,#fffafa,#ffedeb);border-color:#f4d7d7;color:#934b58}
+.look-grid button[data-look=raincoat]{background:linear-gradient(165deg,#fffffb,#fff3d7);border-color:#f3e5be;color:#7b5e2f}
+.look-grid button[data-look=sakura]{background:linear-gradient(165deg,#fff9fd,#ffe7f1);border-color:#f5d8e6;color:#974571}
+.look-grid button[data-look=pilot]{background:linear-gradient(150deg,#f2faff,#e4f0ff);border-color:#d4e4fa;color:#415b90}
+.look-grid button[data-look=baker]{background:linear-gradient(150deg,#fff8fb,#ffe7f2);border-color:#f6d7e6;color:#934274}
+.look-grid button[data-look=garden]{background:linear-gradient(150deg,#fafff4,#e5f5e7);border-color:#d0eadc;color:#3f765c}
+.look-grid button:hover,.story-grid button:hover,.try-actions button:enabled:hover{border-color:#ae94ea;box-shadow:0 2px 8px #3e2c6714}
+.look-grid button[aria-pressed=true]{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.look-grid button[aria-pressed=true]:after{content:"✓";position:absolute;top:4px;right:4px;border-radius:50%;font:700 10px/15px "Segoe UI",sans-serif;width:15px;color:white;background:var(--accent)}
+.mini-look{display:block;margin:0 auto 1px;width:min(49px,100%);aspect-ratio:1;overflow:hidden;pointer-events:none}
+.mini-look img{display:block;width:var(--wide);height:var(--tall);max-width:none;max-height:none;
+ transform:translate(var(--column),var(--row));object-fit:fill;filter:none;scale:none}
+.look-note:not(:empty){margin-top:6px}
+.look-note:empty,.greeting:empty{display:none}
+.look-toggles{display:grid;grid-template-columns:1fr 1fr;gap:15px}
+.look-toggles .pref-row{gap:4px;border:0;font-size:12px;min-height:37px}
+.settings-page[data-page=look]{padding-bottom:7px}
+.settings-page[data-page=look] .size-choices .choice{padding:3px 1px;font-size:11px}
+.settings-page[data-page=look] .atelier .pref-row{min-height:38px}
+.theater{border-bottom:1px solid var(--line);padding-bottom:10px}
+.theater .pref-label{font-weight:650}
+.story-grid{margin:4px 0 7px}
+.story-grid button{padding:7px 1px;font-size:12px;min-height:34px;border-radius:9px}
+.try-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px}
+.try-actions button{padding:7px 2px;font-size:12px;font-weight:600;border-radius:9px}
+.story-note{min-height:17px}
+.tasks button{font-size:12px;gap:10px;min-height:38px;border-bottom:1px solid var(--line);padding:6px 3px;width:100%}
+.tasks button:hover{background:#f4efff}
 .tasks span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tasks b{color:#6a4faa;flex:none}
-.assist small{display:block;color:#76628c;line-height:1.5}
-.assist .atelier{border-block:1px solid #e6def6;padding:3px 0 6px;margin:5px 0 9px}
-.atelier .look-grid,.atelier .story-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
-.atelier .look-grid button,.atelier .story-grid button{border-radius:8px;min-width:0;border:1px solid transparent;font-size:11px;
-  color:#604c87;background:#ede7fb;line-height:1.35;padding:4px 1px;text-align:center}
-.atelier .look-grid button{background:linear-gradient(150deg,#fdfbff,#ebe6fb);border-color:#dfd5f5;padding:4px 0 5px}
-.atelier .look-grid button[data-look=pilot]{background:linear-gradient(150deg,#fbffff,#e0f2fc)}
-.atelier .look-grid button[data-look=baker]{background:linear-gradient(150deg,#fffafa,#fde4ed)}
-.atelier .look-grid button[data-look=garden]{background:linear-gradient(150deg,#fdfff6,#e2f1df)}
-.atelier .look-grid button[aria-pressed=true],.atelier button:is(:focus-visible,:hover){border-color:#9065d6;box-shadow:0 0 0 1px #9065d666}
-.atelier .mini-look{display:block;margin:0 auto 2px;height:auto;width:min(58px,100%);aspect-ratio:1;overflow:hidden;pointer-events:none}
-.atelier .mini-look img{display:block;width:400%;height:300%;max-width:none;max-height:none;scale:none;transform:translateX(-75%);object-fit:fill;filter:none}
-.atelier .story-grid button{padding:5px 0}
-.atelier .story-note{margin:5px 0}
-.atelier .look-note:empty{display:none}
+.tasks b{font-size:11px;color:#715da0;font-weight:600;background:var(--tint);padding:2px 7px;border-radius:7px;flex:none}
+.tasks [data-state=working] b{background:#e4f4ff;color:#285f8a}
+.tasks [data-state=waiting] b{background:#fff1d8;color:#905415}
+.tasks [data-state=complete] b{background:#ddf4e9;color:#2f6e51}
+[data-page=tasks] small{margin:10px 0 0}
+[data-page=tasks].empty small{padding:15px 3px 30px;text-align:center;font-size:12px}
+[data-page=tasks].empty small:before{display:block;content:"";width:55px;height:55px;border-radius:50%;margin:5px auto 14px;
+ background:radial-gradient(circle at 70% 30%,#f8f5ff 37%,transparent 38%),radial-gradient(circle at 49% 51%,#b6a2e7 44%,#f8f5ff 45%)}
+@media(prefers-reduced-motion:no-preference){
+ .pref-row input[type=checkbox]:before{transition:transform .15s}
+ .pref-row input[type=checkbox],.settings-nav button{transition:background-color .12s}
+ .look-grid button:hover .mini-look{transform:translateY(-2px)}
+ .mini-look{transition:transform .15s}
+}
+@media(forced-colors:active){
+ .pref-row input[type=checkbox],.size-settings input[type=range]{appearance:auto}
+ .pref-row input[type=checkbox]:before{display:none}
+ .settings-nav button[aria-selected=true]{outline:1px solid Highlight}
+}
+@media(max-width:340px),(max-height:620px){
+ .settings-head{padding:8px 10px;gap:5px}
+ .settings-head h3{font-size:13px}
+ .settings-done{padding:4px 8px}
+ .settings-nav{margin:0 8px 3px;gap:1px}
+ .settings-page{padding:6px 10px 12px}
+ .look-grid{--spacing:4px}
+ .story-grid{gap:4px}
+ .look-grid button,.story-grid button{font-size:10.5px}
+ .pref-row{font-size:12px;gap:5px}
+ .pref-row,.pref-row:has(select),.pref-row:has(input[type=text]){min-height:34px}
+ .mini-look{width:min(43px,100%)}
+ .size-settings{padding:0 0 6px}
+ .size-settings input[type=range]{margin:1px 0 3px}
+ .size-choices .choice{padding:3px}
+}
+@media(max-width:340px){
+ .settings-avatar{display:none}
+ .look-toggles{display:block}
+ .look-grid button{flex-basis:calc((100% - 2 * var(--spacing))/3)}
+ .size-settings .widgetrow{display:flex;grid-area:1/1/2/4}
+ .size-settings .size-choices{grid-area:3/1/4/4}
+ .update-heading small{display:none}
+ .settings-nav button[data-count]:after{right:1px}
+}
+@media(max-width:260px){
+ .settings-version{display:none}
+ .settings-nav button,.size-choices button{font-size:11px}
+ .look-grid button{flex-basis:calc((100% - var(--spacing))/2)}
+ .story-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .pref-row select,.pref-row input[type=text]{padding:3px 2px}
+}
+@container settings-body (max-height:365px){
+ .look-grid{--spacing:4px}
+ .mini-look{width:min(41px,100%)}
+ .look-grid button{padding:1px 1px 2px}
+ .settings-page[data-page=look]{padding-top:4px}
+ .atelier{padding-bottom:5px}
+}
+@media(max-height:279px){
+ .settings-avatar{display:none}
+ .settings-head{padding:4px 8px}
+ .settings-head h3{font-size:12px}
+ .settings-done{padding:2px 7px}
+ .settings-nav{margin-bottom:1px;padding:2px}
+ .settings-nav button{height:23px}
+ .mini-look{width:min(34px,100%)}
+ .release-nav{padding:4px 7px}
+}
 .dock[data-story=letter] [data-act=letter],.dock[data-story=heart] [data-act=heart],.dock[data-story=bubbles] [data-act=bubbles],
 .dock[data-story=baker] [data-act=baker],.dock[data-story=pilot] [data-act=pilot],.dock[data-story=garden] [data-act=garden]{background:#7053ae;color:white}
 .assist-alert .alert-body{line-height:1.6;white-space:pre-line;padding-top:5px;color:#634d84}
@@ -45,7 +148,7 @@ function xiAllowance(rows,seen,now){
  return alerts;
 }
 function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
- const fields=dock.querySelector('.settings-fields');
+ const {pages,show,flag}=controls.ui;
  const memory=new Map();
  const load=(k,f)=>{try{return ctx.storage?.get(k)??memory.get(k)??f}catch{return memory.get(k)??f}};
  const save=(k,v)=>{memory.set(k,v);try{ctx.storage?.set(k,v)}catch{}};
@@ -55,15 +158,16 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
  const tasks=new Map(),requests=new Map(),queue=[],stops=[];
  // Keep the last measured low snapshot while the bubble waits for the new period.
  const lowBeforeReset=[null,null];
- const settings=el('details','assist','',fields);
- el('summary','','陪伴与提醒',settings);
- const events=el('details','assist','',fields);
- const head=el('summary','','任务动态',events);
+ const events=pages.tasks;
+ const head=el('h4','setting-caption','任务动态',events);
  const list=el('div','tasks','',events),tip=el('small','','',events);
  const badge=el('button','size task-count','',dock);
  badge.type='button';badge.hidden=true;badge.title='查看其他对话的任务';
- badge.onclick=()=>{if(controls.panel()!=='size'){controls.close();controls.settings()}
-   events.open=true;events.scrollIntoView?.({block:'nearest'})};
+ badge.onclick=()=>{
+   if(controls.panel()!=='size'){controls.close();controls.settings('tasks')}
+   else show('tasks',true);
+   events.scrollTop=0;
+ };
  const box=el('section','recap assist-alert','',dock);box.hidden=true;box.setAttribute('role','status');
  const row=el('div','widgetrow','',box),title=el('h4','','',row);
  const close=el('button','dismiss','×',row);close.type='button';close.setAttribute('aria-label','收起本条提醒');
@@ -79,42 +183,56 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
    queue.splice(0,queue.length,...queue.filter(q=>prefs[q.option]));
    applyTime();draw();layout();
  }
- function option(k,label,choices,parent=settings){
-   const r=el('label','',label,parent);
+ function option(k,label,choices,parent=pages.alerts){
+   const r=el('label','pref-row','',parent);
+   el('span','pref-label',label,r);
    const input=el(choices?'select':'input','','',r);
    if(choices)for(const [value,name] of choices){
      const opt=el('option','',name,input);opt.value=value;opt.selected=prefs[k]===value;
-   }else{input.type='checkbox';input.checked=prefs[k]}
+   }else{input.type='checkbox';input.checked=prefs[k];input.setAttribute('role','switch')}
    input.dataset.option=k;
    input.onchange=()=>{prefs[k]=choices?input.value:input.checked;
      if(k==='rest')start=Date.now();
      changed();if(k==='voice'&&prefs.voice)say('hello')};
    return input;
  }
- const atelier=el('section','atelier','',settings);
- const outfit=option('outfit','服装',[['classic','白龙原装'],['sleepwear','星月睡衣'],['maid','茶会女仆'],['spring','新春红袄'],['xmas','圣诞冬装'],
-   ['starlight','星河占星师'],['raincoat','小鸭雨衣'],['sakura','樱花和服'],...Object.entries(xiNewLooks).map(([key,x])=>[key,x.name])],atelier);
+ const atelier=el('section','atelier','',pages.look);
+ const outfit=option('outfit','服装 · '+xiLookBook.length+' 套',xiLookBook,atelier);
  const looks=el('div','look-grid','',atelier);
- const cards=Object.entries(xiNewLooks).map(([key,look])=>{
+ looks.setAttribute('role','group');looks.setAttribute('aria-label','服装预览');
+ const cards=xiLookBook.map(([key,name,sheet,cols,rows,index])=>{
    const b=el('button','','',looks);b.type='button';b.dataset.look=key;
-   b.setAttribute('aria-label','换上'+look.name);b.title=look.name+' · '+xiStories[key][0];
+   b.setAttribute('aria-label','换上'+name);b.title=name+(xiStories[key]?' · '+xiStories[key][0]:'');
    const icon=el('span','mini-look','',b);
-   el('span','',look.name,b);
+   icon.setAttribute('aria-hidden','true');
+   icon.style.setProperty('--wide',cols*100+'%');icon.style.setProperty('--tall',rows*100+'%');
+   icon.style.setProperty('--column',-100*(index%cols)/cols+'%');
+   icon.style.setProperty('--row',-100*Math.floor(index/cols)/rows+'%');
+   el('span','look-name',name,b);
    b.onclick=()=>{outfit.value=key;prefs.outfit=key;changed()};
-   return {b,icon,key};
+   return {b,icon,key,sheet};
  });
  const lookNote=el('small','look-note','',atelier);
- settings.addEventListener('toggle',()=>{
-   if(!settings.open||disposed)return;
-   for(const {icon,key} of cards){
+ controls.ui.onLook=()=>{
+   if(disposed)return;
+   const sources=new Map();
+   for(const {icon,sheet} of cards){
      if(icon.firstChild||!ctx.asset)continue;
-     const url=ctx.asset('assets/'+key+'.webp');if(!url)continue;
-     const img=el('img','','',icon);img.alt='';img.decoding='async';img.src=url;
+     if(!sources.has(sheet))sources.set(sheet,ctx.asset('assets/'+sheet+'.webp'));
+     const url=sources.get(sheet);if(!url)continue;
+     const img=el('img','','',icon);img.alt='';img.decoding='async';
+     img.onerror=()=>img.remove();
+     img.onload=()=>{if(!disposed&&cards.every(x=>x.icon.firstChild?.naturalWidth))controls.ui.onShow?.()};
+     img.src=url;
    }
-   layout();
- });
- option('stories','空闲时自动表演',null,atelier);
- const shows=el('div','story-grid','',atelier);
+ };
+ const toggles=el('div','look-toggles','',pages.look);
+ const cycle=option('cycle','昼夜换装与问候',null,toggles);
+ cycle.title='22 点到次日 7 点自动换睡衣，按时段问候';
+ option('edge','趴在输入框边缘',null,toggles);
+ const theater=el('section','theater','',pages.actions);
+ option('stories','空闲时自动表演',null,theater);
+ const shows=el('div','story-grid','',theater);
  for(const [key,[label]] of Object.entries(xiStories)){
    const b=el('button','',label,shows);b.type='button';b.dataset.act=key;
    b.title='预览'+label+'，再点一次停止';
@@ -123,29 +241,32 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
      storyNote.textContent=ok?'再点一次可结束，播放后恢复当前服装。':'暂时无法播放，请先处理待确认任务。';
    };
  }
- const storyNote=el('small','story-note','点动作即可预览，不会改变已选服装。',atelier);
- option('low','低额度提醒 · 20 / 10 / 5%');
+ const storyNote=el('small','story-note','点击预览，再点一次结束。',theater);
+ storyNote.setAttribute('role','status');
+ el('h4','setting-caption','用量与任务',pages.alerts);
+ const low=option('low','低额度提醒');
+ el('small','pref-detail','剩余 20%、10%、5% 时提醒',low.parentElement.firstElementChild);
  option('tasks','其他对话的任务提醒');
  option('report','每日首次显示昨日简报');
- option('rest','连续使用休息提醒',[['0','关闭'],['30','30 分钟'],['45','45 分钟'],['60','60 分钟'],['90','90 分钟']]);
+ el('h4','setting-caption','日常陪伴',pages.alerts);
+ option('rest','休息提醒',[['0','关闭'],['30','30 分钟'],['45','45 分钟'],['60','60 分钟'],['90','90 分钟']]);
  option('voice','本机中文语音');
- option('interact','摸头、戳脸与拖拽互动');
- option('edge','趴在输入框边缘');
+ option('interact','摸头、戳脸与拖拽',null,pages.actions);
  option('scene','互动场景',[['auto','跟随服装'],['stars','流星'],['rain','阵雨'],['petals','落樱'],
-   ['breeze','纸翼'],['sugar','糖霜'],['leaves','绿叶'],['off','关闭']]);
- const sceneDemo=el('button','scene-preview','试试场景',settings);
+   ['breeze','纸翼'],['sugar','糖霜'],['leaves','绿叶'],['off','关闭']],pages.actions);
+ option('updates','更新互动动画',null,pages.actions);
+ const previews=el('div','try-actions','',pages.actions);
+ const sceneDemo=el('button','scene-preview','试试场景',previews);
  sceneDemo.type='button';sceneDemo.onclick=()=>motion.playScene?.();
- const demo=el('button','update-preview','预览更新动作',settings);
+ const demo=el('button','update-preview','预览更新动作',previews);
  demo.type='button';demo.title='仅预览动作，不会联网或更新。再次点击结束';
  demo.onclick=()=>motion.previewUpdate?.();
- option('updates','更新互动动画');
- option('cycle','昼夜自动换装与问候');
  option('festival','节日与生日彩蛋');
- const birth=el('input','','',el('label','','生日（月-日）',settings));
+ const birth=el('input','','',el('label','pref-row','生日（月-日）',pages.alerts));
  birth.type='text';birth.placeholder='例如 06-18';birth.maxLength=5;birth.value=prefs.birthday;
  birth.onchange=()=>{const v=birth.value.trim(),d=new Date('2000-'+v+'T12:00:00');
    prefs.birthday=birth.value=/^\d\d-\d\d$/.test(v)&&Number.isFinite(+d)&&day(d).slice(5)===v?v:'';changed()};
- const greeting=el('small','','',settings);
+ const greeting=el('small','greeting','',pages.alerts);
  function applyTime(){
    const now=new Date(),md=day(now).slice(5),hour=now.getHours(),night=hour>=22||hour<7;
    let spring=false;
@@ -270,7 +391,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
    const rows=[...tasks].reverse();
    for(const [id,t] of rows){
      if(id!==visibleId&&['working','waiting'].includes(t.state)){count++;if(t.state==='waiting')waiting++}
-     const b=el('button','','',list);b.type='button';
+     const b=el('button','','',list);b.type='button';b.dataset.state=t.state;
      el('span','',id===visibleId?'当前对话':labelFor(id),b);
      el('b','',names[t.state],b);
      b.onclick=()=>{if(id===visibleId){controls.close();return}
@@ -278,6 +399,8 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
    }
    badge.hidden=!count||!prefs.tasks;
    badge.textContent=(waiting?'! ':'')+count;
+   flag('tasks',prefs.tasks?count:0,waiting?waiting+' 个任务待确认':count+' 个后台任务');
+   events.classList.toggle('empty',!rows.length);
    head.textContent='任务动态'+(count?' · 后台 '+count+(waiting?' · 待确认 '+waiting:''):'');
    tip.textContent=rows.length?'仅列出本次打开后观察到的对话':'暂无任务动态';
  }
@@ -310,7 +433,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
    on(k,p=>{const id=target(p)||requests.get(p?.requestId);requests.delete(p?.requestId);
      if(tasks.get(id)?.state==='waiting'&&![...requests.values()].includes(id))observe(id,'working')});
  return {tick,prefs,visible:()=>!!active&&!controls.panel(),dismiss,
-   unpin(){if(prefs.edge){prefs.edge=false;settings.querySelector('[data-option="edge"]').checked=false;save('assistant-v1',{...prefs})}},
+   unpin(){if(prefs.edge){prefs.edge=false;pages.look.querySelector('[data-option="edge"]').checked=false;save('assistant-v1',{...prefs})}},
    quota(rows){
      limits=rows;
      if(!prefs.low)return;

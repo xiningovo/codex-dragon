@@ -189,7 +189,7 @@ function xiCompanion(ctx,container,refresh){
     render();check();
   }
   // Layout once per changed anchor or resize. The whole overlay remains click-through.
-  let bounds=null,nextProbe=0;
+  let bounds=null,nextProbe=0,editorPlacement=null;
   function dashboard(){
     if(anchor?.getAttribute?.('data-composer-placement')!=='home')return null;
     const panels=document.querySelectorAll('.xining-usage[data-codex-plus-ext="xining-usage"]');
@@ -217,18 +217,42 @@ function xiCompanion(ctx,container,refresh){
     let bottom=h-5;
     // Keep the send button accessible even with a narrow chat or an open side panel.
     const reading=panel==='history'||panel==='update';
-    const panelWidth=reading?336:panel==='size'?264:panel?220:options.collapsed?0:150;
-    if(gap<Math.max(pet,panelWidth)+margin+4 && rect.bottom>h-300){
+    const editing=panel==='size'||panel==='history';
+    const panelWidth=editing?348:reading?336:panel?220:options.collapsed?0:150;
+    // Keep the editor's footprint independent of the slider value, including
+    // at mouse-up and when switching between a tab and its version history.
+    const maxPet=Math.min(240,w-28);
+    const fitsBeside=w>=panelWidth+maxPet+2*margin+14;
+    let panelBottom=bottom;
+    if(gap<(editing&&fitsBeside?panelWidth+maxPet+12:Math.max(pet,panelWidth))+margin+4 && rect.bottom>h-300){
       const top=anchor.closest('[data-codex-composer-root]')?.getBoundingClientRect?.().top;
-      bottom=Math.max(106,Math.min(bottom,top>50?top-9:rect.top-144));
+      panelBottom=Math.max(106,Math.min(bottom,top>50?top-9:rect.top-144));
+      if(!editing||gap<maxPet+margin+4)bottom=panelBottom;
+    }
+    // A growing composer must not move the editor under the pointer. Re-evaluate
+    // on the next open, window resize or change of dock side.
+    if(!editing)editorPlacement=null;
+    else if(editorPlacement?.w===w&&editorPlacement.h===h&&editorPlacement.left===left){
+      ({bottom,panelBottom}=editorPlacement);
+    }else{
+      // Even with a very tall draft, leave the header, tabs and a usable
+      // scrolling area in view. In a very short window the editor takes priority.
+      const floor=clamp(h-220,clamp(h-71,150,240),540);
+      panelBottom=Math.max(panelBottom,floor);
+      bottom=Math.max(bottom,Math.min(h-5,floor+66));
+      editorPlacement={w,h,left,bottom,panelBottom};
     }
     // Protect all calendar cells. On a narrow home surface, rest above the card.
     const card=dashboard(),sideSpace=card?(left?card.left:w-card.right):w;
     if(!panel&&card&&sideSpace<Math.max(pet,panelWidth)+margin+4&&bottom>card.top){
       bottom=Math.min(bottom,Math.max(60,card.top-8));
     }
-    const clearance=reading?Math.min(424,Math.max(180,bottom-pet)):
-      panel==='size'?364:panel==='quota'?(hint.hidden?279:315):panel?215:45;
+    // On a short wide window there is more space beside the pet than above it.
+    // Use the same position for every settings tab and its release history.
+    const beside=editing&&fitsBeside&&Math.min(bottom-maxPet,panelBottom)<550;
+    const reserve=Math.min(bottom-56,Math.max(clamp(Math.floor(bottom*.74),250,462),bottom-maxPet));
+    const clearance=beside?32:editing?reserve:
+      reading?Math.min(424,Math.max(180,bottom-pet)):panel==='quota'?(hint.hidden?279:315):panel?215:45;
     if(panel)bottom=Math.min(h-5,Math.max(bottom,clearance+56));
     pet=Math.min(pet,Math.max(56,bottom-clearance));
     const expanded=!panel&&!options.collapsed&&bottom>=pet+161;
@@ -239,7 +263,10 @@ function xiCompanion(ctx,container,refresh){
     bounds={min,max,pet,w,margin,hadCard:!!card,placement:placement(rect,card)};
     const y=edge?Math.round(rect.top-pet+3):Math.round(min+options.y*(max-min));
     dock.style.setProperty('--pet',pet+'px');
-    dock.style.setProperty('--panel-room',Math.max(68,y-42)+'px');
+    const panelEdge=beside?panelBottom:editing?Math.max(150,Math.min(reserve-10,panelBottom)):y-10;
+    dock.classList.toggle('settings-beside',beside);
+    dock.style.setProperty('--settings-lift',(y-panelEdge)+'px');
+    dock.style.setProperty('--panel-room',Math.max(68,panelEdge-32)+'px');
     dock.style.left=left?margin+'px':'auto';
     dock.style.right=left?'auto':margin+'px';
     if(edge){

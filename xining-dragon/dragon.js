@@ -48,6 +48,15 @@ const xiNewLooks={
  baker:{name:'草莓烘焙师',idle:'准备奶油',sky:'sugar'},
  garden:{name:'青芽花匠',idle:'照看幼苗',sky:'leaves'}
 };
+// Preview cells share the same atlas rows as the live character.
+const xiWardrobe=[['sleepwear','星月睡衣'],['maid','茶会女仆'],['spring','新春红袄'],['xmas','圣诞冬装']];
+const xiSeasonal=[['starlight','星河占星师'],['raincoat','小鸭雨衣'],['sakura','樱花和服']];
+const xiLookBook=[
+  ['classic','白龙原装','dragon-rest',3,3,0],
+  ...Object.entries(xiNewLooks).map(([key,look])=>[key,look.name,key,4,3,3]),
+  ...xiWardrobe.map(([key,name],i)=>[key,name,'wardrobe',4,4,i*4]),
+  ...xiSeasonal.map(([key,name],i)=>[key,name,'seasons',4,4,(i+1)*4])
+];
 const xiStories={
  letter:['拆开来信','letters',0,[620,590,880,1250]],
  heart:['给你比心','letters',4,[530,440,630,1200]],
@@ -272,8 +281,8 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
     previous=-1;mode='';configure();
   }
   function dress(key,dark,holiday){
-    const index=['sleepwear','maid','spring','xmas'].indexOf(key);
-    const extra=['starlight','raincoat','sakura'].indexOf(key);
+    const index=xiWardrobe.findIndex(([id])=>id===key);
+    const extra=xiSeasonal.findIndex(([id])=>id===key);
     if(outfit===key&&row===index&&seasonRow===extra&&night===dark&&party===holiday)return;
     outfit=key;dock.dataset.outfit=outfit;idleDue=0;
     if(story)stopStory();
