@@ -29,6 +29,12 @@ const xiControlsCss=`
 .settings-version{border-radius:7px;padding:3px 6px;font-size:11px;line-height:1.4;
  font-weight:600;background:#e9e0fd;color:#604299;white-space:nowrap}
 .settings-version:hover{color:white;background:var(--accent)}
+.settings-restart{margin-left:auto;border-radius:9px;color:#5d4192;background:#e9e0fd;font-size:12px;font-weight:600;
+ padding:5px 10px;white-space:nowrap}
+.settings-head .settings-restart+.settings-done{margin-left:0}
+.settings-restart:hover{color:#fff;background:var(--accent)}
+@media(max-width:294px){.settings-head .settings-restart{padding-inline:5px}.settings-head .settings-version{padding-inline:3px}}
+@media(max-width:258px){.settings-head:has(.settings-restart) h3{display:none}}
 .settings-done{margin-left:auto;padding:5px 12px;border-radius:10px;font-weight:600;font-size:12px;
  color:#fff;background:var(--accent);box-shadow:0 2px 4px #46298721;white-space:nowrap}
 .settings-done:hover{background:#583b9e}
@@ -92,6 +98,27 @@ const xiControlsCss=`
 .tools .version-link b{background:#efe9ff;color:#593a96;border-radius:9px;padding:4px 9px;font-size:12px;font-weight:650}
 .tools .version-link b:after{content:" ›";font-weight:750}
 .tools .version-link:hover b,.tools .version-link:focus-visible b{background:#7050af;color:#fff}
+.dock .restart-quick{position:absolute;right:-5px;top:27px;z-index:2;min-width:34px;height:25px;
+ border-radius:9px;box-shadow:0 1px 5px #170e3844,inset 0 1px #ffffff30;
+ color:#fff;background:#5d4b83;font:600 11.5px/1 "Microsoft YaHei UI",sans-serif;text-align:center;
+ opacity:0;pointer-events:none;touch-action:manipulation}
+.dock.left .restart-quick{left:-5px;right:auto}
+.dock:is(:hover,:focus-within) .restart-quick{opacity:1;pointer-events:auto}
+.dock .restart-quick:is(:hover,:focus-visible){background:#7950be}
+.restart-dialog{position:fixed;inset:0;margin:auto;pointer-events:auto;color-scheme:light;
+ width:min(338px,calc(100vw - 24px));max-height:calc(100vh - 20px);overflow:auto;overscroll-behavior:contain;
+ border-radius:18px;border:1px solid #d1bff4;box-shadow:0 14px 48px #16072f4d;
+ background:linear-gradient(147deg,#f1ebff,#fff 68%);color:#392854;padding:18px;
+ font:13px/1.6 "Segoe UI","Microsoft YaHei UI",sans-serif;-webkit-app-region:no-drag}
+.restart-dialog::backdrop{background:#120c204d}
+.restart-dialog h3{font:700 16px/1.4 "Segoe UI","Microsoft YaHei UI",sans-serif;margin:0}
+.restart-dialog p{color:#635779;margin:8px 0 16px;overflow-wrap:anywhere}
+.restart-dialog footer{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+.restart-dialog button{padding:6px 15px;text-align:center;font-weight:600;border-radius:10px;color:#5c4190;background:#eee7fa}
+.restart-dialog button:hover{background:#e1d5fa}
+.restart-dialog .restart-confirm{background:#7152b1;color:white}
+.restart-dialog .restart-confirm:hover{background:#5e3c9f}
+.restart-dialog button:disabled{opacity:.58;cursor:wait}
 .tools.reading{width:min(336px,calc(100vw - 28px));padding:0;overflow:hidden;background:#fbfaff}
 .dock[data-panel=history] .tools.reading{width:min(348px,calc(100vw - 28px))}
 .release-log{display:flex;flex-direction:column;max-height:min(384px,calc(var(--panel-room,390px) - 2px))}
@@ -268,7 +295,7 @@ function xiQuotaDescription(row){
 }
 // One page per group. Controls stay mounted while switching tabs so focus,
 // progress, unsaved edits and per-page scroll positions are preserved.
-function xiSettingPages(parent,btn,version,done,history){
+function xiSettingPages(parent,btn,version,done,history,restartAction){
   const head=el('div','settings-head','',parent);
   const avatar=el('span','settings-avatar','',head);
   avatar.setAttribute('aria-hidden','true');
@@ -277,6 +304,7 @@ function xiSettingPages(parent,btn,version,done,history){
   about.setAttribute('aria-label','小白龙 v'+version+'，查看更新日志');
   about.setAttribute('aria-expanded','false');
   about.title='查看小白龙更新日志';
+  if(restartAction)restartAction(head,'settings-restart');
   const finish=btn(head,'settings-done','完成',done);
   finish.title='关闭设置，修改已自动保存';
   const nav=el('div','settings-nav','',parent);
@@ -333,6 +361,90 @@ function xiSettingPages(parent,btn,version,done,history){
   show('look');
   return ui;
 }
+// No startup RPC. Only the local host that implements the guarded operation
+// advertises this capability. A click opens an in-page confirmation first.
+function xiRestart(ctx,dock,btn,save){
+  let dialog,trigger,confirm,cancel,note,serial=0,ticket='',submitting=false,disposed=false;
+  const messages={
+    updating:'正在安装更新，请等安装结束后再试。',
+    multiple:'检测到多个 Codex 窗口。请先保存任务并关闭多余窗口。',
+    busy:'已有重启请求正在处理，请稍后再试。',
+    expired:'确认已过期。请关闭提示并重新点击「重启」。',
+    declined:'Codex 没有同意退出。已保留当前窗口。',
+    unsupported:'当前直启版暂不支持重启，请检查本机安装。',
+    error:'未能完成重启。请关闭提示后再试。'
+  };
+  const call=(action,key)=>ctx.backend.call('restartCodex',key?{action,ticket:key}:{action},{timeout:30000});
+  function release(key){if(key)call('cancel',key).catch(()=>{})}
+  function close(){
+    if(submitting||!dialog?.open)return;
+    serial++;release(ticket);ticket='';
+    dialog.close();
+    if(!disposed&&trigger?.isConnected)trigger.focus({preventScroll:true});
+  }
+  function fail(state){
+    submitting=false;
+    note.textContent=messages[state]||messages.error;
+    cancel.textContent='关闭';cancel.disabled=false;confirm.hidden=true;
+    cancel.focus({preventScroll:true});
+  }
+  async function submit(event){
+    if(!event.isTrusted||!ticket||submitting||disposed||!dialog.open||document.hidden||!document.hasFocus())return;
+    submitting=true;
+    const key=ticket;ticket='';
+    confirm.disabled=cancel.disabled=true;
+    confirm.textContent='正在重启…';
+    note.textContent='正在请求 Codex 退出。窗口关闭后会自动重新打开一次。';
+    try{
+      save();
+      const result=await call('confirm',key);
+      if(!disposed&&dialog.open)fail(result?.state);
+    }catch{if(!disposed&&dialog.open)fail('error')}
+  }
+  function build(){
+    dialog=el('dialog','restart-dialog','',dock.getRootNode());
+    dialog.setAttribute('aria-labelledby','xi-restart-title');
+    dialog.setAttribute('aria-describedby','xi-restart-text');
+    el('h3','','重启 Codex？',dialog).id='xi-restart-title';
+    note=el('p','','',dialog);note.id='xi-restart-text';
+    note.setAttribute('role','status');
+    const footer=el('footer','','',dialog);
+    cancel=btn(footer,'restart-cancel','取消',close);
+    cancel.autofocus=true;
+    confirm=btn(footer,'restart-confirm','确认重启',submit);
+    dialog.oncancel=e=>{e.preventDefault();close()};
+    dialog.onkeydown=e=>{e.stopPropagation();if(e.key==='Escape'){e.preventDefault();close()}};
+    dialog.onclick=e=>{
+      if(e.target!==dialog)return;
+      const r=dialog.getBoundingClientRect();
+      if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)close();
+    };
+  }
+  async function show(event){
+    if(!event.isTrusted||disposed||dialog?.open||submitting||document.hidden||!document.hasFocus())return;
+    const turn=++serial;
+    trigger=event.currentTarget;
+    if(!dialog)build();
+    note.textContent='正在运行的任务可能中断，请先保存草稿。重启后会自动加载小白龙和用量统计。';
+    cancel.textContent='取消';cancel.disabled=false;
+    confirm.textContent='确认重启';confirm.disabled=true;confirm.hidden=false;
+    dialog.showModal();cancel.focus({preventScroll:true});
+    try{
+      const result=await call('prepare');
+      if(disposed||turn!==serial||!dialog.open){release(result?.ticket);return}
+      if(result?.state!=='ready'||!result.ticket)return fail(result?.state);
+      ticket=result.ticket;confirm.disabled=false;
+    }catch{if(!disposed&&turn===serial)fail('error')}
+  }
+  function button(parent,cls){
+    const node=btn(parent,cls,'重启',show);
+    node.title='重启 Codex';
+    node.setAttribute('aria-label',node.title);
+    node.setAttribute('aria-haspopup','dialog');
+  }
+  button(dock,'restart-quick');
+  return {button,open:()=>!!dialog?.open,dispose(){disposed=true;serial++;release(ticket);dialog?.close();dialog?.remove()}};
+}
 function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=()=>{}){
   const pane=el('section','tools','',dock);
   pane.hidden=true;pane.setAttribute('aria-label','小白龙设置');
@@ -341,7 +453,9 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=
     const node=el('button',cls,text,parent);node.type='button';node.onclick=tap;return node;
   };
   const version=ctx.manifest?.version||xiReleases[0].version;
-  const ui=xiSettingPages(settingsRoot,btn,version,()=>{close();size.focus?.({preventScroll:true})},from=>openHistory(own,from));
+  const restart=ctx.canRestartCodex===true&&typeof document.createElement('dialog').showModal==='function'?
+    xiRestart(ctx,dock,btn,save):null;
+  const ui=xiSettingPages(settingsRoot,btn,version,()=>{close();size.focus?.({preventScroll:true})},from=>openHistory(own,from),restart?.button);
   const fields=ui.pages.updates;
   const scale=el('div','size-settings','',ui.pages.look);
   const title=el('div','widgetrow','',scale);
@@ -613,7 +727,7 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=
   // Called from the existing composer lifecycle. Do not interrupt settings,
   // a completion notice, another window, or the session that installed the update.
   function checkUpdate(){
-    if(blocked())return;
+    if(restart?.open()||blocked())return;
     if(pending&&pane.hidden&&notice.hidden&&!closing){
       display(pending,false);return;
     }
@@ -758,6 +872,7 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=
   size.setAttribute('aria-expanded','false');
   size.onclick=settings;
   function escape(e){
+    if(restart?.open())return;
     if(e.key==='Escape'&&(!pane.hidden||!notice.hidden)){
       e.stopPropagation();e.preventDefault();
       if(!history.hidden)leaveHistory(true);
@@ -784,7 +899,7 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=
     },
     close,settings,ui,
     dispose(){
-      closing=true;online.dispose();clearTimeout(timer);dock.removeEventListener('keydown',escape,true);
+      closing=true;restart?.dispose();online.dispose();clearTimeout(timer);dock.removeEventListener('keydown',escape,true);
       if(claim)startup('cancel',{ticket:claim}).catch(()=>{});
       if(ticket)send('cancel',{ticket}).catch(()=>{});
     }

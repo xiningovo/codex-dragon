@@ -215,6 +215,7 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
     return {show(){},sync(){},surface:()=>photo,dispose(){}};
   }
   const sheets=[null,null],reports=new Set();
+  let backupTimer=0,backupStarted=false;
   const media=window.matchMedia?.('(prefers-reduced-motion: reduce)');
   let disposed=false,showing=false,waiting=false,mode='',previous=-1,step=0,token=0,timer,
       demoStart=null,drawn=new Set(),ready=false;
@@ -263,7 +264,8 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
     }
   }
   function startSheet(key,url){
-    const image=document.createElement('img');
+    const prepared=ctx.takeCostume?.(key);
+    const image=validSheet(prepared)&&prepared.complete?prepared:document.createElement('img');
     illustrations.set(key,image);pendingSheets.add(key);image.decoding='async';
     let settled=false;
     const finish=ok=>{
@@ -281,7 +283,7 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
     };
     image.onload=()=>finish(validSheet(image));
     image.onerror=()=>finish(false);
-    image.src=url;
+    if(image!==prepared)image.src=url;
     // The local test harness resolves images synchronously. Real browsers
     // reach this branch only for an already decoded cache entry.
     if(image.complete&&validSheet(image))finish(true);
@@ -516,6 +518,7 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
     }));
   }
   function paint(cel){
+    if(!backupStarted)load();
     const extra=seasons?.naturalWidth&&seasons.complete;
     const event=xiDelivery[activeDelivery];
     const illustrated=extra&&event?.[2];
@@ -591,7 +594,18 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
       // Keep the last visible frame during a local costume fetch. A failed
       // fetch clears the entry and immediately repaints the fallback below.
       const loading=illustrations.get(outfit);
-      if(loading&&(!loading.complete||!loading.src)&&!canvas.hidden)return;
+      if(loading&&(!loading.complete||!loading.src)){
+        if(!canvas.hidden)return;
+        // The small portrait already covers first paint. Let the actual
+        // outfit win before spending two more decodes on fallback artwork.
+        if(!backupStarted){
+          if(!backupTimer)backupTimer=setTimeout(()=>{
+            backupTimer=0;
+            if(!disposed&&showing&&canvas.hidden&&!document.hidden){load();tick()}
+          },250);
+          return;
+        }
+      }
     }
     const clip=event?.[2]||xiDragonClips[activeDelivery==='transfer'?'working':activeDelivery==='success'?'complete':mode];
     const [cel,ms]=clip[step];
@@ -660,6 +674,7 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
   document.addEventListener('visibilitychange',visibility);
   media?.addEventListener?.('change',reduce);
   function load(){
+    backupStarted=true;
     for(const [i,file] of ['dragon-rest','dragon-work'].entries()){
       const src=ctx.asset('assets/'+file+'.webp');
       if(!src)continue;
@@ -683,7 +698,6 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
       if(showing===flag)return;
       showing=flag;
       if(!flag){pause();return}
-      if(!sheets[0]&&!sheets[1])load();
       configure();
     },
     onStory(fn){storyListener=fn},
@@ -693,7 +707,7 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
     stopPreview(){if(story?.manual)stopStory()},
     dress,react,perch,previewUpdate,updateAction,scenery,playScene,playStory,automatic,burst,surface:()=>canvas.hidden?photo:canvas,
     dispose(){
-      disposed=true;storyListener=frameListener=null;pause();if(seasons)seasons.onload=null;if(ward)ward.onload=null;if(play)play.onload=null;
+      disposed=true;clearTimeout(backupTimer);storyListener=frameListener=null;pause();if(seasons)seasons.onload=null;if(ward)ward.onload=null;if(play)play.onload=null;
       for(const img of illustrations.values())if(img)img.onload=img.onerror=null;
       illustrations.clear();
       waitingSheets.clear();pendingSheets.clear();
