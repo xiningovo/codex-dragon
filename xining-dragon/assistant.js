@@ -62,6 +62,10 @@ const xiAssistCss=`
 .story-grid button{grid-column:span 4;padding:7px 1px;font-size:12px;min-height:34px;border-radius:9px}
 .story-grid button.costume-act{grid-column:span 3}
 .story-grid button[aria-current=true]{box-shadow:inset 0 0 0 1px currentColor;font-weight:650}
+.story-grid .act-name,.story-grid .act-scene{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.story-grid .act-scene{margin-top:2px;color:currentColor;opacity:.68;font-size:9.5px;font-weight:500}
+.story-grid button[aria-pressed=true] .act-scene{opacity:.9;color:white}
+.story-meta{margin-top:3px;min-height:17px;color:#6f5a8f;font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .try-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px}
 .try-actions button{padding:7px 2px;font-size:12px;font-weight:600;border-radius:9px}
 .story-note{min-height:17px}
@@ -163,13 +167,14 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
  const memory=new Map();
  const load=(k,f)=>{try{return ctx.storage?.get(k)??memory.get(k)??f}catch{return memory.get(k)??f}};
  const save=(k,v)=>{memory.set(k,v);try{ctx.storage?.set(k,v)}catch{}};
- const prefs={low:true,tasks:true,interact:true,outfit:'classic',cycle:false,voice:false,
-   scene:'auto',updates:true,stories:true,rest:'0',festival:true,birthday:'',edge:false,report:false,...load('assistant-v1',{})};
+const prefs={low:true,tasks:true,interact:true,outfit:'classic',cycle:false,voice:false,
+   scene:'auto',updates:true,stories:true,loop:false,rest:'0',festival:true,birthday:'',edge:false,report:false,...load('assistant-v1',{})};
  // Resolve retired costumes on read. The next ordinary edit persists the new
  // id, keeping a rollback possible without changing any unrelated preference.
  const chosen=xiRetiredLooks.get(prefs.outfit)??prefs.outfit;
  prefs.outfit=xiLookBook.some(([id])=>id===chosen)?chosen:'classic';
  let limits=[],visibleId='',start=Date.now(),lastTick=0,lastSpeak=0,probeAt=0,probing=false,active=null,disposed=false,dirty=true;
+ let storyMeta,activeStory='',loopTimer=0,loopStop=false,currentCostume=prefs.outfit;
  const tasks=new Map(),requests=new Map(),queue=[],stops=[];
  // Keep the last measured low snapshot while the bubble waits for the new period.
  const lowBeforeReset=[null,null];
@@ -195,6 +200,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
    save('assistant-v1',{...prefs});dirty=true;
    if(active&&!prefs[active.option])dismiss();
    if(!prefs.low)lowBeforeReset.fill(null);
+   if(!prefs.loop){clearTimeout(loopTimer);loopTimer=0;loopStop=true}
    queue.splice(0,queue.length,...queue.filter(q=>prefs[q.option]));
    applyTime();draw();layout();
  }
@@ -247,21 +253,50 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
  option('edge','趴在输入框边缘',null,toggles);
  const theater=el('section','theater','',pages.actions);
  option('stories','空闲时自动表演',null,theater);
+ const loop=option('loop','动作循环预览',null,theater);
+ loop.title='动作自然结束后自动从第一帧重新播放，点击同一动作可停止循环';
  const shows=el('div','story-grid','',theater);
  const acts=new Map();
  for(const [key,[label]] of Object.entries(xiStories)){
-   const b=el('button',xiNewLooks[key]?'costume-act':'',label,shows);b.type='button';b.dataset.act=key;
+   const b=el('button',xiNewLooks[key]?'costume-act':'','',shows);b.type='button';b.dataset.act=key;
+   const name=el('span','act-name',label,b);
    acts.set(key,b);b.setAttribute('aria-pressed','false');
    const look=xiNewLooks[key];
+   if(look){
+     b.dataset.scene=look.scene;
+     el('small','act-scene',look.scene,b);
+   }
+   b.setAttribute('aria-label',(look?look.name+' · '+look.scene+' · ':'')+'预览'+label);
    b.title=(look?look.name+' · '+look.scene+' · ':'')+'预览'+label+'，再点一次停止';
    b.onclick=()=>{
+     const same=activeStory===key;
+     if(same){loopStop=true;clearTimeout(loopTimer);loopTimer=0}
+     else loopStop=false;
      if(!motion.playStory?.(key))storyNote.textContent='暂时无法播放，请先处理待确认任务。';
    };
  }
+ storyMeta=el('small','story-meta','',theater);
  const invitation='点选动作试播，再点一次结束，保留当前穿搭。';
  const storyNote=el('small','story-note',invitation,theater);
  storyNote.setAttribute('role','status');
- motion.onStory?.(id=>{
+ function updateStoryMeta(key=currentCostume){
+   const look=xiNewLooks[key];
+   storyMeta.textContent=look?'当前动作 · '+look.act+'　场景 · '+look.scene:'当前动作预览';
+ }
+ updateStoryMeta();
+ motion.onStory?.((id,finished)=>{
+   if(id){activeStory=id;updateStoryMeta(id)}
+   else{
+     const replay=activeStory;
+     activeStory='';
+     updateStoryMeta();
+     if(finished&&prefs.loop&&replay&&!loopStop){
+       clearTimeout(loopTimer);
+       loopTimer=setTimeout(()=>{
+         if(!disposed&&prefs.loop){loopStop=false;motion.playStory?.(replay)}
+       },180);
+     }
+   }
    for(const [key,node] of acts)node.setAttribute('aria-pressed',String(key===id));
    storyNote.textContent=id?'正在播放「'+xiStories[id][0]+'」，再点一次结束。':invitation;
  });
@@ -300,11 +335,13 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
    if(now.getFullYear()===2027)spring=md==='02-06';
    const party=prefs.festival&&(md===prefs.birthday?'birthday':spring?'spring':['12-24','12-25'].includes(md)?'xmas':'');
    const costume=['spring','xmas'].includes(party)?party:prefs.cycle&&night?'sleepwear':prefs.outfit;
+   currentCostume=costume;
    const line=({birthday:'生日快乐！今天的第一颗星星送给你。',spring:'新年快乐，龙运满满！',xmas:'圣诞快乐，送你一片小雪花。'})[party]||
      (prefs.cycle?(night?'夜深啦，别忘了休息。':hour<12?'早安，今天也一起加油！':hour<18?'下午好，喝杯茶吧。':'晚上好，辛苦啦！'):'');
    greeting.textContent=line;
    for(const {b,key} of cards)b.setAttribute('aria-pressed',String(key===prefs.outfit));
    for(const [key,node] of acts)node.setAttribute('aria-current',String(key===costume));
+   updateStoryMeta(activeStory||costume);
    lookNote.textContent=costume===prefs.outfit?'':(party==='spring'||party==='xmas'?'节日':'夜间')+'换装中，结束后将恢复所选服装。';
    motion.automatic?.(prefs.stories);
    motion.dress?.(costume,night&&prefs.cycle,party);

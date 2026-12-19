@@ -241,11 +241,11 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
       requestAnimationFrame(()=>requestAnimationFrame(reveal));
     }else reveal();
   }
-  function markStory(id){
+  function markStory(id,finished=false){
     if(dock.dataset.story===id)return;
     if(id)dock.dataset.story=id;
     else {delete dock.dataset.story;delete dock.dataset.storyFrame}
-    storyListener?.(id);
+    storyListener?.(id,finished);
   }
   function validSheet(image){
     return image?.naturalWidth>0&&image.naturalWidth*3===image.naturalHeight*4;
@@ -280,7 +280,7 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
   function stopStory(finished=false){
     if(!finished)clearScene();
     if(story&&canvas&&!canvas.hidden)soften();
-    story=null;markStory();
+    story=null;markStory('',finished);
     idleDue=Date.now()+28000;previous=-1;mode='';step=0;configure();
   }
   function playStory(id,manual=true){
