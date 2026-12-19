@@ -41,29 +41,29 @@ const xiDragonClips={
 };
 const xiDragonTitles={idle:'喝茶休息',working:'工作中',waiting:'等待确认',complete:'任务完成',
   interrupted:'任务中止',sleep:'打盹中'};
-// Each strip was illustrated for the same 4-by-3 grid. Register silhouettes
-// against the horns and shoes. Values are pixels on the 252px display canvas.
+// This catalog drives both the outfit cards and the corresponding four-cel acts.
+// Row 2 is work / approval, row 3 is success / interruption / sleep.
 const xiNewLooks={
- pilot:{name:'云海领航员',idle:'折纸飞机',sky:'breeze'},
- baker:{name:'草莓烘焙师',idle:'准备奶油',sky:'sugar'},
- garden:{name:'青芽花匠',idle:'照看幼苗',sky:'leaves'}
+ fox:{name:'绯铃白狐',idle:'抱着金铃',sky:'foxfire',preview:2,act:'摇铃唤狐',times:[540,590,870,1350]},
+ rose:{name:'暗夜蔷薇',idle:'轻嗅蔷薇',sky:'roses',preview:1,act:'蔷薇逗猫',times:[560,760,790,1330]},
+ tide:{name:'沧海鲛珠',idle:'捧着贝壳',sky:'pearls',preview:1,act:'贝壳献珠',times:[610,760,850,1240]},
+ luna:{name:'月桂玉兔',idle:'抱着玉兔',sky:'osmanthus',preview:2,act:'玉兔捧月',times:[530,670,930,1320]}
 };
+const xiRetiredLooks=new Map([['pilot','tide'],['baker','rose'],['garden','luna']]);
 // Preview cells share the same atlas rows as the live character.
 const xiWardrobe=[['sleepwear','星月睡衣'],['maid','茶会女仆'],['spring','新春红袄'],['xmas','圣诞冬装']];
 const xiSeasonal=[['starlight','星河占星师'],['raincoat','小鸭雨衣'],['sakura','樱花和服']];
 const xiLookBook=[
+  ...Object.entries(xiNewLooks).map(([key,look])=>[key,look.name,key,4,3,look.preview]),
   ['classic','白龙原装','dragon-rest',3,3,0],
-  ...Object.entries(xiNewLooks).map(([key,look])=>[key,look.name,key,4,3,3]),
   ...xiWardrobe.map(([key,name],i)=>[key,name,'wardrobe',4,4,i*4]),
   ...xiSeasonal.map(([key,name],i)=>[key,name,'seasons',4,4,(i+1)*4])
 ];
 const xiStories={
+ ...Object.fromEntries(Object.entries(xiNewLooks).map(([id,look])=>[id,[look.act,id,0,look.times]])),
  letter:['拆开来信','letters',0,[620,590,880,1250]],
  heart:['给你比心','letters',4,[530,440,630,1200]],
- bubbles:['吹泡泡','letters',8,[540,720,800,850]],
- pilot:['放纸飞机','pilot',0,[580,510,630,1110]],
- baker:['做草莓蛋糕','baker',0,[550,820,720,1250]],
- garden:['种向日葵','garden',0,[570,810,650,1250]]
+ bubbles:['吹泡泡','letters',8,[540,720,800,850]]
 };
 const xiCostumeFrames={
   working:[[4,280],[5,180],[4,360],[5,240],[4,290],[5,180],[4,780],[6,160],[4,380]],
@@ -73,12 +73,9 @@ const xiCostumeFrames={
 };
 function xiPaintIllustration(pen,sheet,id,index){
   const w=sheet.naturalWidth/4,h=sheet.naturalHeight/3;
-  const dx=id==='baker'?[-8,1,6,13,-8,0,4,10,-6,1,5,12][index]:id==='letters'?-6:id==='pilot'?-4:0;
-  const dy=id==='baker'?[0,0,0,0,1,1,1,1,3,3,3,3][index]:0;
-  const side=id==='baker'?226:238;
-  const y=id==='baker'?17:10;
+  const dx=id==='letters'?-6:0;
   pen.clearRect(0,0,252,252);
-  pen.drawImage(sheet,(index%4)*w,Math.floor(index/4)*h,w,h,(252-side)/2+dx,y+dy,side,side);
+  pen.drawImage(sheet,(index%4)*w,Math.floor(index/4)*h,w,h,7+dx,10,238,238);
 }
 // Register the feet and laptop against a common baseline so typing doesn't slide the whole body.
 const xiDragonOffsets=[
@@ -111,6 +108,17 @@ const xiDragonCss=`
 .scene-fx[data-sky=breeze] i{animation-name:xi-breeze;color:#65b4df;font-size:13px}
 .scene-fx[data-sky=sugar] i{animation-name:xi-star;color:#f28ba8;font-size:13px}
 .scene-fx[data-sky=leaves] i{animation-name:xi-petal;color:#7cb94b;border-radius:90% 0;background:currentColor;width:9px;height:6px}
+.scene-fx[data-sky=foxfire] i{animation-name:xi-ember;width:8%;height:9%;border-radius:86% 16% 62% 52%;
+  background:radial-gradient(ellipse at 40% 62%,white 12%,#95fffa 34%,#25b8e4 77%);box-shadow:0 0 6px #35e2f2ab}
+.scene-fx[data-sky=roses] i{width:9%;height:7%;border-radius:85% 25% 75% 45%;
+  background:linear-gradient(135deg,#ffb2c3,#da3156 58%,#7c123b);box-shadow:0 1px 1px #952a4826}
+.scene-fx[data-sky=pearls] i{animation-name:xi-pearl;width:9%;aspect-ratio:1;border-radius:50%;
+  background:radial-gradient(circle at 32% 26%,#fff 10%,#fce5fc 30%,#8adbe4 67%,#edfaff 78%);box-shadow:0 0 4px #6cdfec8c}
+.scene-fx[data-sky=osmanthus] i{color:#f3a127;font-size:clamp(8px,calc(var(--pet) * .097),18px);text-shadow:0 0 2px #ffe392}
+@keyframes xi-ember{0%{transform:translate(0,80%) rotate(-12deg) scale(.3)}28%,60%{opacity:1}
+  52%{transform:translate(62%,-93%) rotate(22deg)}100%{transform:translate(-58%,-315%) rotate(-18deg) scale(.2);opacity:0}}
+@keyframes xi-pearl{0%{transform:translate(0,80%) scale(.4)}25%,65%{opacity:1}
+  45%{transform:translate(-90%,-115%) scale(1)}100%{transform:translate(56%,-440%) scale(.6);opacity:0}}
 @keyframes xi-breeze{0%{transform:translate(-22px,19px) rotate(-12deg)}28%,66%{opacity:1}100%{transform:translate(36px,-26px) rotate(-28deg);opacity:0}}
 .dock[data-story] .pose-name{opacity:1}
 @keyframes xi-petal{0%{opacity:0;transform:translate(9px,-12px)}23%,65%{opacity:1}100%{opacity:0;transform:translate(-15px,58px) rotate(210deg)}}
@@ -157,7 +165,13 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
   let play=null,perched=false,seasons=null,seasonRow=-1,scene='auto',fxTimer,fxUntil=0,delivery='',deliveryUntil=0;
   const fx=el('span','scene-fx','',face);fx.setAttribute('aria-hidden','true');
   const illustrations=new Map();
-  let outfit='classic',story=null,autoStories=false,idleDue=0,rotation=0,route;
+  let outfit='classic',story=null,autoStories=false,idleDue=0,rotation=0,route,storyListener;
+  function markStory(id){
+    if(dock.dataset.story===id)return;
+    if(id)dock.dataset.story=id;
+    else {delete dock.dataset.story;delete dock.dataset.storyFrame}
+    storyListener?.(id);
+  }
   function validSheet(image){
     return image?.naturalWidth>0&&image.naturalWidth*3===image.naturalHeight*4;
   }
@@ -181,7 +195,7 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
     image.src=url;return image;
   }
   function stopStory(){
-    story=null;delete dock.dataset.story;delete dock.dataset.storyFrame;
+    story=null;markStory();
     idleDue=Date.now()+28000;previous=-1;mode='';step=0;configure();
   }
   function playStory(id,manual=true){
@@ -236,9 +250,12 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
     const sky=scene==='auto'?(xiNewLooks[story?.sheet||outfit]?.sky||['stars','rain','petals'][seasonRow]||'stars'):scene;
     fx.dataset.sky=sky;fx.replaceChildren();
     fxUntil=Date.now()+2000;
-    for(let i=0;i<9;i++){
-      const spark=el('i','',({stars:'✦',rain:'╱',petals:'❀',breeze:'➤',sugar:i%2?'♡':'✧',leaves:''})[sky],fx);
-      spark.style.left=(i*37%88+3)+'%';spark.style.top=((sky==='stars'?32:0)+i*13%31)+'%';
+    const rising=['foxfire','pearls'].includes(sky),sides=rising||sky==='roses'||sky==='osmanthus';
+    for(let i=0;i<(sides?6:9);i++){
+      const spark=el('i','',({stars:'✦',rain:'╱',petals:'❀',breeze:'➤',sugar:i%2?'♡':'✧',osmanthus:'✿'})[sky]||'',fx);
+      spark.style.left=(sides?[8,80,16,73,5,85][i]:i*37%88+3)+'%';
+      spark.style.top=((rising?46:sky==='stars'?32:0)+i*13%31)+'%';
+      if(sides)spark.style.scale=String([1,.82,.65,.67,.92,.74][i]);
       spark.style.setProperty('--delay',i*65+'ms');
     }
     clearTimeout(fxTimer);fxTimer=setTimeout(()=>fx.replaceChildren(),2250);
@@ -427,7 +444,7 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
     preview.setAttribute('aria-pressed',String(previewing));
     if(reaction)dock.dataset.reaction=reaction;else delete dock.dataset.reaction;
     charm.textContent=xiDelivery[effect]?.[1]||reactions[reaction]?.[1]||({birthday:'🎂',xmas:'❄',spring:'福'})[party]||(row>=0&&mode==='sleep'?'Zz':'');
-    if(story)dock.dataset.story=story.id;
+    if(story)markStory(story.id);
     const poseTitle=mode==='idle'&&xiNewLooks[outfit]?xiNewLooks[outfit].idle:xiDragonTitles[mode];
     label.textContent=story?story.title:sample?'预览 · '+xiDelivery[sample][0]:xiDelivery[effect]?.[0]||reactions[reaction]?.[0]||(previewing?'预览 · ':'')+poseTitle;
     face.setAttribute('aria-label','小白龙 · '+label.textContent+'，展开或收起用量气泡');
@@ -435,7 +452,7 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
   }
   function pause(){
     clearTimeout(timer);clearTimeout(fxTimer);fx.replaceChildren();token++;mode='';demoStart=previewStart=null;
-    story=null;idleDue=0;delete dock.dataset.story;delete dock.dataset.storyFrame;
+    story=null;idleDue=0;markStory();
   }
   function beginPreview(){
     if(story)stopStory();
@@ -476,9 +493,10 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
       if(!sheets[0]&&!sheets[1])load();
       configure();
     },
+    onStory(fn){storyListener=fn},
     dress,react,perch,previewUpdate,updateAction,scenery,playScene,playStory,automatic,burst,surface:()=>canvas.hidden?photo:canvas,
     dispose(){
-      disposed=true;pause();if(seasons)seasons.onload=null;if(ward)ward.onload=null;if(play)play.onload=null;
+      disposed=true;storyListener=null;pause();if(seasons)seasons.onload=null;if(ward)ward.onload=null;if(play)play.onload=null;
       for(const img of illustrations.values())if(img)img.onload=img.onerror=null;
       illustrations.clear();
       for(const img of sheets)if(img)img.onload=img.onerror=null;

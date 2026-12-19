@@ -25,7 +25,7 @@ const xiAssistCss=`
 .greeting:not(:empty){margin-top:5px}
 .atelier{padding:0 0 8px;border-bottom:1px solid var(--line)}
 .atelier .pref-label{font-size:13px;font-weight:650}
-.story-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+.story-grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:6px}
 .look-grid{--spacing:6px;display:flex;flex-wrap:wrap;justify-content:center;gap:var(--spacing)}
 .look-grid button{flex:0 0 calc((100% - 3 * var(--spacing))/4)}
 .look-grid button,.story-grid button,.try-actions button{position:relative;min-width:0;border:1px solid #e7def6;
@@ -35,9 +35,10 @@ const xiAssistCss=`
 .look-grid button:is([data-look=spring],[data-look=xmas]){background:linear-gradient(165deg,#fffafa,#ffedeb);border-color:#f4d7d7;color:#934b58}
 .look-grid button[data-look=raincoat]{background:linear-gradient(165deg,#fffffb,#fff3d7);border-color:#f3e5be;color:#7b5e2f}
 .look-grid button[data-look=sakura]{background:linear-gradient(165deg,#fff9fd,#ffe7f1);border-color:#f5d8e6;color:#974571}
-.look-grid button[data-look=pilot]{background:linear-gradient(150deg,#f2faff,#e4f0ff);border-color:#d4e4fa;color:#415b90}
-.look-grid button[data-look=baker]{background:linear-gradient(150deg,#fff8fb,#ffe7f2);border-color:#f6d7e6;color:#934274}
-.look-grid button[data-look=garden]{background:linear-gradient(150deg,#fafff4,#e5f5e7);border-color:#d0eadc;color:#3f765c}
+.settings-page :is([data-look=fox],[data-act=fox]){background:linear-gradient(150deg,#fffafa,#ffe6df);border-color:#ffd4ca;color:#a4332e}
+.settings-page :is([data-look=rose],[data-act=rose]){background:linear-gradient(150deg,#fff6fd,#f0dce9);border-color:#ebc4d8;color:#792047}
+.settings-page :is([data-look=tide],[data-act=tide]){background:linear-gradient(150deg,#f5fffe,#d9f6f8);border-color:#bce7ea;color:#186b7b}
+.settings-page :is([data-look=luna],[data-act=luna]){background:linear-gradient(150deg,#fffdf5,#ffefcf);border-color:#fbdfad;color:#89501b}
 .look-grid button:hover,.story-grid button:hover,.try-actions button:enabled:hover{border-color:#ae94ea;box-shadow:0 2px 8px #3e2c6714}
 .look-grid button[aria-pressed=true]{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
 .look-grid button[aria-pressed=true]:after{content:"✓";position:absolute;top:4px;right:4px;border-radius:50%;font:700 10px/15px "Segoe UI",sans-serif;width:15px;color:white;background:var(--accent)}
@@ -54,7 +55,8 @@ const xiAssistCss=`
 .theater{border-bottom:1px solid var(--line);padding-bottom:10px}
 .theater .pref-label{font-weight:650}
 .story-grid{margin:4px 0 7px}
-.story-grid button{padding:7px 1px;font-size:12px;min-height:34px;border-radius:9px}
+.story-grid button{grid-column:span 4;padding:7px 1px;font-size:12px;min-height:34px;border-radius:9px}
+.story-grid button.costume-act{grid-column:span 3}
 .try-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px}
 .try-actions button{padding:7px 2px;font-size:12px;font-weight:600;border-radius:9px}
 .story-note{min-height:17px}
@@ -105,11 +107,16 @@ const xiAssistCss=`
  .update-heading small{display:none}
  .settings-nav button[data-count]:after{right:1px}
 }
+@media(max-width:308px){
+ .story-grid{grid-template-columns:repeat(6,minmax(0,1fr))}
+ .story-grid button{grid-column:span 2}
+}
 @media(max-width:260px){
  .settings-version{display:none}
  .settings-nav button,.size-choices button{font-size:11px}
  .look-grid button{flex-basis:calc((100% - var(--spacing))/2)}
- .story-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .story-grid button{grid-column:span 3}
+ .story-grid button:last-child{grid-column:span 6}
  .pref-row select,.pref-row input[type=text]{padding:3px 2px}
 }
 @container settings-body (max-height:365px){
@@ -129,8 +136,7 @@ const xiAssistCss=`
  .mini-look{width:min(34px,100%)}
  .release-nav{padding:4px 7px}
 }
-.dock[data-story=letter] [data-act=letter],.dock[data-story=heart] [data-act=heart],.dock[data-story=bubbles] [data-act=bubbles],
-.dock[data-story=baker] [data-act=baker],.dock[data-story=pilot] [data-act=pilot],.dock[data-story=garden] [data-act=garden]{background:#7053ae;color:white}
+.settings-page .story-grid button[aria-pressed=true]{background:#7053ae;border-color:#7053ae;color:white}
 .assist-alert .alert-body{line-height:1.6;white-space:pre-line;padding-top:5px;color:#634d84}
 .assist-alert .jump{color:#6345aa;margin-top:4px;text-decoration:underline}
 .dock .task-count{left:50%;right:auto;top:-4px;transform:translateX(-50%);width:auto;max-width:100%;min-width:20px;padding:0 5px;font-size:11px;opacity:1;pointer-events:auto}
@@ -154,6 +160,10 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
  const save=(k,v)=>{memory.set(k,v);try{ctx.storage?.set(k,v)}catch{}};
  const prefs={low:true,tasks:true,interact:true,outfit:'classic',cycle:false,voice:false,
    scene:'auto',updates:true,stories:true,rest:'0',festival:true,birthday:'',edge:false,report:false,...load('assistant-v1',{})};
+ // Resolve retired costumes on read. The next ordinary edit persists the new
+ // id, keeping a rollback possible without changing any unrelated preference.
+ const chosen=xiRetiredLooks.get(prefs.outfit)??prefs.outfit;
+ prefs.outfit=xiLookBook.some(([id])=>id===chosen)?chosen:'classic';
  let limits=[],visibleId='',start=Date.now(),lastTick=0,lastSpeak=0,probeAt=0,probing=false,active=null,disposed=false,dirty=true;
  const tasks=new Map(),requests=new Map(),queue=[],stops=[];
  // Keep the last measured low snapshot while the bubble waits for the new period.
@@ -233,16 +243,22 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
  const theater=el('section','theater','',pages.actions);
  option('stories','空闲时自动表演',null,theater);
  const shows=el('div','story-grid','',theater);
+ const acts=new Map();
  for(const [key,[label]] of Object.entries(xiStories)){
-   const b=el('button','',label,shows);b.type='button';b.dataset.act=key;
+   const b=el('button',xiNewLooks[key]?'costume-act':'',label,shows);b.type='button';b.dataset.act=key;
+   acts.set(key,b);b.setAttribute('aria-pressed','false');
    b.title='预览'+label+'，再点一次停止';
    b.onclick=()=>{
-     const ok=motion.playStory?.(key);
-     storyNote.textContent=ok?'再点一次可结束，播放后恢复当前服装。':'暂时无法播放，请先处理待确认任务。';
+     if(!motion.playStory?.(key))storyNote.textContent='暂时无法播放，请先处理待确认任务。';
    };
  }
- const storyNote=el('small','story-note','点击预览，再点一次结束。',theater);
+ const invitation='点击预览，再点一次结束。';
+ const storyNote=el('small','story-note',invitation,theater);
  storyNote.setAttribute('role','status');
+ motion.onStory?.(id=>{
+   for(const [key,node] of acts)node.setAttribute('aria-pressed',String(key===id));
+   storyNote.textContent=id?'正在播放「'+xiStories[id][0]+'」，再点一次结束。':invitation;
+ });
  el('h4','setting-caption','用量与任务',pages.alerts);
  const low=option('low','低额度提醒');
  el('small','pref-detail','剩余 20%、10%、5% 时提醒',low.parentElement.firstElementChild);
@@ -253,6 +269,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
  option('voice','本机中文语音');
  option('interact','摸头、戳脸与拖拽',null,pages.actions);
  option('scene','互动场景',[['auto','跟随服装'],['stars','流星'],['rain','阵雨'],['petals','落樱'],
+   ['foxfire','狐火'],['roses','蔷薇花雨'],['pearls','浮光珍珠'],['osmanthus','金桂飘落'],
    ['breeze','纸翼'],['sugar','糖霜'],['leaves','绿叶'],['off','关闭']],pages.actions);
  option('updates','更新互动动画',null,pages.actions);
  const previews=el('div','try-actions','',pages.actions);
