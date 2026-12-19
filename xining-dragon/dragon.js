@@ -98,7 +98,9 @@ const xiDelivery={
  ready:['发现新版','✧',[[1,520],[0,840]],5]
 };
 const xiDragonCss=`
-.portrait canvas{display:block;width:100%;height:100%;pointer-events:none;filter:drop-shadow(0 2px 3px #170e3844)}
+.portrait canvas{display:block;width:100%;height:100%;pointer-events:none;filter:drop-shadow(0 2px 3px #170e3844);
+ opacity:1;transition:opacity 135ms cubic-bezier(.22,.61,.36,1),filter 135ms ease}
+.portrait canvas.xi-blending{opacity:.68;filter:drop-shadow(0 2px 3px #170e3844) blur(.15px)}
 .left .portrait canvas{scale:-1 1}
 .dock[data-reaction] .pose-name{opacity:1}
 .charm{position:absolute;top:16%;right:2%;pointer-events:none;color:#da5699;text-shadow:0 1px 3px white,0 0 4px white;font:bold 22px Georgia}
@@ -220,7 +222,20 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
   let play=null,perched=false,seasons=null,seasonRow=-1,scene='auto',fxTimer,fxUntil=0,delivery='',deliveryUntil=0;
   const fx=el('span','scene-fx','',face);fx.setAttribute('aria-hidden','true');
   const illustrations=new Map();
-  let outfit='classic',story=null,autoStories=false,idleDue=0,rotation=0,route,storyListener;
+  let outfit='classic',story=null,autoStories=false,idleDue=0,rotation=0,route,storyListener,blendTimer=0;
+  function soften(){
+    if(disposed||canvas.hidden||!canvas.isConnected)return;
+    clearTimeout(blendTimer);
+    canvas.classList.remove('xi-blending');
+    // Force a style boundary so repeated story clicks still get a complete
+    // 135 ms blend instead of being coalesced into one paint.
+    void canvas.offsetWidth;
+    canvas.classList.add('xi-blending');
+    const reveal=()=>{if(!disposed){canvas.classList.remove('xi-blending');canvas.style.opacity='1'}};
+    if(typeof requestAnimationFrame==='function'){
+      requestAnimationFrame(()=>requestAnimationFrame(reveal));
+    }else reveal();
+  }
   function markStory(id){
     if(dock.dataset.story===id)return;
     if(id)dock.dataset.story=id;
@@ -259,6 +274,7 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
   }
   function stopStory(finished=false){
     if(!finished)clearScene();
+    if(story&&canvas&&!canvas.hidden)soften();
     story=null;markStory();
     idleDue=Date.now()+28000;previous=-1;mode='';step=0;configure();
   }
@@ -269,6 +285,7 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
     if(manual&&illustrations.get(sheet)===null)illustrations.delete(sheet);
     if(!sheetFor(sheet))return false;
     clearScene();delete dock.dataset.storyFrame;
+    if(canvas&&!canvas.hidden)soften();
     demoStart=previewStart=null;reaction='';
     story={id,title,sheet,base,times,manual,started:Date.now(),from:state.mode(Date.now(),waiting)};
     previous=-1;mode='';configure();return true;
@@ -384,7 +401,7 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
   function dress(key,dark,holiday){
     if(!Object.hasOwn(xiNewLooks,key))key='classic';
     if(dock.dataset.outfit===key&&night===dark&&party===holiday)return;
-    if(outfit!==key){clearScene();reaction=''}
+    if(outfit!==key){clearScene();reaction='';if(canvas&&!canvas.hidden)soften()}
     outfit=key;dock.dataset.outfit=key;idleDue=0;
     seasonRow=xiSeasonal.findIndex(([id])=>id===key);
     row=xiWardrobe.findIndex(([id])=>id===key);night=dark;party=holiday;
