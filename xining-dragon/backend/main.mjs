@@ -329,12 +329,17 @@ export default function localUsage({dataDir} = {}) {
     },
     async usageHistory(){return usageCatalog()},
     async updateNotice(args){return updates(dataDir,args)},
-    async motion({kind,pose,frames,reduced,width,height}={}){
+    async motion({kind,pose,frames,reduced,width,height,particles}={}){
+      const story=kind==='preview'&&pose==='story';
       if (!dataDir||!['live','preview'].includes(kind)||
-        !['idle','working','waiting','complete','interrupted','sleep'].includes(pose)||
+          (!story&&!['idle','working','waiting','complete','interrupted','sleep'].includes(pose))||
         !Number.isInteger(frames)||frames<1||frames>9||typeof reduced!=='boolean'||
         ![width,height].every(n=>Number.isInteger(n)&&n>0&&n<=2048))return false;
       const record={version,at:new Date().toISOString(),kind,pose,frames,reduced,width,height};
+      if(story){
+        if(frames!==(reduced?1:4)||![0,6,9].includes(particles)||(reduced&&particles))return false;
+        record.particles=particles;
+      }
       await writeFile(join(dataDir,'motion-'+kind+'-'+pose+'.json'),JSON.stringify(record)+'\n','utf8');
       return true;
     },

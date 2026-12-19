@@ -31,10 +31,14 @@ const xiAssistCss=`
 .look-grid button,.story-grid button,.try-actions button{position:relative;min-width:0;border:1px solid #e7def6;
  border-radius:12px;text-align:center;background:#f7f4fe;color:#563f82;font-size:11.5px;line-height:1.4}
 .look-grid button{padding:2px 1px 4px;font-size:11px;font-weight:550;border-radius:10px}
-.look-grid button:is([data-look=maid],[data-look=sleepwear],[data-look=starlight]){background:linear-gradient(165deg,#fbfaff,#efe7ff)}
-.look-grid button:is([data-look=spring],[data-look=xmas]){background:linear-gradient(165deg,#fffafa,#ffedeb);border-color:#f4d7d7;color:#934b58}
-.look-grid button[data-look=raincoat]{background:linear-gradient(165deg,#fffffb,#fff3d7);border-color:#f3e5be;color:#7b5e2f}
-.look-grid button[data-look=sakura]{background:linear-gradient(165deg,#fff9fd,#ffe7f1);border-color:#f5d8e6;color:#974571}
+.settings-page :is([data-look=classic],[data-act=classic]){background:linear-gradient(150deg,#fff,#edeafa);border-color:#dad2f1;color:#5a448a}
+.settings-page :is([data-look=sleepwear],[data-act=sleepwear]){background:linear-gradient(150deg,#fcfaff,#e8defe);border-color:#dfcdf9;color:#603e9e}
+.settings-page :is([data-look=maid],[data-act=maid]){background:linear-gradient(150deg,#fffdf9,#f8e7d8);border-color:#ecd7c4;color:#785335}
+.settings-page :is([data-look=spring],[data-act=spring]){background:linear-gradient(150deg,#fffbf5,#ffe1d9);border-color:#f5cbba;color:#a62e27}
+.settings-page :is([data-look=xmas],[data-act=xmas]){background:linear-gradient(150deg,#f9fffe,#daf1ea);border-color:#bcded6;color:#236352}
+.settings-page :is([data-look=starlight],[data-act=starlight]){background:linear-gradient(150deg,#fafbff,#dce4ff);border-color:#c4cff5;color:#394a92}
+.settings-page :is([data-look=raincoat],[data-act=raincoat]){background:linear-gradient(150deg,#fffffb,#fff3d7);border-color:#f3e5be;color:#7b5e2f}
+.settings-page :is([data-look=sakura],[data-act=sakura]){background:linear-gradient(150deg,#fff9fd,#ffe7f1);border-color:#f5d8e6;color:#974571}
 .settings-page :is([data-look=fox],[data-act=fox]){background:linear-gradient(150deg,#fffafa,#ffe6df);border-color:#ffd4ca;color:#a4332e}
 .settings-page :is([data-look=rose],[data-act=rose]){background:linear-gradient(150deg,#fff6fd,#f0dce9);border-color:#ebc4d8;color:#792047}
 .settings-page :is([data-look=tide],[data-act=tide]){background:linear-gradient(150deg,#f5fffe,#d9f6f8);border-color:#bce7ea;color:#186b7b}
@@ -57,6 +61,7 @@ const xiAssistCss=`
 .story-grid{margin:4px 0 7px}
 .story-grid button{grid-column:span 4;padding:7px 1px;font-size:12px;min-height:34px;border-radius:9px}
 .story-grid button.costume-act{grid-column:span 3}
+.story-grid button[aria-current=true]{box-shadow:inset 0 0 0 1px currentColor;font-weight:650}
 .try-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px}
 .try-actions button{padding:7px 2px;font-size:12px;font-weight:600;border-radius:9px}
 .story-note{min-height:17px}
@@ -107,15 +112,15 @@ const xiAssistCss=`
  .update-heading small{display:none}
  .settings-nav button[data-count]:after{right:1px}
 }
-@media(max-width:308px){
+@media(max-width:340px){
  .story-grid{grid-template-columns:repeat(6,minmax(0,1fr))}
- .story-grid button{grid-column:span 2}
+ .story-grid button,.story-grid button.costume-act{grid-column:span 2}
 }
 @media(max-width:260px){
  .settings-version{display:none}
  .settings-nav button,.size-choices button{font-size:11px}
  .look-grid button{flex-basis:calc((100% - var(--spacing))/2)}
- .story-grid button{grid-column:span 3}
+ .story-grid button,.story-grid button.costume-act{grid-column:span 3}
  .story-grid button:last-child{grid-column:span 6}
  .pref-row select,.pref-row input[type=text]{padding:3px 2px}
 }
@@ -212,7 +217,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
  looks.setAttribute('role','group');looks.setAttribute('aria-label','服装预览');
  const cards=xiLookBook.map(([key,name,sheet,cols,rows,index])=>{
    const b=el('button','','',looks);b.type='button';b.dataset.look=key;
-   b.setAttribute('aria-label','换上'+name);b.title=name+(xiStories[key]?' · '+xiStories[key][0]:'');
+   b.setAttribute('aria-label','换上'+name);b.title=[name,xiNewLooks[key].act,xiNewLooks[key].scene].join(' · ');
    const icon=el('span','mini-look','',b);
    icon.setAttribute('aria-hidden','true');
    icon.style.setProperty('--wide',cols*100+'%');icon.style.setProperty('--tall',rows*100+'%');
@@ -247,12 +252,13 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
  for(const [key,[label]] of Object.entries(xiStories)){
    const b=el('button',xiNewLooks[key]?'costume-act':'',label,shows);b.type='button';b.dataset.act=key;
    acts.set(key,b);b.setAttribute('aria-pressed','false');
-   b.title='预览'+label+'，再点一次停止';
+   const look=xiNewLooks[key];
+   b.title=(look?look.name+' · '+look.scene+' · ':'')+'预览'+label+'，再点一次停止';
    b.onclick=()=>{
      if(!motion.playStory?.(key))storyNote.textContent='暂时无法播放，请先处理待确认任务。';
    };
  }
- const invitation='点击预览，再点一次结束。';
+ const invitation='点选动作试播，再点一次结束，保留当前穿搭。';
  const storyNote=el('small','story-note',invitation,theater);
  storyNote.setAttribute('role','status');
  motion.onStory?.(id=>{
@@ -268,8 +274,8 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
  option('rest','休息提醒',[['0','关闭'],['30','30 分钟'],['45','45 分钟'],['60','60 分钟'],['90','90 分钟']]);
  option('voice','本机中文语音');
  option('interact','摸头、戳脸与拖拽',null,pages.actions);
- option('scene','互动场景',[['auto','跟随服装'],['stars','流星'],['rain','阵雨'],['petals','落樱'],
-   ['foxfire','狐火'],['roses','蔷薇花雨'],['pearls','浮光珍珠'],['osmanthus','金桂飘落'],
+ option('scene','互动场景',[['auto','跟随服装'],...Object.values(xiNewLooks).map(look=>[look.sky,look.scene]),
+   ['stars','流星'],['rain','阵雨'],['petals','落樱'],
    ['breeze','纸翼'],['sugar','糖霜'],['leaves','绿叶'],['off','关闭']],pages.actions);
  option('updates','更新互动动画',null,pages.actions);
  const previews=el('div','try-actions','',pages.actions);
@@ -298,6 +304,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
      (prefs.cycle?(night?'夜深啦，别忘了休息。':hour<12?'早安，今天也一起加油！':hour<18?'下午好，喝杯茶吧。':'晚上好，辛苦啦！'):'');
    greeting.textContent=line;
    for(const {b,key} of cards)b.setAttribute('aria-pressed',String(key===prefs.outfit));
+   for(const [key,node] of acts)node.setAttribute('aria-current',String(key===costume));
    lookNote.textContent=costume===prefs.outfit?'':(party==='spring'||party==='xmas'?'节日':'夜间')+'换装中，结束后将恢复所选服装。';
    motion.automatic?.(prefs.stories);
    motion.dress?.(costume,night&&prefs.cycle,party);

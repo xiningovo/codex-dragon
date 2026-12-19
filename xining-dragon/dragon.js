@@ -44,21 +44,26 @@ const xiDragonTitles={idle:'喝茶休息',working:'工作中',waiting:'等待确
 // This catalog drives both the outfit cards and the corresponding four-cel acts.
 // Row 2 is work / approval, row 3 is success / interruption / sleep.
 const xiNewLooks={
- fox:{name:'绯铃白狐',idle:'抱着金铃',sky:'foxfire',preview:2,act:'摇铃唤狐',times:[540,590,870,1350]},
- rose:{name:'暗夜蔷薇',idle:'轻嗅蔷薇',sky:'roses',preview:1,act:'蔷薇逗猫',times:[560,760,790,1330]},
- tide:{name:'沧海鲛珠',idle:'捧着贝壳',sky:'pearls',preview:1,act:'贝壳献珠',times:[610,760,850,1240]},
- luna:{name:'月桂玉兔',idle:'抱着玉兔',sky:'osmanthus',preview:2,act:'玉兔捧月',times:[530,670,930,1320]}
+ fox:{name:'绯铃白狐',idle:'抱着金铃',sky:'foxfire',scene:'狐火',preview:2,act:'摇铃唤狐',times:[540,590,870,1350]},
+ rose:{name:'暗夜蔷薇',idle:'轻嗅蔷薇',sky:'roses',scene:'蔷薇花雨',preview:1,act:'蔷薇逗猫',times:[560,760,790,1330]},
+ tide:{name:'沧海鲛珠',idle:'捧着贝壳',sky:'pearls',scene:'浮光珍珠',preview:1,act:'贝壳献珠',times:[610,760,850,1240]},
+ luna:{name:'月桂玉兔',idle:'抱着玉兔',sky:'osmanthus',scene:'金桂飘落',preview:2,act:'玉兔捧月',times:[530,670,930,1320]},
+ classic:{name:'白龙原装',idle:'喝茶休息',sky:'clouds',scene:'云纹微光',preview:2,act:'云朵茶会',times:[620,730,900,1350]},
+ sleepwear:{name:'星月睡衣',idle:'抱着星枕',sky:'dream',scene:'入梦星灯',preview:2,act:'点亮星枕',times:[700,820,930,1430]},
+ maid:{name:'茶会女仆',idle:'端着咖啡',sky:'foam',scene:'焦糖奶泡',preview:2,act:'拉花招待',times:[550,860,890,1340]},
+ spring:{name:'新春红袄',idle:'抱着醒狮',sky:'fortune',scene:'金箔迎春',preview:2,act:'醒狮拜年',times:[550,660,830,1400]},
+ xmas:{name:'圣诞冬装',idle:'捧着礼物',sky:'snow',scene:'初雪纷飞',preview:2,act:'雪夜拆礼',times:[620,720,950,1360]},
+ starlight:{name:'星河占星师',idle:'捧着水晶球',sky:'orbit',scene:'星轨环流',preview:2,act:'星盘占卜',times:[600,780,880,1360],
+   offset:[-5,6,1,-3,-3,6,1,-2,-3,2,0,-2]},
+ raincoat:{name:'小鸭雨衣',idle:'陪着小鸭',sky:'drizzle',scene:'晴雨水滴',preview:2,act:'小鸭躲雨',times:[600,680,920,1350]},
+ sakura:{name:'樱花和服',idle:'手执花扇',sky:'blossom',scene:'樱吹雪',preview:2,act:'花扇引蝶',times:[580,730,910,1360]}
 };
 const xiRetiredLooks=new Map([['pilot','tide'],['baker','rose'],['garden','luna']]);
-// Preview cells share the same atlas rows as the live character.
+// The legacy sheets remain available if a full-size costume cannot be decoded.
 const xiWardrobe=[['sleepwear','星月睡衣'],['maid','茶会女仆'],['spring','新春红袄'],['xmas','圣诞冬装']];
 const xiSeasonal=[['starlight','星河占星师'],['raincoat','小鸭雨衣'],['sakura','樱花和服']];
-const xiLookBook=[
-  ...Object.entries(xiNewLooks).map(([key,look])=>[key,look.name,key,4,3,look.preview]),
-  ['classic','白龙原装','dragon-rest',3,3,0],
-  ...xiWardrobe.map(([key,name],i)=>[key,name,'wardrobe',4,4,i*4]),
-  ...xiSeasonal.map(([key,name],i)=>[key,name,'seasons',4,4,(i+1)*4])
-];
+// One compact contact sheet, compiled from each live outfit's preview frame.
+const xiLookBook=Object.entries(xiNewLooks).map(([key,look],i)=>[key,look.name,'lookbook',4,3,i]);
 const xiStories={
  ...Object.fromEntries(Object.entries(xiNewLooks).map(([id,look])=>[id,[look.act,id,0,look.times]])),
  letter:['拆开来信','letters',0,[620,590,880,1250]],
@@ -73,7 +78,8 @@ const xiCostumeFrames={
 };
 function xiPaintIllustration(pen,sheet,id,index){
   const w=sheet.naturalWidth/4,h=sheet.naturalHeight/3;
-  const dx=id==='letters'?-6:0;
+  // Per-frame registration at the 252 px drawing scale, aligned at the shoes and keyboard.
+  const dx=id==='letters'?-6:xiNewLooks[id]?.offset?.[index]||0;
   pen.clearRect(0,0,252,252);
   pen.drawImage(sheet,(index%4)*w,Math.floor(index/4)*h,w,h,7+dx,10,238,238);
 }
@@ -115,6 +121,55 @@ const xiDragonCss=`
 .scene-fx[data-sky=pearls] i{animation-name:xi-pearl;width:9%;aspect-ratio:1;border-radius:50%;
   background:radial-gradient(circle at 32% 26%,#fff 10%,#fce5fc 30%,#8adbe4 67%,#edfaff 78%);box-shadow:0 0 4px #6cdfec8c}
 .scene-fx[data-sky=osmanthus] i{color:#f3a127;font-size:clamp(8px,calc(var(--pet) * .097),18px);text-shadow:0 0 2px #ffe392}
+.scene-fx[data-sky=clouds] i{animation-name:xi-vapor;width:13%;height:5%;border-radius:99px;
+ background:linear-gradient(#fff,#c8ddff);filter:drop-shadow(0 0 2px #92afff)}
+.scene-fx[data-sky=clouds] i:before,.scene-fx[data-sky=clouds] i:after{content:"";position:absolute;left:16%;bottom:30%;
+ width:50%;aspect-ratio:1;background:white;border-radius:50%}
+.scene-fx[data-sky=clouds] i:after{left:54%;width:30%}
+@keyframes xi-vapor{0%{transform:translateY(140%) scale(.35)}22%,54%{opacity:.97}
+ 48%{transform:translate(32%,-170%) scale(1)}100%{transform:translate(-36%,-670%) scale(.55)}}
+.scene-fx[data-sky=dream] i{animation-name:xi-lantern;width:11%;aspect-ratio:1;
+ background:radial-gradient(#fffee8 12%,#ffce64 60%,#ff9f4c);
+ clip-path:polygon(50% 0,66% 31%,100% 38%,75% 62%,79% 98%,50% 80%,19% 98%,25% 62%,0 38%,34% 31%)}
+.scene-fx[data-sky=dream] i:nth-child(even){background:radial-gradient(#fff 10%,#caacff 60%,#a578f7)}
+@keyframes xi-lantern{0%{transform:rotate(-24deg) scale(.2)}32%,66%{opacity:1}
+ 40%{transform:translateY(-100%) rotate(18deg) scale(1.18)}100%{transform:translateY(-320%) rotate(-22deg) scale(.6)}}
+.scene-fx[data-sky=foam] i{animation-name:xi-latte;width:10%;aspect-ratio:1;border-radius:50%;
+ background:radial-gradient(circle at 36% 28%,white 14%,#fff8ec 24%,#f1b774 66%,#e69a65);
+ box-shadow:inset 0 0 0 1px #fff8dd,0 0 4px #c2865c66}
+.scene-fx[data-sky=foam] i:nth-child(3n){background:linear-gradient(#ffe3ad,#d88145);border-radius:0;box-shadow:none;
+ clip-path:polygon(50% 94%,3% 46%,1% 25%,12% 8%,32% 5%,50% 22%,68% 5%,88% 8%,99% 25%,97% 46%)}
+@keyframes xi-latte{0%{transform:scale(.2)}24%,78%{opacity:1}55%{transform:translate(-33%,-196%) scale(1)}
+ 84%{transform:translate(24%,-290%) scale(1.24)}100%{transform:translate(27%,-310%) scale(.12)}}
+.scene-fx[data-sky=fortune] i{animation-name:xi-foil;width:6%;height:9%;border-radius:1px;
+ background:linear-gradient(135deg,#f19a13,#fffbad 44%,#f7aa2e 68%,#fff39a)}
+.scene-fx[data-sky=fortune] i:nth-child(3n){background:linear-gradient(145deg,#ff8471,#d72727 55%,#fb7569)}
+@keyframes xi-foil{0%{transform:translateY(85%) rotate(12deg)}20%,76%{opacity:1}
+ 34%{transform:translate(68%,-204%) rotate(145deg) scaleX(.5)}
+ 100%{transform:translate(-82%,315%) rotate(370deg) scaleX(.87)}}
+.scene-fx[data-sky=snow] i{animation-name:xi-flurry;color:#f6fdff;line-height:1;font-family:"Segoe UI Symbol",sans-serif;
+ font-size:clamp(7px,calc(var(--pet) * .125),26px);text-shadow:0 0 2px #378cc4,0 0 4px #76d4ff}
+@keyframes xi-flurry{0%{transform:translate(24%,-90%) rotate(-25deg)}18%,76%{opacity:1}
+ 45%{transform:translate(-30%,155%) rotate(55deg)}100%{transform:translate(22%,420%) rotate(135deg)}}
+.scene-fx[data-sky=orbit] i{animation-name:xi-orbit;width:6%;aspect-ratio:1;border-radius:50%;
+ background:radial-gradient(at 32% 24%,#fff,#ffe786 32%,#fa9a40 90%);box-shadow:0 0 5px #feb85f;
+ offset-path:ellipse(42% 39% at 50% 50%);offset-rotate:0deg}
+.scene-fx[data-sky=orbit] i:nth-child(even){background:radial-gradient(at 32% 24%,#fff,#9ef0ff 30%,#9674f4 92%);box-shadow:0 0 5px #8772e7}
+.scene-fx[data-sky=orbit] i:nth-child(3n+1):after{content:"";position:absolute;inset:25% -45%;
+ border:1px solid #ffdb8d;border-radius:50%;transform:rotate(-32deg)}
+@keyframes xi-orbit{0%{offset-distance:var(--start);transform:scale(.4)}18%,78%{opacity:1}
+ 55%{transform:scale(1.14)}100%{offset-distance:calc(var(--start) + 32%);transform:scale(.4)}}
+.scene-fx[data-sky=drizzle] i{animation:xi-drip 1300ms ease-in var(--delay) both;width:6.5%;aspect-ratio:1;border-radius:85% 7% 70% 55%;
+ background:radial-gradient(circle at 33% 52%,#f9ffff 12%,#8aeeff 22%,#389bdd 72%,#8beeff);box-shadow:0 0 2px #3986d677}
+@keyframes xi-drip{0%{transform:translate(75%,-100%) rotate(-28deg)}22%,86%{opacity:1}
+ 80%{transform:translate(-50%,785%) rotate(-28deg)}86%{transform:translate(-53%,805%) scale(1.6,.28)}
+ 100%{transform:translate(-62%,808%) scale(2.5,.12)}}
+.scene-fx[data-sky=blossom] i{animation-name:xi-sakura;width:8%;aspect-ratio:1.22;border-radius:95% 15% 88% 23%;
+ background:linear-gradient(35deg,#ff76a1,#ffb7cf 54%,#fff4f6);box-shadow:0 0 2px #fd7c9e;
+ clip-path:polygon(0 0,61% 0,69% 23%,86% 0,100% 0,100% 100%,0 100%)}
+@keyframes xi-sakura{0%{transform:translate(32%,-65%) rotate(-36deg)}24%,80%{opacity:1}
+ 44%{transform:translate(-106%,218%) rotate(130deg) scaleY(.61)}
+ 100%{transform:translate(58%,760%) rotate(320deg)}}
 @keyframes xi-ember{0%{transform:translate(0,80%) rotate(-12deg) scale(.3)}28%,60%{opacity:1}
   52%{transform:translate(62%,-93%) rotate(22deg)}100%{transform:translate(-58%,-315%) rotate(-18deg) scale(.2);opacity:0}}
 @keyframes xi-pearl{0%{transform:translate(0,80%) scale(.4)}25%,65%{opacity:1}
@@ -178,7 +233,15 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
   function sheetFor(key){
     if(illustrations.has(key))return illustrations.get(key);
     const url=ctx.asset('assets/'+key+'.webp');
-    if(!url)return null;
+    if(!url){illustrations.set(key,null);return null}
+    // Keep the current costume and the most recent acts. Release old decoded
+    // atlases after a wardrobe tour, even when the settings panel stays open.
+    for(const [name,img] of illustrations){
+      if(illustrations.size<4)break;
+      if(!img||name===outfit||name===story?.sheet)continue;
+      img.onload=img.onerror=null;
+      illustrations.delete(name);
+    }
     const image=document.createElement('img');
     illustrations.set(key,image);image.decoding='async';
     image.onload=()=>{
@@ -189,12 +252,13 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
     image.onerror=()=>{
       illustrations.set(key,null);
       if(disposed)return;
-      if(story?.sheet===key)stopStory();
-      else if(!story&&outfit===key){previous=-1;step=0;tick()}
+      if(story?.sheet===key){if(outfit===key)fallbackAtlas();stopStory()}
+      else if(!story&&outfit===key){fallbackAtlas();previous=-1;step=0;tick()}
     };
     image.src=url;return image;
   }
-  function stopStory(){
+  function stopStory(finished=false){
+    if(!finished)clearScene();
     story=null;markStory();
     idleDue=Date.now()+28000;previous=-1;mode='';step=0;configure();
   }
@@ -202,7 +266,9 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
     if(disposed||!showing||document.hidden||waiting||!Object.hasOwn(xiStories,id))return false;
     if(manual&&story?.id===id){stopStory();return true}
     const [title,sheet,base,times]=xiStories[id];
+    if(manual&&illustrations.get(sheet)===null)illustrations.delete(sheet);
     if(!sheetFor(sheet))return false;
+    clearScene();delete dock.dataset.storyFrame;
     demoStart=previewStart=null;reaction='';
     story={id,title,sheet,base,times,manual,started:Date.now(),from:state.mode(Date.now(),waiting)};
     previous=-1;mode='';configure();return true;
@@ -219,7 +285,7 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
     if(!idleDue)idleDue=now+14000;
     if(now<idleDue)return;
     idleDue=now+28000;
-    const key=xiNewLooks[outfit]?outfit:outfit==='classic'?['letter','heart','bubbles'][rotation++%3]:'';
+    const key=outfit==='classic'?['classic','letter','heart','bubbles'][rotation++%4]:outfit;
     if(key)playStory(key,false);
   }
   function paintExtra(key,slot){
@@ -240,22 +306,32 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
     seasons=document.createElement('img');seasons.decoding='async';
     seasons.onload=()=>{previous=-1;if(mode)tick()};seasons.src=url;
   }
+  function clearScene(){
+    clearTimeout(fxTimer);fx.replaceChildren();fxUntil=0;
+  }
   function scenery(value){
     if(value===scene)return;
-    scene=value;
-    clearTimeout(fxTimer);fx.replaceChildren();fxUntil=0;
+    scene=value;clearScene();
   }
   function burst(manual=false){
     if(!showing||disposed||media?.matches||document.hidden||scene==='off'||!manual&&Date.now()<fxUntil)return;
-    const sky=scene==='auto'?(xiNewLooks[story?.sheet||outfit]?.sky||['stars','rain','petals'][seasonRow]||'stars'):scene;
+    const sky=scene==='auto'?(xiNewLooks[story?.sheet]?.sky||xiNewLooks[outfit]?.sky||'stars'):scene;
     fx.dataset.sky=sky;fx.replaceChildren();
     fxUntil=Date.now()+2000;
-    const rising=['foxfire','pearls'].includes(sky),sides=rising||sky==='roses'||sky==='osmanthus';
+    const rising=['foxfire','pearls','clouds','dream','foam'].includes(sky);
+    const sides=rising||['roses','osmanthus','fortune','snow','orbit','drizzle','blossom'].includes(sky);
     for(let i=0;i<(sides?6:9);i++){
-      const spark=el('i','',({stars:'✦',rain:'╱',petals:'❀',breeze:'➤',sugar:i%2?'♡':'✧',osmanthus:'✿'})[sky]||'',fx);
-      spark.style.left=(sides?[8,80,16,73,5,85][i]:i*37%88+3)+'%';
-      spark.style.top=((rising?46:sky==='stars'?32:0)+i*13%31)+'%';
-      if(sides)spark.style.scale=String([1,.82,.65,.67,.92,.74][i]);
+      const spark=el('i','',({stars:'✦',rain:'╱',petals:'❀',breeze:'➤',sugar:i%2?'♡':'✧',osmanthus:'✿',snow:i%2?'❅':'❄'})[sky]||'',fx);
+      if(sky==='orbit'){
+        // Transforming the whole element also shrinks its motion path.
+        spark.style.setProperty('--start',i*100/6+'%');
+        spark.style.width=[7,5,4,6,5,4][i]+'%';
+      }
+      else{
+        spark.style.left=(sides?[8,80,16,73,5,85][i]:i*37%88+3)+'%';
+        spark.style.top=((rising?46:sky==='stars'||sky==='fortune'?32:0)+i*13%31)+'%';
+        if(sides)spark.style.scale=String([1,.82,.65,.67,.92,.74][i]);
+      }
       spark.style.setProperty('--delay',i*65+'ms');
     }
     clearTimeout(fxTimer);fxTimer=setTimeout(()=>fx.replaceChildren(),2250);
@@ -297,35 +373,40 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
     perched=flag;if(flag)playAtlas();
     previous=-1;mode='';configure();
   }
-  function dress(key,dark,holiday){
-    const index=xiWardrobe.findIndex(([id])=>id===key);
-    const extra=xiSeasonal.findIndex(([id])=>id===key);
-    if(outfit===key&&row===index&&seasonRow===extra&&night===dark&&party===holiday)return;
-    outfit=key;dock.dataset.outfit=outfit;idleDue=0;
-    if(story)stopStory();
-    if(Object.hasOwn(xiNewLooks,key))sheetFor(key);
-    seasonRow=extra;if(extra>=0)atlas();
-    row=index;night=dark;party=holiday;
+  function fallbackAtlas(){
+    if(seasonRow>=0)atlas();
     if(row>=0&&!ward){
       const url=ctx.asset('assets/wardrobe.webp');
       if(url){ward=document.createElement('img');ward.decoding='async';
         ward.onload=()=>{previous=-1;if(mode)tick()};ward.src=url}
     }
+  }
+  function dress(key,dark,holiday){
+    if(!Object.hasOwn(xiNewLooks,key))key='classic';
+    if(dock.dataset.outfit===key&&night===dark&&party===holiday)return;
+    if(outfit!==key){clearScene();reaction=''}
+    outfit=key;dock.dataset.outfit=key;idleDue=0;
+    seasonRow=xiSeasonal.findIndex(([id])=>id===key);
+    row=xiWardrobe.findIndex(([id])=>id===key);night=dark;party=holiday;
+    if(story)stopStory();
+    if(illustrations.get(key)===null)illustrations.delete(key);
+    if(!sheetFor(key))fallbackAtlas();
     previous=-1;mode='';configure();
   }
   function react(key){
     if(!reactions[key]||waiting||story||demoStart!=null||Date.now()<reactionEnd&&key===reaction)return;
     if(['pat','poke','carry'].includes(key))burst();
-    playAtlas();previous=-1;reaction=key;reactionEnd=Date.now()+1250;mode='';configure();
+    if(outfit==='classic')playAtlas();
+    previous=-1;reaction=key;reactionEnd=Date.now()+1250;mode='';configure();
   }
   function hideCanvas(){
     canvas.hidden=true;photo.hidden=false;previous=-1;
   }
-  function witness(cel){
-    const kind=demoStart==null?'live':'preview',key=kind+'-'+mode;
+  function witness(cel,manualAct=false){
+    const kind=manualAct||demoStart!=null?'preview':'live',pose=manualAct?'story':mode,key=kind+'-'+pose;
     if(activeDelivery||reports.has(key)||drawn.has(cel))return;
     drawn.add(cel);
-    const min=media?.matches||xiNewLooks[outfit]&&['idle','sleep'].includes(mode)?1:2;
+    const min=media?.matches?1:manualAct?4:xiNewLooks[outfit]&&['idle','sleep'].includes(mode)?1:2;
     if(drawn.size<min||typeof requestAnimationFrame!=='function')return;
     const version=token;
     requestAnimationFrame(()=>requestAnimationFrame(()=>{
@@ -334,7 +415,8 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
       if(b.width<8||b.height<8||b.top<0||b.left<0||b.right>innerWidth+1||b.bottom>innerHeight+1||
         (canvas.checkVisibility&&!canvas.checkVisibility({opacityProperty:true,visibilityProperty:true})))return;
       reports.add(key);
-      ctx.backend.call('motion',{kind,pose:mode,frames:drawn.size,reduced:!!media?.matches,
+      ctx.backend.call('motion',{kind,pose,frames:drawn.size,reduced:!!media?.matches,
+        ...(manualAct?{particles:fx.children.length}:{}),
         width:Math.round(b.width),height:Math.round(b.height)}).catch(()=>reports.delete(key));
     }));
   }
@@ -381,18 +463,21 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
     if(disposed||!showing||document.hidden)return;
     const event=xiDelivery[activeDelivery];
     if(story){
-      if(Date.now()-story.started>6500||step>=4){stopStory();return}
+      if(Date.now()-story.started>6500||step>=4){stopStory(step>=4);return}
       const index=media?.matches?3:step;
       if(!paintExtra(story.sheet,story.base+index)){
         timer=setTimeout(tick,120);return;
       }
       dock.dataset.storyFrame=String(index);
       if(index===3&&!media?.matches)burst(true);
+      if(story.manual)witness(index,true);
       step=index+1;
       timer=setTimeout(tick,media?.matches?2200:story.times[index]);
       return;
     }
-    if(Object.hasOwn(xiNewLooks,outfit)&&!event?.[2]){
+    const playClassic=outfit==='classic'&&!event&&play?.complete&&play.naturalWidth&&
+      (reaction&&!['happy','spark'].includes(reaction)||!reaction&&perched&&['sleep','working','idle','waiting'].includes(mode));
+    if(!playClassic&&Object.hasOwn(xiNewLooks,outfit)&&!event?.[2]){
       const pose=activeDelivery==='transfer'?'working':activeDelivery==='success'?'complete':mode;
       const frames=xiCostumeFrames[pose]||xiCostumeFrames.idle;
       const [slot,duration]=frames[media?.matches?0:step%frames.length];
@@ -403,6 +488,10 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
         }
         return;
       }
+      // Keep the last visible frame during a local costume fetch. A failed
+      // fetch clears the entry and immediately repaints the fallback below.
+      const loading=illustrations.get(outfit);
+      if(loading&&(!loading.complete||!loading.src)&&!canvas.hidden)return;
     }
     const clip=event?.[2]||xiDragonClips[activeDelivery==='transfer'?'working':activeDelivery==='success'?'complete':mode];
     const [cel,ms]=clip[step];
@@ -451,7 +540,7 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
     tick();
   }
   function pause(){
-    clearTimeout(timer);clearTimeout(fxTimer);fx.replaceChildren();token++;mode='';demoStart=previewStart=null;
+    clearTimeout(timer);clearScene();token++;mode='';demoStart=previewStart=null;
     story=null;idleDue=0;markStory();
   }
   function beginPreview(){
