@@ -102,6 +102,7 @@ const xiDragonCss=`
  opacity:1;transition:opacity 135ms cubic-bezier(.22,.61,.36,1),filter 135ms ease}
 .portrait canvas.xi-blending{opacity:.68;filter:drop-shadow(0 2px 3px #170e3844) blur(.15px)}
 .dock[data-pose="idle"] .portrait canvas{animation:xi-breathe var(--xi-breathe,3.4s) ease-in-out infinite;transform-origin:50% 100%}
+.dock[data-story-paused] .portrait canvas{animation-play-state:paused;transition:none}
 @keyframes xi-breathe{0%,100%{transform:translateY(0) scaleY(1)}50%{transform:translateY(-.6px) scaleY(1.006)}}
 @media(prefers-reduced-motion:reduce){.portrait canvas{transition:none}.portrait canvas.xi-blending{opacity:1;filter:drop-shadow(0 2px 3px #170e3844)}.dock[data-pose="idle"] .portrait canvas{animation:none}}
 .left .portrait canvas{scale:-1 1}
@@ -224,31 +225,76 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
   let ward=null,row=-1,night=false,party='',reaction='',reactionEnd=0;
   let play=null,perched=false,seasons=null,seasonRow=-1,scene='auto',fxTimer,fxUntil=0,delivery='',deliveryUntil=0;
   const fx=el('span','scene-fx','',face);fx.setAttribute('aria-hidden','true');
-  const illustrations=new Map();
-  let outfit='classic',story=null,autoStories=false,idleDue=0,rotation=0,route,storyListener,blendTimer=0;
+  const illustrations=new Map(),pendingSheets=new Set(),waitingSheets=new Map();
+  let outfit='classic',story=null,autoStories=false,idleDue=0,rotation=0,route,storyListener,frameListener;
+  let loopPreview=false,blendFrame=0;
+  function endBlend(){
+    if(blendFrame)cancelAnimationFrame(blendFrame);
+    blendFrame=0;canvas.classList.remove('xi-blending');
+  }
   function soften(){
-    if(disposed||canvas.hidden||!canvas.isConnected||media?.matches){
-      canvas.classList.remove('xi-blending');canvas.style.opacity='1';return;
-    }
-    clearTimeout(blendTimer);
-    canvas.classList.remove('xi-blending');
-    // Force a style boundary so repeated story clicks still get a complete
-    // 135 ms blend instead of being coalesced into one paint.
-    void canvas.offsetWidth;
+    endBlend();
+    if(disposed||canvas.hidden||!canvas.isConnected||media?.matches||
+       typeof requestAnimationFrame!=='function'||typeof cancelAnimationFrame!=='function')return;
     canvas.classList.add('xi-blending');
-    const reveal=()=>{if(!disposed){canvas.classList.remove('xi-blending');canvas.style.opacity='1'}};
-    if(typeof requestAnimationFrame==='function'){
-      requestAnimationFrame(()=>requestAnimationFrame(reveal));
-    }else reveal();
+    blendFrame=requestAnimationFrame(()=>{blendFrame=requestAnimationFrame(endBlend)});
   }
   function markStory(id,finished=false){
     if(dock.dataset.story===id)return;
     if(id)dock.dataset.story=id;
-    else {delete dock.dataset.story;delete dock.dataset.storyFrame}
+    else {delete dock.dataset.story;delete dock.dataset.storyFrame;delete dock.dataset.storyPaused}
     storyListener?.(id,finished);
+  }
+  function tellFrame(){
+    dock.toggleAttribute('data-story-paused',!!story?.paused);
+    frameListener?.(story?.index??0,!!story?.paused,!!media?.matches);
   }
   function validSheet(image){
     return image?.naturalWidth>0&&image.naturalWidth*3===image.naturalHeight*4;
+  }
+  function pumpSheets(){
+    if(pendingSheets.size>=2)return;
+    for(const [key,url] of waitingSheets){
+      waitingSheets.delete(key);
+      const cached=illustrations.get(key);
+      if(cached?.complete&&validSheet(cached))continue;
+      startSheet(key,url);
+      if(pendingSheets.size>=2)break;
+    }
+  }
+  function startSheet(key,url){
+    const image=document.createElement('img');
+    illustrations.set(key,image);pendingSheets.add(key);image.decoding='async';
+    let settled=false;
+    const finish=ok=>{
+      if(settled)return;settled=true;pendingSheets.delete(key);
+      if(!ok){
+        illustrations.set(key,null);pumpSheets();
+        if(disposed)return;
+        if(story?.sheet===key){if(outfit===key)fallbackAtlas();stopStory()}
+        else if(!story&&outfit===key){fallbackAtlas();previous=-1;step=0;tick()}
+        return;
+      }
+      pumpSheets();
+      if(disposed||!mode||!showing||document.hidden)return;
+      if((story?.sheet||outfit)===key&&(!story||!story.loaded)){previous=-1;step=0;tick()}
+    };
+    image.onload=()=>finish(validSheet(image));
+    image.onerror=()=>finish(false);
+    image.src=url;
+    // The local test harness resolves images synchronously. Real browsers
+    // reach this branch only for an already decoded cache entry.
+    if(image.complete&&validSheet(image))finish(true);
+    return image;
+  }
+  function freeSheetSlot(){
+    for(const name of pendingSheets){
+      if(name===outfit||name===story?.sheet)continue;
+      const image=illustrations.get(name);
+      if(image){image.onload=image.onerror=null;illustrations.delete(name)}
+      pendingSheets.delete(name);return true;
+    }
+    return false;
   }
   function sheetFor(key){
     if(illustrations.has(key))return illustrations.get(key);
@@ -256,44 +302,70 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
     if(!url){illustrations.set(key,null);return null}
     // Keep the current costume and the most recent acts. Release old decoded
     // atlases after a wardrobe tour, even when the settings panel stays open.
-    for(const [name,img] of illustrations){
-      if(illustrations.size<4)break;
+    const decoded=[...illustrations].filter(([,img])=>validSheet(img));
+    for(const [name,img] of decoded){
+      if(decoded.length<4)break;
       if(!img||name===outfit||name===story?.sheet)continue;
       img.onload=img.onerror=null;
       illustrations.delete(name);
     }
-    const image=document.createElement('img');
-    illustrations.set(key,image);image.decoding='async';
-    image.onload=()=>{
-      if(!validSheet(image)){image.onerror?.();return}
-      if(disposed||!mode||!showing||document.hidden)return;
-      if((story?.sheet||outfit)===key){previous=-1;step=0;tick()}
-    };
-    image.onerror=()=>{
-      illustrations.set(key,null);
-      if(disposed)return;
-      if(story?.sheet===key){if(outfit===key)fallbackAtlas();stopStory()}
-      else if(!story&&outfit===key){fallbackAtlas();previous=-1;step=0;tick()}
-    };
-    image.src=url;return image;
+    if(pendingSheets.size>=2)freeSheetSlot();
+    if(pendingSheets.size>=2){
+      const placeholder={complete:false,src:''};
+      illustrations.set(key,placeholder);waitingSheets.set(key,url);return placeholder;
+    }
+    return startSheet(key,url);
   }
   function stopStory(finished=false){
-    if(!finished)clearScene();
+    clearTimeout(timer);
+    if(!finished||story?.sheet!==outfit)clearScene();
     if(story&&canvas&&!canvas.hidden)soften();
-    story=null;markStory('',finished);
+    story=null;markStory(undefined,finished);tellFrame();
     idleDue=Date.now()+28000;previous=-1;mode='';step=0;configure();
   }
-  function playStory(id,manual=true){
+  function playStory(id,manual=true,seekTo){
     if(disposed||!showing||document.hidden||waiting||!Object.hasOwn(xiStories,id))return false;
-    if(manual&&story?.id===id){stopStory();return true}
+    const seeking=Number.isInteger(seekTo);
+    if(manual&&story?.id===id&&!seeking){stopStory();return true}
     const [title,sheet,base,times]=xiStories[id];
     if(manual&&illustrations.get(sheet)===null)illustrations.delete(sheet);
     if(!sheetFor(sheet))return false;
     clearScene();delete dock.dataset.storyFrame;
-    if(canvas&&!canvas.hidden)soften();
+    if(seeking)endBlend();else soften();
     demoStart=previewStart=null;reaction='';
-    story={id,title,sheet,base,times,manual,started:Date.now(),from:state.mode(Date.now(),waiting)};
+    story={id,title,sheet,base,times,manual,started:Date.now(),from:state.mode(Date.now(),waiting),
+      index:seeking?seekTo:media?.matches?3:0,paused:seeking,loaded:false,edited:seeking};
     previous=-1;mode='';configure();return true;
+  }
+  // The preview and the live pose share one clock. A held frame has no
+  // running timer. A loop stays inside its story so it cannot outlive it.
+  function seekStory(id,index){
+    if(!Number.isInteger(index)||index<0||index>3||disposed||waiting||!showing||document.hidden)return false;
+    if(!story||story.id!==id)return playStory(id,true,index);
+    clearScene();endBlend();
+    Object.assign(story,{manual:true,paused:true,edited:true,index,remaining:0});
+    tick();return true;
+  }
+  function togglePlayback(id){
+    if(!story)return playStory(id);
+    if(media?.matches){stopStory();return true}
+    story.manual=true;
+    if(!story.paused){
+      story.paused=true;
+      story.remaining=Math.max(1,(story.due||Date.now()+story.times[story.index])-Date.now());
+      clearScene();endBlend();
+    }else story.paused=false;
+    tick();return true;
+  }
+  function advanceStory(current){
+    if(disposed||!showing||document.hidden||story!==current||current.paused)return;
+    if(current.index<3)current.index++;
+    else if(current.manual&&loopPreview&&!media?.matches){
+      clearScene();
+      current.index=0;current.edited=false;current.started=Date.now();
+      token++;drawn.clear();soften();
+    }else {stopStory(true);return}
+    current.due=0;tick();
   }
   function automatic(flag){
     if(autoStories!==!!flag)idleDue=0;
@@ -486,16 +558,21 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
     if(disposed||!showing||document.hidden)return;
     const event=xiDelivery[activeDelivery];
     if(story){
-      if(Date.now()-story.started>6500||step>=4){stopStory(step>=4);return}
-      const index=media?.matches?3:step;
+      const current=story,index=current.index;
+      if(!current.loaded&&Date.now()-current.started>6500){stopStory();return}
       if(!paintExtra(story.sheet,story.base+index)){
+        tellFrame();
         timer=setTimeout(tick,120);return;
       }
+      current.loaded=true;
       dock.dataset.storyFrame=String(index);
+      tellFrame();
+      if(current.paused)return;
       if(index===3&&!media?.matches)burst(true);
-      if(story.manual)witness(index,true);
-      step=index+1;
-      timer=setTimeout(tick,media?.matches?2200:story.times[index]);
+      if(current.manual&&!current.edited)witness(index,true);
+      const ms=media?.matches?2200:current.remaining||current.times[index];
+      current.due=Date.now()+ms;current.remaining=0;
+      timer=setTimeout(()=>advanceStory(current),ms);
       return;
     }
     const playClassic=outfit==='classic'&&!event&&play?.complete&&play.naturalWidth&&
@@ -556,15 +633,15 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
     preview.setAttribute('aria-pressed',String(previewing));
     if(reaction)dock.dataset.reaction=reaction;else delete dock.dataset.reaction;
     charm.textContent=xiDelivery[effect]?.[1]||reactions[reaction]?.[1]||({birthday:'🎂',xmas:'❄',spring:'福'})[party]||(row>=0&&mode==='sleep'?'Zz':'');
-    if(story)markStory(story.id);
+    if(story){markStory(story.id);tellFrame()}
     const poseTitle=mode==='idle'&&xiNewLooks[outfit]?xiNewLooks[outfit].idle:xiDragonTitles[mode];
     label.textContent=story?story.title:sample?'预览 · '+xiDelivery[sample][0]:xiDelivery[effect]?.[0]||reactions[reaction]?.[0]||(previewing?'预览 · ':'')+poseTitle;
     face.setAttribute('aria-label','小白龙 · '+label.textContent+'，展开或收起用量气泡');
     tick();
   }
   function pause(){
-    clearTimeout(timer);clearScene();token++;mode='';demoStart=previewStart=null;
-    story=null;idleDue=0;markStory();
+    clearTimeout(timer);clearScene();endBlend();token++;mode='';demoStart=previewStart=null;
+    story=null;idleDue=0;markStory();tellFrame();
   }
   function beginPreview(){
     if(story)stopStory();
@@ -574,7 +651,11 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
   preview.onclick=beginPreview;
   function wake(){state.wake(Date.now());configure()}
   function visibility(){if(document.hidden)pause();else configure()}
-  function reduce(){if(media?.matches){fx.replaceChildren();clearTimeout(fxTimer)}mode='';configure()}
+  function reduce(){
+    clearScene();endBlend();
+    if(story&&!story.paused){stopStory();return}
+    tellFrame();mode='';configure();
+  }
   face.addEventListener('pointerenter',wake);
   document.addEventListener('visibilitychange',visibility);
   media?.addEventListener?.('change',reduce);
@@ -606,11 +687,16 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
       configure();
     },
     onStory(fn){storyListener=fn},
+    onFrame(fn){frameListener=fn;tellFrame()},
+    loop(flag){loopPreview=!!flag},
+    seekStory,togglePlayback,
+    stopPreview(){if(story?.manual)stopStory()},
     dress,react,perch,previewUpdate,updateAction,scenery,playScene,playStory,automatic,burst,surface:()=>canvas.hidden?photo:canvas,
     dispose(){
-      disposed=true;storyListener=null;pause();if(seasons)seasons.onload=null;if(ward)ward.onload=null;if(play)play.onload=null;
+      disposed=true;storyListener=frameListener=null;pause();if(seasons)seasons.onload=null;if(ward)ward.onload=null;if(play)play.onload=null;
       for(const img of illustrations.values())if(img)img.onload=img.onerror=null;
       illustrations.clear();
+      waitingSheets.clear();pendingSheets.clear();
       for(const img of sheets)if(img)img.onload=img.onerror=null;
       document.removeEventListener('visibilitychange',visibility);
       face.removeEventListener('pointerenter',wake);

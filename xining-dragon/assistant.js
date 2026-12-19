@@ -56,19 +56,43 @@ const xiAssistCss=`
 .settings-page[data-page=look]{padding-bottom:7px}
 .settings-page[data-page=look] .size-choices .choice{padding:3px 1px;font-size:11px}
 .settings-page[data-page=look] .atelier .pref-row{min-height:38px}
-.theater{border-bottom:1px solid var(--line);padding-bottom:10px}
+.theater{border-bottom:1px solid var(--line);padding-bottom:8px}
 .theater .pref-label{font-weight:650}
-.story-grid{margin:4px 0 7px}
-.story-grid button{grid-column:span 4;padding:7px 1px;font-size:12px;min-height:34px;border-radius:9px}
+.play-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:6px}
+.play-options .pref-row{min-height:31px;padding:0 8px;border:1px solid #e8e0f5;border-radius:9px;background:#fbf9ff;font-size:11.5px}
+.play-options .pref-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.story-player{border:1px solid #e3d8f4;border-radius:11px;background:linear-gradient(135deg,#f4efff,#fdfcff);padding:7px 8px;color:#5d467e}
+.story-head{display:flex;align-items:baseline;gap:8px;min-width:0;line-height:1.25}
+.story-meta{min-width:0;color:#5a3c8a;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.story-costume{min-width:0;color:#846da1;font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.frame-controls{display:grid;grid-template-columns:25px minmax(0,1fr) 34px 24px;align-items:center;gap:7px;margin-top:5px}
+.frame-controls button{border:0;background:transparent;color:#6d4aac;cursor:pointer;padding:0;min-width:0}
+.frame-play,.frame-stop{height:24px;border-radius:50%;display:grid;place-items:center}
+.frame-play{background:#7855b8;color:#fff!important;box-shadow:0 2px 5px #5a3c8a2a}
+.frame-play:before{content:"";width:0;height:0;border-top:6px solid transparent;border-bottom:6px solid transparent;border-left:8px solid currentColor;margin-left:2px}
+.frame-play[data-state=pause]:before{width:8px;height:10px;border:0;border-left:3px solid currentColor;border-right:3px solid currentColor;margin-left:0}
+.frame-play[data-state=end]:before{width:9px;height:9px;border:1px solid currentColor;border-radius:2px;margin-left:0}
+.frame-stop{border:1px solid #d8c9ee!important;color:#8d73aa!important}
+.frame-stop:before{content:"";width:7px;height:7px;border-radius:2px;background:currentColor}
+.frame-stop:disabled{opacity:.35;cursor:default}
+.frame-track{position:relative;min-width:0;height:24px;display:flex;align-items:center}
+.frame-range{--played:0%;appearance:none;width:100%;height:20px;margin:0;background:transparent;cursor:pointer}
+.frame-range::-webkit-slider-runnable-track{height:4px;border-radius:5px;background:linear-gradient(90deg,#8d6ac4 0 var(--played),#ddd3ed var(--played) 100%)}
+.frame-range::-moz-range-track{height:4px;border-radius:5px;background:#ddd3ed}
+.frame-range::-moz-range-progress{height:4px;border-radius:5px;background:#8d6ac4}
+.frame-range::-webkit-slider-thumb{appearance:none;width:13px;height:13px;margin-top:-4.5px;border:2px solid #fff;border-radius:50%;background:#7653b3;box-shadow:0 1px 3px #4d337b55}
+.frame-range::-moz-range-thumb{width:10px;height:10px;border:2px solid #fff;border-radius:50%;background:#7653b3;box-shadow:0 1px 3px #4d337b55}
+.frame-count{color:#7d6697;font-size:10px;text-align:center;white-space:nowrap}
+.story-grid{margin:6px 0 6px}
+.story-grid button{grid-column:span 4;padding:5px 1px;font-size:11.5px;min-height:34px;border-radius:9px}
 .story-grid button.costume-act{grid-column:span 3}
 .story-grid button[aria-current=true]{box-shadow:inset 0 0 0 1px currentColor;font-weight:650}
 .story-grid .act-name,.story-grid .act-scene{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .story-grid .act-scene{margin-top:2px;color:currentColor;opacity:.68;font-size:9.5px;font-weight:500}
 .story-grid button[aria-pressed=true] .act-scene{opacity:.9;color:white}
-.story-meta{margin-top:3px;min-height:17px;color:#6f5a8f;font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.try-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px}
+.story-note{display:block;min-height:15px;color:#816e99;font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.try-actions{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:5px}
 .try-actions button{padding:7px 2px;font-size:12px;font-weight:600;border-radius:9px}
-.story-note{min-height:17px}
 .tasks button{font-size:12px;gap:10px;min-height:38px;border-bottom:1px solid var(--line);padding:6px 3px;width:100%}
 .tasks button:hover{background:#f4efff}
 .tasks span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -100,6 +124,9 @@ const xiAssistCss=`
  .look-grid{--spacing:4px}
  .story-grid{gap:4px}
  .look-grid button,.story-grid button{font-size:10.5px}
+ .play-options{gap:5px}
+ .play-options .pref-row{padding:0 5px;font-size:10.5px}
+ .frame-controls{grid-template-columns:23px minmax(0,1fr) 30px 22px;gap:5px}
  .pref-row{font-size:12px;gap:5px}
  .pref-row,.pref-row:has(select),.pref-row:has(input[type=text]){min-height:34px}
  .mini-look{width:min(43px,100%)}
@@ -127,6 +154,8 @@ const xiAssistCss=`
  .story-grid button,.story-grid button.costume-act{grid-column:span 3}
  .story-grid button:last-child{grid-column:span 6}
  .pref-row select,.pref-row input[type=text]{padding:3px 2px}
+ .play-options{grid-template-columns:1fr}
+ .play-options .pref-row{min-height:28px}
 }
 @container settings-body (max-height:365px){
  .look-grid{--spacing:4px}
@@ -167,14 +196,14 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
  const memory=new Map();
  const load=(k,f)=>{try{return ctx.storage?.get(k)??memory.get(k)??f}catch{return memory.get(k)??f}};
  const save=(k,v)=>{memory.set(k,v);try{ctx.storage?.set(k,v)}catch{}};
-const prefs={low:true,tasks:true,interact:true,outfit:'classic',cycle:false,voice:false,
+ const prefs={low:true,tasks:true,interact:true,outfit:'classic',cycle:false,voice:false,
    scene:'auto',updates:true,stories:true,loop:false,rest:'0',festival:true,birthday:'',edge:false,report:false,...load('assistant-v1',{})};
  // Resolve retired costumes on read. The next ordinary edit persists the new
  // id, keeping a rollback possible without changing any unrelated preference.
  const chosen=xiRetiredLooks.get(prefs.outfit)??prefs.outfit;
  prefs.outfit=xiLookBook.some(([id])=>id===chosen)?chosen:'classic';
  let limits=[],visibleId='',start=Date.now(),lastTick=0,lastSpeak=0,probeAt=0,probing=false,active=null,disposed=false,dirty=true;
- let storyMeta,activeStory='',loopTimer=0,loopStop=false,currentCostume=prefs.outfit;
+ let activeStory='',currentCostume=prefs.outfit,held=false,reduced=false;
  const tasks=new Map(),requests=new Map(),queue=[],stops=[];
  // Keep the last measured low snapshot while the bubble waits for the new period.
  const lowBeforeReset=[null,null];
@@ -200,7 +229,6 @@ const prefs={low:true,tasks:true,interact:true,outfit:'classic',cycle:false,voic
    save('assistant-v1',{...prefs});dirty=true;
    if(active&&!prefs[active.option])dismiss();
    if(!prefs.low)lowBeforeReset.fill(null);
-   if(!prefs.loop){clearTimeout(loopTimer);loopTimer=0;loopStop=true}
    queue.splice(0,queue.length,...queue.filter(q=>prefs[q.option]));
    applyTime();draw();layout();
  }
@@ -252,14 +280,33 @@ const prefs={low:true,tasks:true,interact:true,outfit:'classic',cycle:false,voic
  cycle.title='22 点到次日 7 点自动换睡衣，按时段问候';
  option('edge','趴在输入框边缘',null,toggles);
  const theater=el('section','theater','',pages.actions);
- option('stories','空闲时自动表演',null,theater);
- const loop=option('loop','动作循环预览',null,theater);
- loop.title='动作自然结束后自动从第一帧重新播放，点击同一动作可停止循环';
+ const switches=el('div','play-options','',theater);
+ option('stories','空闲时自动表演',null,switches);
+ const loop=option('loop','循环试播',null,switches);
+ loop.setAttribute('aria-label','动作循环预览');
+ const player=el('section','story-player','',theater);
+ player.setAttribute('aria-label','小剧场试播');
+ const headline=el('div','story-head','',player);
+ const storyMeta=el('b','story-meta','',headline);
+ const costumeTag=el('span','story-costume','',headline);
+ const controlsRow=el('div','frame-controls','',player);
+ const play=el('button','frame-play','',controlsRow);play.type='button';
+ const timeline=el('div','frame-track','',controlsRow);
+ const range=el('input','frame-range','',timeline);
+ range.type='range';range.min='1';range.max='4';range.step='1';range.value='1';
+ range.setAttribute('aria-label','动作帧');range.title='拖动或用方向键逐帧查看';
+ const frameCount=el('span','frame-count','1 / 4',controlsRow);
+ frameCount.setAttribute('aria-hidden','true');
+ const stop=el('button','frame-stop','',controlsRow);stop.type='button';
+ stop.setAttribute('aria-label','停止试播');stop.title='停止试播，恢复当前穿搭';
+ const storyNote=el('small','story-note','',player);
+ storyNote.setAttribute('role','status');
  const shows=el('div','story-grid','',theater);
  const acts=new Map();
+ function unavailable(){storyNote.textContent='暂时无法播放，请先处理待确认任务。'}
  for(const [key,[label]] of Object.entries(xiStories)){
    const b=el('button',xiNewLooks[key]?'costume-act':'','',shows);b.type='button';b.dataset.act=key;
-   const name=el('span','act-name',label,b);
+   el('span','act-name',label,b);
    acts.set(key,b);b.setAttribute('aria-pressed','false');
    const look=xiNewLooks[key];
    if(look){
@@ -268,37 +315,50 @@ const prefs={low:true,tasks:true,interact:true,outfit:'classic',cycle:false,voic
    }
    b.setAttribute('aria-label',(look?look.name+' · '+look.scene+' · ':'')+'预览'+label);
    b.title=(look?look.name+' · '+look.scene+' · ':'')+'预览'+label+'，再点一次停止';
-   b.onclick=()=>{
-     const same=activeStory===key;
-     if(same){loopStop=true;clearTimeout(loopTimer);loopTimer=0}
-     else loopStop=false;
-     if(!motion.playStory?.(key))storyNote.textContent='暂时无法播放，请先处理待确认任务。';
-   };
+   b.onclick=()=>{if(!motion.playStory?.(key))unavailable()};
  }
- storyMeta=el('small','story-meta','',theater);
- const invitation='点选动作试播，再点一次结束，保留当前穿搭。';
- const storyNote=el('small','story-note',invitation,theater);
- storyNote.setAttribute('role','status');
- function updateStoryMeta(key=currentCostume){
-   const look=xiNewLooks[key];
-   storyMeta.textContent=look?'当前动作 · '+look.act+'　场景 · '+look.scene:'当前动作预览';
+ const scenes=[...Object.values(xiNewLooks).map(look=>[look.sky,look.scene]),
+   ['stars','流星'],['rain','阵雨'],['petals','落樱'],['breeze','纸翼'],['sugar','糖霜'],['leaves','绿叶']];
+ const sceneNames=new Map(scenes);
+ function updatePlayer(index=Number(range.value)-1){
+   const key=activeStory||currentCostume,look=xiNewLooks[currentCostume]||{name:'默认穿搭',scene:'星光'};
+   const label=xiStories[key]?.[0]||'小白龙待机',autoScene=(xiNewLooks[key]||look).scene;
+   const scene=prefs.scene==='off'?'关闭':sceneNames.get(prefs.scene)||autoScene;
+   const frame=index+1,playing=!!activeStory&&!held;
+   const action=reduced?(playing?'结束预览':'查看静态姿势'):playing?'暂停试播':held?'继续试播':'开始试播';
+   storyMeta.textContent=label;
+   costumeTag.textContent='穿搭 · '+look.name;
+   const hint=reduced?'静态预览':held?'已暂停':playing?'播放中':'拖动进度逐帧查看';
+   const note='场景 · '+scene+'　'+hint;
+   if(storyNote.textContent!==note)storyNote.textContent=note;
+   play.title=action;play.setAttribute('aria-label',action);
+   play.dataset.state=playing?(reduced?'end':'pause'):'play';
+   stop.disabled=!activeStory;
+   range.value=String(frame);
+   range.setAttribute('aria-valuetext',label+'，第 '+frame+' 帧，共 4 帧');
+   range.style.setProperty('--played',index*100/3+'%');
+   frameCount.textContent=frame+' / 4';
+   loop.disabled=reduced;
+   loop.title=reduced?'系统已启用减少动态效果，暂停循环试播':'只循环手动试播的动作，离开互动页即结束';
  }
- updateStoryMeta();
- motion.onStory?.((id,finished)=>{
-   if(id){activeStory=id;updateStoryMeta(id)}
-   else{
-     const replay=activeStory;
-     activeStory='';
-     updateStoryMeta();
-     if(finished&&prefs.loop&&replay&&!loopStop){
-       clearTimeout(loopTimer);
-       loopTimer=setTimeout(()=>{
-         if(!disposed&&prefs.loop){loopStop=false;motion.playStory?.(replay)}
-       },180);
-     }
+ play.onclick=()=>{
+   if(!motion.togglePlayback?.(activeStory||currentCostume))unavailable();
+ };
+ stop.onclick=()=>{if(activeStory)motion.playStory?.(activeStory)};
+ range.oninput=()=>{
+   if(!motion.seekStory?.(activeStory||currentCostume,Number(range.value)-1)){
+     updatePlayer(0);unavailable();
    }
+ };
+ controls.ui.leaveActions=()=>motion.stopPreview?.();
+ updatePlayer();
+ motion.onStory?.(id=>{
+   activeStory=id||'';
    for(const [key,node] of acts)node.setAttribute('aria-pressed',String(key===id));
-   storyNote.textContent=id?'正在播放「'+xiStories[id][0]+'」，再点一次结束。':invitation;
+ });
+ motion.onFrame?.((index,paused,staticMode)=>{
+   held=paused;reduced=staticMode;
+   updatePlayer(index);
  });
  el('h4','setting-caption','用量与任务',pages.alerts);
  const low=option('low','低额度提醒');
@@ -309,9 +369,7 @@ const prefs={low:true,tasks:true,interact:true,outfit:'classic',cycle:false,voic
  option('rest','休息提醒',[['0','关闭'],['30','30 分钟'],['45','45 分钟'],['60','60 分钟'],['90','90 分钟']]);
  option('voice','本机中文语音');
  option('interact','摸头、戳脸与拖拽',null,pages.actions);
- option('scene','互动场景',[['auto','跟随服装'],...Object.values(xiNewLooks).map(look=>[look.sky,look.scene]),
-   ['stars','流星'],['rain','阵雨'],['petals','落樱'],
-   ['breeze','纸翼'],['sugar','糖霜'],['leaves','绿叶'],['off','关闭']],pages.actions);
+ option('scene','互动场景',[['auto','跟随服装'],...scenes,['off','关闭']],pages.actions);
  option('updates','更新互动动画',null,pages.actions);
  const previews=el('div','try-actions','',pages.actions);
  const sceneDemo=el('button','scene-preview','试试场景',previews);
@@ -341,9 +399,10 @@ const prefs={low:true,tasks:true,interact:true,outfit:'classic',cycle:false,voic
    greeting.textContent=line;
    for(const {b,key} of cards)b.setAttribute('aria-pressed',String(key===prefs.outfit));
    for(const [key,node] of acts)node.setAttribute('aria-current',String(key===costume));
-   updateStoryMeta(activeStory||costume);
+   updatePlayer();
    lookNote.textContent=costume===prefs.outfit?'':(party==='spring'||party==='xmas'?'节日':'夜间')+'换装中，结束后将恢复所选服装。';
    motion.automatic?.(prefs.stories);
+   motion.loop?.(prefs.loop);
    motion.dress?.(costume,night&&prefs.cycle,party);
    motion.scenery?.(prefs.scene);
    sceneDemo.disabled=prefs.scene==='off';
@@ -531,6 +590,6 @@ const prefs={low:true,tasks:true,interact:true,outfit:'classic',cycle:false,voic
        say(transition);
      }
    },
-   dispose(){disposed=true;for(const fn of stops)fn()}
+   dispose(){disposed=true;controls.ui.leaveActions=null;motion.onStory?.(null);motion.onFrame?.(null);for(const fn of stops)fn()}
  };
 }

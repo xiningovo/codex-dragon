@@ -295,6 +295,7 @@ function xiSettingPages(parent,btn,version,done,history){
   }
   function show(id,focus=false){
     if(!tabs.has(id))id='look';
+    if(parent.dataset.active==='actions'&&id!=='actions')ui.leaveActions?.();
     for(const [key,tab] of tabs){
       const current=key===id;
       tab.setAttribute('aria-selected',String(current));tab.tabIndex=current?0:-1;
@@ -368,6 +369,7 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=
   let timer,last=null,thread,closing=false,reported='',pending=null;
   function close(){
     const bill=pending;
+    ui.leaveActions?.();
     releaseSlider();
     leaveUpdate();
     clearTimeout(timer);pending=null;leaveHistory(false);
@@ -662,6 +664,7 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=
   const activeLink=()=>selected.id===statsId?statsLink:versionLink;
   let historyTrigger=null;
   function openHistory(item,from){
+    ui.leaveActions?.();
     selected=item;
     if(!from)ui.show('updates');
     historyTrigger=from||activeLink();
