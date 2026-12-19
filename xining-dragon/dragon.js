@@ -48,15 +48,15 @@ const xiNewLooks={
  rose:{name:'暗夜蔷薇',idle:'轻嗅蔷薇',sky:'roses',scene:'蔷薇花雨',preview:1,act:'蔷薇逗猫',times:[560,760,790,1330]},
  tide:{name:'沧海鲛珠',idle:'捧着贝壳',sky:'pearls',scene:'浮光珍珠',preview:1,act:'贝壳献珠',times:[610,760,850,1240]},
  luna:{name:'月桂玉兔',idle:'抱着玉兔',sky:'osmanthus',scene:'金桂飘落',preview:2,act:'玉兔捧月',times:[530,670,930,1320]},
- classic:{name:'白龙原装',idle:'喝茶休息',sky:'clouds',scene:'云纹微光',preview:2,act:'云朵茶会',times:[620,730,900,1350]},
- sleepwear:{name:'星月睡衣',idle:'抱着星枕',sky:'dream',scene:'入梦星灯',preview:2,act:'点亮星枕',times:[700,820,930,1430]},
- maid:{name:'茶会女仆',idle:'端着咖啡',sky:'foam',scene:'焦糖奶泡',preview:2,act:'拉花招待',times:[550,860,890,1340]},
- spring:{name:'新春红袄',idle:'抱着醒狮',sky:'fortune',scene:'金箔迎春',preview:2,act:'醒狮拜年',times:[550,660,830,1400]},
- xmas:{name:'圣诞冬装',idle:'捧着礼物',sky:'snow',scene:'初雪纷飞',preview:2,act:'雪夜拆礼',times:[620,720,950,1360]},
- starlight:{name:'星河占星师',idle:'捧着水晶球',sky:'orbit',scene:'星轨环流',preview:2,act:'星盘占卜',times:[600,780,880,1360],
+ classic:{name:'白龙原装',idle:'喝茶休息',sky:'clouds',scene:'云纹微光',preview:2,act:'云朵茶会',times:[760,730,900,1530],breath:3.4},
+ sleepwear:{name:'星月睡衣',idle:'抱着星枕',sky:'dream',scene:'入梦星灯',preview:2,act:'点亮星枕',times:[840,820,930,1590],breath:3.8},
+ maid:{name:'茶会女仆',idle:'端着咖啡',sky:'foam',scene:'焦糖奶泡',preview:2,act:'拉花招待',times:[690,860,890,1500],breath:3.2},
+ spring:{name:'新春红袄',idle:'抱着醒狮',sky:'fortune',scene:'金箔迎春',preview:2,act:'醒狮拜年',times:[690,660,830,1560],breath:3.1},
+ xmas:{name:'圣诞冬装',idle:'捧着礼物',sky:'snow',scene:'初雪纷飞',preview:2,act:'雪夜拆礼',times:[760,720,950,1540],breath:3.6},
+ starlight:{name:'星河占星师',idle:'捧着水晶球',sky:'orbit',scene:'星轨环流',preview:2,act:'星盘占卜',times:[740,780,880,1540],breath:4.2,
    offset:[-5,6,1,-3,-3,6,1,-2,-3,2,0,-2]},
- raincoat:{name:'小鸭雨衣',idle:'陪着小鸭',sky:'drizzle',scene:'晴雨水滴',preview:2,act:'小鸭躲雨',times:[600,680,920,1350]},
- sakura:{name:'樱花和服',idle:'手执花扇',sky:'blossom',scene:'樱吹雪',preview:2,act:'花扇引蝶',times:[580,730,910,1360]}
+ raincoat:{name:'小鸭雨衣',idle:'陪着小鸭',sky:'drizzle',scene:'晴雨水滴',preview:2,act:'小鸭躲雨',times:[740,680,920,1530],breath:3.3},
+ sakura:{name:'樱花和服',idle:'手执花扇',sky:'blossom',scene:'樱吹雪',preview:2,act:'花扇引蝶',times:[720,730,910,1540],breath:3.5}
 };
 const xiRetiredLooks=new Map([['pilot','tide'],['baker','rose'],['garden','luna']]);
 // The legacy sheets remain available if a full-size costume cannot be decoded.
@@ -101,7 +101,9 @@ const xiDragonCss=`
 .portrait canvas{display:block;width:100%;height:100%;pointer-events:none;filter:drop-shadow(0 2px 3px #170e3844);
  opacity:1;transition:opacity 135ms cubic-bezier(.22,.61,.36,1),filter 135ms ease}
 .portrait canvas.xi-blending{opacity:.68;filter:drop-shadow(0 2px 3px #170e3844) blur(.15px)}
-@media(prefers-reduced-motion:reduce){.portrait canvas{transition:none}.portrait canvas.xi-blending{opacity:1;filter:drop-shadow(0 2px 3px #170e3844)}}
+.dock[data-pose="idle"] .portrait canvas{animation:xi-breathe var(--xi-breathe,3.4s) ease-in-out infinite;transform-origin:50% 100%}
+@keyframes xi-breathe{0%,100%{transform:translateY(0) scaleY(1)}50%{transform:translateY(-.6px) scaleY(1.006)}}
+@media(prefers-reduced-motion:reduce){.portrait canvas{transition:none}.portrait canvas.xi-blending{opacity:1;filter:drop-shadow(0 2px 3px #170e3844)}.dock[data-pose="idle"] .portrait canvas{animation:none}}
 .left .portrait canvas{scale:-1 1}
 .dock[data-reaction] .pose-name{opacity:1}
 .charm{position:absolute;top:16%;right:2%;pointer-events:none;color:#da5699;text-shadow:0 1px 3px white,0 0 4px white;font:bold 22px Georgia}
@@ -406,6 +408,7 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
     if(dock.dataset.outfit===key&&night===dark&&party===holiday)return;
     if(outfit!==key){clearScene();reaction='';if(canvas&&!canvas.hidden)soften()}
     outfit=key;dock.dataset.outfit=key;idleDue=0;
+    dock.style.setProperty('--xi-breathe',(xiNewLooks[key]?.breath||3.4)+'s');
     seasonRow=xiSeasonal.findIndex(([id])=>id===key);
     row=xiWardrobe.findIndex(([id])=>id===key);night=dark;party=holiday;
     if(story)stopStory();
