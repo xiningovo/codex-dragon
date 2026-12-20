@@ -110,11 +110,11 @@ const xiControlsCss=`
 .dock.left .restart-quick{left:-5px;right:auto}
 .dock:is(:hover,:focus-within) .restart-quick{opacity:1;pointer-events:auto}
 .dock .restart-quick:is(:hover,:focus-visible){background:#7950be}
-.dock .preheat-quick{position:absolute;right:-40px;top:27px;z-index:2;min-width:34px;height:25px;
+.dock .preheat-quick{position:absolute;right:-5px;top:57px;z-index:2;min-width:34px;height:25px;
  border-radius:9px;box-shadow:0 1px 5px #170e3844,inset 0 1px #ffffff30;
  color:#fff;background:#5d4b83;font:600 11.5px/1 "Microsoft YaHei UI",sans-serif;text-align:center;
  opacity:0;pointer-events:none;touch-action:manipulation}
-.dock.left .preheat-quick{left:-40px;right:auto}
+.dock.left .preheat-quick{left:-5px;right:auto}
 .dock:is(:hover,:focus-within) .preheat-quick{opacity:1;pointer-events:auto}
 .dock .preheat-quick:is(:hover,:focus-visible){background:#7950be}
 .restart-dialog{position:fixed;inset:0;margin:auto;pointer-events:auto;color-scheme:light;
