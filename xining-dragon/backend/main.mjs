@@ -305,14 +305,48 @@ export default function localUsage({dataDir} = {}) {
   const readSummary = createReader(), readBar = createReader();
   const pluginUpdate=createUpdater(dataDir);
   const launchCheck=createLaunchCheck(dataDir,pluginUpdate);
-  let summary = null;
+  let summary = null, preheatJob = null, warmupJob = null;
+  function preheat(){
+    if(preheatJob)return preheatJob;
+    preheatJob=Promise.resolve().then(async()=>{
+      if(!summary)summary=readSummary({home:true}).finally(()=>{summary=null});
+      const value=await summary;
+      return {state:'ready',at:value?.at||Date.now(),cached:Boolean(value)};
+    }).catch(()=>({state:'error'})).finally(()=>{preheatJob=null});
+    return preheatJob;
+  }
+  function warmup(){
+    if(warmupJob)return warmupJob;
+    const local=process.env.LOCALAPPDATA||join(homedir(),'AppData','Local');
+    const candidates=[
+      join(local,'XiningWidgets','direct','warmup','CC-Warmup.exe'),
+      join(homedir(),'Documents','Codex','2026-12-20','gpt','outputs','CC-Warmup.exe')
+    ];
+    const exe=candidates.find(file=>existsSync(file));
+    if(!exe)return Promise.resolve({state:'unavailable'});
+    const env=Object.fromEntries(['SYSTEMROOT','WINDIR','USERPROFILE','LOCALAPPDATA','APPDATA','TEMP','TMP','PATH','HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','NO_PROXY']
+      .filter(key=>process.env[key]).map(key=>[key,process.env[key]]));
+    warmupJob=new Promise(resolve=>{
+      let settled=false,output='';
+      const finish=(row)=>{if(settled)return;settled=true;clearTimeout(timer);resolve(row)};
+      const child=spawn(exe,['--no-pause'],{stdio:['ignore','pipe','pipe'],shell:false,windowsHide:true,env});
+      const collect=chunk=>{if(output.length<65536)output+=String(chunk).slice(0,65536-output.length)};
+      child.stdout?.on('data',collect);child.stderr?.on('data',collect);
+      const timer=setTimeout(()=>{try{child.kill()}catch{};finish({state:'timeout'})},120000);
+      child.once('error',()=>finish({state:'error'}));
+      child.once('close',code=>finish({state:code===0?'ready':code===2?'partial':'error',code:Number.isInteger(code)?code:null}));
+    }).finally(()=>{warmupJob=null});
+    return warmupJob;
+  }
   return {
     pluginUpdate,speak,
     async background({ids}={}){
       if(!Array.isArray(ids)||ids.length>32||ids.some(id=>typeof id!=='string'||!/^[-\w]{1,100}$/.test(id)))throw Error('任务编号不正确');
       return readSummary({monitor:ids});
     },
-    startupUpdate(args){
+    async startupUpdate(args){
+      if(args?.action==='preheat')return preheat();
+      if(args?.action==='warmup')return warmup();
       if(!existsSync(updater))return {state:'quiet'};
       if(args?.action==='poll'){
         const rows=Object.values(pluginUpdate({action:'status'}));

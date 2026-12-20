@@ -31,10 +31,15 @@ const xiControlsCss=`
 .settings-version:hover{color:white;background:var(--accent)}
 .settings-restart{margin-left:auto;border-radius:9px;color:#5d4192;background:#e9e0fd;font-size:12px;font-weight:600;
  padding:5px 10px;white-space:nowrap}
-.settings-head .settings-restart+.settings-done{margin-left:0}
+.settings-preheat{margin-left:auto;border-radius:9px;color:#5d4192;background:#e9e0fd;font-size:12px;font-weight:600;
+ padding:5px 9px;white-space:nowrap}
+.settings-head .settings-preheat+.settings-restart,.settings-head .settings-restart+.settings-done{margin-left:0}
+.settings-preheat:hover{color:#fff;background:var(--accent)}
 .settings-restart:hover{color:#fff;background:var(--accent)}
-@media(max-width:294px){.settings-head .settings-restart{padding-inline:5px}.settings-head .settings-version{padding-inline:3px}}
-@media(max-width:258px){.settings-head:has(.settings-restart) h3{display:none}}
+@media(max-width:294px){.settings-head{padding-inline:8px;gap:3px}.settings-head h3{display:none}
+ .settings-head :is(.settings-restart,.settings-preheat,.settings-done){padding-inline:4px;font-size:10.5px}
+ .settings-head .settings-version{padding-inline:4px;font-size:10px}}
+@media(max-width:258px){.settings-head:has(.settings-restart) h3,.settings-head:has(.settings-preheat) h3{display:none}}
 .settings-done{margin-left:auto;padding:5px 12px;border-radius:10px;font-weight:600;font-size:12px;
  color:#fff;background:var(--accent);box-shadow:0 2px 4px #46298721;white-space:nowrap}
 .settings-done:hover{background:#583b9e}
@@ -105,6 +110,13 @@ const xiControlsCss=`
 .dock.left .restart-quick{left:-5px;right:auto}
 .dock:is(:hover,:focus-within) .restart-quick{opacity:1;pointer-events:auto}
 .dock .restart-quick:is(:hover,:focus-visible){background:#7950be}
+.dock .preheat-quick{position:absolute;right:-40px;top:27px;z-index:2;min-width:34px;height:25px;
+ border-radius:9px;box-shadow:0 1px 5px #170e3844,inset 0 1px #ffffff30;
+ color:#fff;background:#5d4b83;font:600 11.5px/1 "Microsoft YaHei UI",sans-serif;text-align:center;
+ opacity:0;pointer-events:none;touch-action:manipulation}
+.dock.left .preheat-quick{left:-40px;right:auto}
+.dock:is(:hover,:focus-within) .preheat-quick{opacity:1;pointer-events:auto}
+.dock .preheat-quick:is(:hover,:focus-visible){background:#7950be}
 .restart-dialog{position:fixed;inset:0;margin:auto;pointer-events:auto;color-scheme:light;
  width:min(338px,calc(100vw - 24px));max-height:calc(100vh - 20px);overflow:auto;overscroll-behavior:contain;
  border-radius:18px;border:1px solid #d1bff4;box-shadow:0 14px 48px #16072f4d;
@@ -295,7 +307,7 @@ function xiQuotaDescription(row){
 }
 // One page per group. Controls stay mounted while switching tabs so focus,
 // progress, unsaved edits and per-page scroll positions are preserved.
-function xiSettingPages(parent,btn,version,done,history,restartAction){
+function xiSettingPages(parent,btn,version,done,history,restartAction,preheatAction){
   const head=el('div','settings-head','',parent);
   const avatar=el('span','settings-avatar','',head);
   avatar.setAttribute('aria-hidden','true');
@@ -304,6 +316,7 @@ function xiSettingPages(parent,btn,version,done,history,restartAction){
   about.setAttribute('aria-label','小白龙 v'+version+'，查看更新日志');
   about.setAttribute('aria-expanded','false');
   about.title='查看小白龙更新日志';
+  if(preheatAction)preheatAction(head,'settings-preheat');
   if(restartAction)restartAction(head,'settings-restart');
   const finish=btn(head,'settings-done','完成',done);
   finish.title='关闭设置，修改已自动保存';
@@ -360,6 +373,40 @@ function xiSettingPages(parent,btn,version,done,history,restartAction){
   };
   show('look');
   return ui;
+}
+function xiPreheat(ctx,dock,btn){
+  let disposed=false,busy=false,reset=null;
+  const nodes=[];
+  const labels={idle:'预热',working:'预热中…',ready:'已预热',partial:'部分完成',error:'重试预热'};
+  const set=(state)=>{
+    for(const node of nodes){
+      node.textContent=labels[state]||labels.idle;
+      node.disabled=state==='working';
+      node.setAttribute('aria-busy',String(state==='working'));
+      node.title=state==='working'?'正在准备本地用量和界面缓存':state==='ready'?'本地缓存已准备好':state==='partial'?'部分缓存已准备好，可继续使用':'预热 Codex';
+    }
+  };
+  async function run(event){
+    if(!event?.isTrusted||disposed||busy||document.hidden||document.hasFocus?.()===false)return;
+    busy=true;clearTimeout(reset);set('working');
+    try{
+      const tasks=[ctx.backend.call('startupUpdate',{action:'preheat'},{timeout:12000}),
+        ctx.backend.call('startupUpdate',{action:'warmup'},{timeout:125000})];
+      const usage=ctx.get?.('xiningUsagePreheatV1');
+      if(typeof usage?.run==='function')tasks.push(usage.run());
+      const rows=await Promise.allSettled(tasks);
+      const ok=rows.filter(row=>row.status==='fulfilled'&&['ready','partial'].includes(row.value?.state)).length;
+      set(ok===rows.length?'ready':ok?'partial':'error');
+    }catch{set('error')}
+    busy=false;
+    reset=setTimeout(()=>{if(!disposed&&!busy)set('idle')},1800);
+  }
+  function button(parent,cls){
+    const node=btn(parent,cls,'预热',run);node.title='预热 Codex';node.setAttribute('aria-label','一键预热 Codex');
+    node.setAttribute('aria-live','polite');nodes.push(node);return node;
+  }
+  const quick=button(dock,'preheat-quick');
+  return {button,parent:quick,dispose(){disposed=true;clearTimeout(reset);for(const node of nodes)node.remove()}};
 }
 // No startup RPC. Only the local host that implements the guarded operation
 // advertises this capability. A click opens an in-page confirmation first.
@@ -455,7 +502,8 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=
   const version=ctx.manifest?.version||xiReleases[0].version;
   const restart=ctx.canRestartCodex===true&&typeof document.createElement('dialog').showModal==='function'?
     xiRestart(ctx,dock,btn,save):null;
-  const ui=xiSettingPages(settingsRoot,btn,version,()=>{close();size.focus?.({preventScroll:true})},from=>openHistory(own,from),restart?.button);
+  const preheat=ctx.canRestartCodex===true&&ctx.backend?.call?xiPreheat(ctx,dock,btn):null;
+  const ui=xiSettingPages(settingsRoot,btn,version,()=>{close();size.focus?.({preventScroll:true})},from=>openHistory(own,from),restart?.button,preheat?.button);
   const fields=ui.pages.updates;
   const scale=el('div','size-settings','',ui.pages.look);
   const title=el('div','widgetrow','',scale);
@@ -899,7 +947,7 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=
     },
     close,settings,ui,
     dispose(){
-      closing=true;restart?.dispose();online.dispose();clearTimeout(timer);dock.removeEventListener('keydown',escape,true);
+      closing=true;restart?.dispose();preheat?.dispose();online.dispose();clearTimeout(timer);dock.removeEventListener('keydown',escape,true);
       if(claim)startup('cancel',{ticket:claim}).catch(()=>{});
       if(ticket)send('cancel',{ticket}).catch(()=>{});
     }
