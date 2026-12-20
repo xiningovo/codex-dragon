@@ -9,6 +9,7 @@ window.codexPlus.extension(ctx=>{
   }
   let widget=null,anchor=null,approvals=0,active=null,phase=null,job=null,dailyJob=null;
   let pollAt=0,summaryAt=0,waitingSince=0,lastSummary=0,queued=false,layoutChecked=false;
+  let stabilityRepairCount=0,stabilityRepairAt=0,stabilityMountAt=0;
   function service(){
     try{return ctx.get?.('xiningUsageDailyV1')}catch{return null}
   }
@@ -101,12 +102,28 @@ window.codexPlus.extension(ctx=>{
     if(queued||ctx.disposed||!widget||document.hidden)return;
     queued=true;Promise.resolve().then(sync);
   }
+  const stabilityStatus=()=>({
+    visible:!!widget&&!!widget.host?.isConnected&&!widget.host.hidden,
+    at:stabilityMountAt||null,
+    repairAt:stabilityRepairAt||null,
+    repairs:stabilityRepairCount
+  });
+  ctx.provide?.('xiningDragonStabilityV1',{
+    version:ctx.manifest?.version||'',
+    status:stabilityStatus,
+    repair(){
+      if(ctx.disposed)return Promise.reject(Error('界面已关闭'));
+      stabilityRepairCount++;stabilityRepairAt=Date.now();anchor=null;summaryAt=pollAt=0;schedule();
+      return Promise.resolve(stabilityStatus());
+    }
+  });
   ctx.registerSlot({slot:'approval',render:()=>{
     approvals++;schedule();
     return ()=>{approvals=Math.max(0,approvals-1);schedule()};
   }});
   ctx.registerSlot({slot:'overlay',render:({container})=>{
     const pet=xiCompanion(ctx,container,()=>daily(true));
+    stabilityMountAt=Date.now();
     lastReport='';widget=pet;anchor=null;lastSummary=summaryAt=pollAt=0;layoutChecked=false;
     schedule();
     return ()=>{

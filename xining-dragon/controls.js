@@ -39,6 +39,7 @@ const xiControlsCss=`
 @media(max-width:294px){.settings-head{padding-inline:8px;gap:3px}.settings-head h3{display:none}
  .settings-head :is(.settings-restart,.settings-preheat,.settings-done){padding-inline:4px;font-size:10.5px}
  .settings-head .settings-version{padding-inline:4px;font-size:10px}}
+@media(max-width:294px){.stability-grid{grid-template-columns:1fr}.stability-note{max-width:104px}}
 @media(max-width:258px){.settings-head:has(.settings-restart) h3,.settings-head:has(.settings-preheat) h3{display:none}}
 .settings-done{margin-left:auto;padding:5px 12px;border-radius:10px;font-weight:600;font-size:12px;
  color:#fff;background:var(--accent);box-shadow:0 2px 4px #46298721;white-space:nowrap}
@@ -83,6 +84,24 @@ const xiControlsCss=`
 .update-heading{margin:4px 0 12px}
 .update-heading h4{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
 .update-heading small{color:#75648d;font-weight:400;font-size:11px}
+.stability-card{margin:4px 0 10px;padding:9px 10px;border:1px solid #d9cef0;border-radius:12px;
+ background:linear-gradient(145deg,#f4efff,#fff 72%);box-shadow:inset 0 1px #ffffffaa}
+.stability-head{display:flex;align-items:center;justify-content:space-between;gap:7px;margin-bottom:5px}
+.stability-head h4{font-size:13px;font-weight:700;margin:0;color:#49356b}
+.stability-time{font-size:10.5px;color:#76688d;white-space:nowrap}
+.stability-grid{display:grid;grid-template-columns:1fr 1fr;gap:4px 8px}
+.stability-row{display:flex;align-items:center;gap:5px;min-width:0;color:#5c4e74}
+.stability-row b{font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stability-row small{margin-left:auto;color:#716486;white-space:nowrap}
+.stability-dot{width:7px;height:7px;border-radius:50%;background:#51a477;box-shadow:0 0 0 2px #d9f1e3;flex:none}
+.stability-row[data-state=warn] .stability-dot{background:#c58a2c;box-shadow:0 0 0 2px #f8e8c8}
+.stability-row[data-state=bad] .stability-dot{background:#c44b61;box-shadow:0 0 0 2px #f5d8df}
+.stability-row[data-state=idle] .stability-dot{background:#a095b5;box-shadow:0 0 0 2px #ece8f1}
+.stability-actions{display:flex;align-items:center;gap:5px;margin-top:7px}
+.stability-actions button{padding:4px 8px;border-radius:8px;color:#604294;background:#ebe3fc;font-size:11.5px;font-weight:600}
+.stability-actions button:hover{color:#fff;background:#7052b4}
+.stability-actions button:disabled{opacity:.6;cursor:wait}
+.stability-note{margin-left:auto;color:#75678c;font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tools .check-all,.tools .package-action{font-size:12px;line-height:17px;font-weight:600;
  color:#674799;background:#efe9ff;border-radius:8px;padding:5px 10px;flex:none}
 .tools .check-all:hover,.tools .package-action:hover{background:#dbd0f6}
@@ -202,6 +221,79 @@ function xiUpdatePose(items){
   if(active.some(row=>row.state==='error'))return 'failed';
   if(active.some(row=>row.state==='installed'))return 'success';
   return active.some(row=>row.state==='available')?'ready':'';
+}
+function xiStability(ctx,fields,btn){
+  const card=el('section','stability-card','',fields);
+  card.setAttribute('aria-label','插件状态中心');
+  fields.insertBefore(card,fields.firstChild);
+  const head=el('div','stability-head','',card);
+  el('h4','','运行状态',head);
+  const time=el('span','stability-time','',head);
+  const grid=el('div','stability-grid','',card);
+  const entries=['直启版','小白龙','用量统计','小白龙组件','输入框用量条','新对话统计'].map(label=>{
+    const row=el('div','stability-row','',grid);row.dataset.state='idle';
+    el('i','stability-dot','',row).setAttribute('aria-hidden','true');
+    el('b','',label,row);const detail=el('small','','检查中…',row);return {row,detail};
+  });
+  const actions=el('div','stability-actions','',card);
+  const fix=btn(actions,'','修复组件',()=>repair(false));fix.title='自动重新挂载缺失组件，不重启 Codex';
+  const exportButton=btn(actions,'','导出诊断',()=>exportReport());exportButton.title='导出不含聊天正文和凭据的本地诊断报告';
+  const note=el('span','stability-note','',actions);note.setAttribute('role','status');
+  let disposed=false,busy=false,lastRepair=0,timer=null;
+  const service=name=>{try{return ctx.get?.(name)}catch{return null}};
+  const current=()=>{
+    const home=!!document.querySelector('[data-codex-composer-root][data-composer-placement="home"]');
+    const dragon=service('xiningDragonStabilityV1')?.status?.()||{};
+    const usage=service('xiningUsageStabilityV1')?.status?.()||{};
+    return {home,dragon,usage};
+  };
+  const status=(value,expected=true)=>value?{state:'ok',text:'正常'}:expected?{state:'bad',text:'缺失'}:{state:'idle',text:'待进入'};
+  function draw(){
+    if(disposed)return {needs:false};
+    const s=current(),bar=status(s.usage.bar,!s.home),dashboard=status(s.usage.home,s.home);
+    const values=[
+      {state:'ok',text:'v'+(ctx.hostVersion||'—')},
+      {state:'ok',text:'v'+(ctx.manifest?.version||'—')},
+      {state:ctx.pluginVersions?.usage?'ok':'idle',text:ctx.pluginVersions?.usage?'v'+ctx.pluginVersions.usage:'未启用'},
+      status(s.dragon.visible),bar,dashboard
+    ];
+    values.forEach((value,i)=>{entries[i].row.dataset.state=value.state;entries[i].detail.textContent=value.text});
+    const needs=!s.dragon.visible||(!s.home&&!s.usage.bar)||(s.home&&!s.usage.home);
+    const at=Math.max(s.dragon.at||0,s.usage.at||0);
+    time.textContent=at?'最近 '+new Date(at).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',second:'2-digit'}):'尚未加载';
+    fix.disabled=busy;fix.textContent=busy?'修复中…':'修复组件';
+    if(!busy&&!needs)note.textContent='全部组件正常';
+    else if(!busy&&needs)note.textContent='检测到组件缺失';
+    return {needs,s};
+  }
+  async function repair(auto){
+    if(disposed||busy)return;
+    busy=true;lastRepair=Date.now();draw();
+    const tasks=[];
+    const dragon=service('xiningDragonStabilityV1'),usage=service('xiningUsageStabilityV1');
+    if(typeof dragon?.repair==='function')tasks.push(dragon.repair());
+    if(typeof usage?.repair==='function')tasks.push(usage.repair());
+    await Promise.allSettled(tasks);
+    busy=false;draw();note.textContent=tasks.length?'已尝试页内修复':'等待插件服务';
+    if(auto)setTimeout(()=>{if(!disposed)draw()},260);
+  }
+  function report(){
+    const s=current(),at=new Date().toISOString();
+    return {at,hostVersion:ctx.hostVersion||'',dragonVersion:ctx.manifest?.version||'',usageVersion:ctx.pluginVersions?.usage||'',
+      home:s.home,dragon:s.dragon,usage:s.usage,visibleComponents:{dragon:!!s.dragon.visible,bar:!!s.usage.bar,home:!!s.usage.home}};
+  }
+  async function exportReport(){
+    if(disposed||busy||!ctx.backend?.call)return;
+    exportButton.disabled=true;note.textContent='正在导出…';
+    try{
+      const result=await ctx.backend.call('diagnosticExport',{report:report()},{timeout:5000});
+      note.textContent=result?.state==='ready'?'诊断已导出':'导出失败';
+    }catch{note.textContent='导出失败'}
+    finally{if(!disposed)exportButton.disabled=false}
+  }
+  const reconcile=()=>{const result=draw();if(result.needs&&!busy&&!document.hidden&&Date.now()-lastRepair>2500)repair(true)};
+  timer=setInterval(reconcile,1200);reconcile();
+  return {refresh:reconcile,dispose(){disposed=true;if(timer)clearInterval(timer);card.remove()}};
 }
 function xiOnline(ctx,fields,links,btn,visible,animate=()=>{},notify=()=>{}){
   const keys=['dragon','usage'],rows={},data={},names={dragon:'小白龙桌宠',usage:'用量统计'};
@@ -609,6 +701,7 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=
   const statsBadge=el('b','','',statsLink);
   const online=xiOnline(ctx,fields,{dragon:versionLink,usage:statsLink},btn,()=>!closing&&!pane.hidden&&!settingsRoot.hidden,animate,
     n=>ui.flag('updates',n,n+' 个插件可更新'));
+  const stability=xiStability(ctx,fields,btn);
   function setUsage(data){
     if(closing)return;
     usage=data?.id===statsId&&data.entries?.[0]?.version===data.version?{...data,label:'用量统计'}:null;
@@ -947,7 +1040,7 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=
     },
     close,settings,ui,
     dispose(){
-      closing=true;restart?.dispose();preheat?.dispose();online.dispose();clearTimeout(timer);dock.removeEventListener('keydown',escape,true);
+      closing=true;restart?.dispose();preheat?.dispose();online.dispose();stability?.dispose();clearTimeout(timer);dock.removeEventListener('keydown',escape,true);
       if(claim)startup('cancel',{ticket:claim}).catch(()=>{});
       if(ticket)send('cancel',{ticket}).catch(()=>{});
     }

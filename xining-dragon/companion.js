@@ -449,7 +449,7 @@ function xiCompanion(ctx,container,refresh){
   window.addEventListener('resize',later);
   const wake=()=>{if(document.hidden)stopClock();else{render();later();startClock()}};
   document.addEventListener('visibilitychange',wake);
-  return {follow,update,inherit,assist,track(id,data,waiting){
+  return {host,follow,update,inherit,assist,track(id,data,waiting){
     if(!quota.hidden&&quotaThread!==id){hideQuota(false);layout()}
     quotaThread=id;
     const transition=motion.sync(id,data,waiting);

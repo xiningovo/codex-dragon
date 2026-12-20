@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { existsSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 
 const script = fileURLToPath(new URL('./worker.py', import.meta.url));
 const manifest=new URL('../codexpp.json',import.meta.url);
@@ -338,8 +338,33 @@ export default function localUsage({dataDir} = {}) {
     }).finally(()=>{warmupJob=null});
     return warmupJob;
   }
+  async function diagnosticExport({report}={}){
+    if(!dataDir)return {state:'unavailable'};
+    const safe={
+      at:typeof report?.at==='string'?report.at:new Date().toISOString(),
+      hostVersion:typeof report?.hostVersion==='string'?report.hostVersion:'',
+      dragonVersion:typeof report?.dragonVersion==='string'?report.dragonVersion:version,
+      usageVersion:typeof report?.usageVersion==='string'?report.usageVersion:'',
+      home:report?.home===true,
+      dragon:report?.dragon&&typeof report.dragon==='object'?{
+        visible:report.dragon.visible===true,at:Number.isFinite(report.dragon.at)?report.dragon.at:null,
+        repairAt:Number.isFinite(report.dragon.repairAt)?report.dragon.repairAt:null,repairs:Number.isSafeInteger(report.dragon.repairs)?report.dragon.repairs:0
+      }:{},
+      usage:report?.usage&&typeof report.usage==='object'?{
+        home:report.usage.home===true,bar:report.usage.bar===true,at:Number.isFinite(report.usage.at)?report.usage.at:null,
+        repairAt:Number.isFinite(report.usage.repairAt)?report.usage.repairAt:null,repairs:Number.isSafeInteger(report.usage.repairs)?report.usage.repairs:0
+      }:{},
+      visibleComponents:report?.visibleComponents&&typeof report.visibleComponents==='object'?{
+        dragon:report.visibleComponents.dragon===true,bar:report.visibleComponents.bar===true,home:report.visibleComponents.home===true
+      }:{}
+    };
+    const folder=join(dataDir,'diagnostics'),name='xining-diagnostic-'+Date.now()+'.json';
+    await mkdir(folder,{recursive:true});
+    await writeFile(join(folder,name),JSON.stringify(safe,null,2)+'\n','utf8');
+    return {state:'ready',name};
+  }
   return {
-    pluginUpdate,speak,
+    pluginUpdate,speak,diagnosticExport,
     async background({ids}={}){
       if(!Array.isArray(ids)||ids.length>32||ids.some(id=>typeof id!=='string'||!/^[-\w]{1,100}$/.test(id)))throw Error('任务编号不正确');
       return readSummary({monitor:ids});
