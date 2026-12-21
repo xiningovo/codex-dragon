@@ -102,6 +102,10 @@ const xiControlsCss=`
 .stability-actions button:hover{color:#fff;background:#7052b4}
 .stability-actions button:disabled{opacity:.6;cursor:wait}
 .stability-note{margin-left:auto;color:#75678c;font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stability-history{margin-top:6px;border-top:1px solid #e5def3;padding-top:5px;color:#6e6082;font-size:10.5px}
+.stability-history summary{cursor:pointer;color:#604294;font-weight:650;outline:none}
+.stability-history-list{display:grid;gap:3px;margin-top:5px;max-height:92px;overflow:auto}
+.stability-history-row{padding:3px 5px;border-radius:6px;background:#f4f0fb;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tools .check-all,.tools .package-action{font-size:12px;line-height:17px;font-weight:600;
  color:#674799;background:#efe9ff;border-radius:8px;padding:5px 10px;flex:none}
 .tools .check-all:hover,.tools .package-action:hover{background:#dbd0f6}
@@ -236,18 +240,41 @@ function xiStability(ctx,fields,btn){
     el('b','',label,row);const detail=el('small','','检查中…',row);return {row,detail};
   });
   const actions=el('div','stability-actions','',card);
+  const inspect=btn(actions,'','立即自检',()=>inspectNow());inspect.title='立即检查槽位并记录宿主恢复状态';
   const fix=btn(actions,'','修复组件',()=>repair(false));fix.title='自动重新挂载缺失组件，不重启 Codex';
   const exportButton=btn(actions,'','导出诊断',()=>exportReport());exportButton.title='导出不含聊天正文和凭据的本地诊断报告';
   const note=el('span','stability-note','',actions);note.setAttribute('role','status');
+  const historyBox=el('details','stability-history','',card);
+  const historySummary=el('summary','','恢复记录（0）',historyBox);
+  const historyList=el('div','stability-history-list','',historyBox);
   let disposed=false,busy=false,lastRepair=0,timer=null,hostNoteTimer=null;
-  let host=ctx.hostStability?.()||{state:'ok',at:0,repairs:0,reason:'',missing:[],duplicates:[]};
+  let host=ctx.hostStability?.()||{state:'ok',at:0,repairs:0,reason:'',duration:0,repairs:0,missing:[],duplicates:[],history:[]};
+  function renderHistory(){
+    const rows=Array.isArray(host.history)?host.history.slice(-10):[];
+    historySummary.textContent='恢复记录（'+rows.length+'）';
+    historyList.replaceChildren();
+    for(const row of rows.slice().reverse()){
+      const state=row.state==='recovered'?'已恢复':row.state==='degraded'?'仍缺失':'已检查';
+      const reason=row.reason==='duplicate'?'重复组件':row.reason==='missing'?'组件缺失':'手动自检';
+      const at=Number.isFinite(row.at)?new Date(row.at).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',second:'2-digit'}):'—';
+      el('div','stability-history-row',at+' · '+state+' · '+reason+' · '+(row.duration||0)+' ms',historyList);
+    }
+  }
   ctx.on?.('host/stability',state=>{
     if(disposed||!state)return;
     host={...state};
+    renderHistory();
+    ctx.backend?.call?.('stabilityEvent',{event:state},{timeout:3000}).catch?.(()=>{});
     draw();
     clearTimeout(hostNoteTimer);
     hostNoteTimer=ctx.setTimeout?.(()=>{if(!disposed){host={...host,state:'ok'};draw()}},4200);
   });
+  Promise.resolve(ctx.backend?.call?.('stabilityHistory',{})).then(rows=>{
+    if(disposed||!Array.isArray(rows)||!rows.length)return;
+    const seen=new Set((host.history||[]).map(row=>JSON.stringify(row)));
+    host={...host,history:[...(host.history||[]),...rows.filter(row=>!seen.has(JSON.stringify(row)))].slice(-10)};
+    renderHistory();draw();
+  }).catch(()=>{});
   const service=name=>{try{return ctx.get?.(name)}catch{return null}};
   const current=()=>{
     const home=!!document.querySelector('[data-codex-composer-root][data-composer-placement="home"]');
@@ -269,7 +296,9 @@ function xiStability(ctx,fields,btn){
     const needs=!s.dragon.visible||(!s.home&&!s.usage.bar)||(s.home&&!s.usage.home);
     const at=Math.max(s.dragon.at||0,s.usage.at||0,host.at||0);
     time.textContent=at?'最近 '+new Date(at).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',second:'2-digit'}):'尚未加载';
+    inspect.disabled=busy;inspect.textContent=busy?'检查中…':'立即自检';
     fix.disabled=busy;fix.textContent=busy?'修复中…':'修复组件';
+    renderHistory();
     if(!busy&&!needs&&host.state==='recovered')note.textContent='宿主已恢复组件 · '+host.repairs+' 次';
     else if(!busy&&!needs&&host.state==='degraded')note.textContent='宿主仍有组件缺失';
     else if(!busy&&!needs)note.textContent='全部组件正常';
@@ -288,6 +317,17 @@ function xiStability(ctx,fields,btn){
     busy=false;draw();note.textContent=tasks.length?'已尝试页内修复':'等待插件服务';
     if(auto)setTimeout(()=>{if(!disposed)draw()},260);
   }
+  async function inspectNow(){
+    if(disposed||busy)return;
+    busy=true;draw();note.textContent='正在自检…';
+    try{
+      if(typeof ctx.hostRepair==='function')await Promise.resolve(ctx.hostRepair());
+      busy=false;
+      await repair(false);
+      note.textContent='自检完成';
+    }catch{note.textContent='自检失败'}
+    finally{busy=false;draw()}
+  }
   function report(){
     const s=current(),at=new Date().toISOString();
     return {at,hostVersion:ctx.hostVersion||'',dragonVersion:ctx.manifest?.version||'',usageVersion:ctx.pluginVersions?.usage||'',
@@ -305,6 +345,7 @@ function xiStability(ctx,fields,btn){
   }
   const reconcile=()=>{const result=draw();if(result.needs&&!busy&&!document.hidden&&Date.now()-lastRepair>2500)repair(true)};
   timer=setInterval(reconcile,1200);reconcile();
+  renderHistory();
   return {refresh:reconcile,dispose(){disposed=true;if(timer)clearInterval(timer);clearTimeout(hostNoteTimer);card.remove()}};
 }
 function xiOnline(ctx,fields,links,btn,visible,animate=()=>{},notify=()=>{}){

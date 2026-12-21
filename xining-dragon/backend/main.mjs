@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { existsSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 
 const script = fileURLToPath(new URL('./worker.py', import.meta.url));
 const manifest=new URL('../codexpp.json',import.meta.url);
@@ -371,8 +371,35 @@ export default function localUsage({dataDir} = {}) {
     await writeFile(join(folder,name),JSON.stringify(safe,null,2)+'\n','utf8');
     return {state:'ready',name};
   }
+  function cleanStability(event){
+    if(!event||typeof event!=='object')return null;
+    return {
+      at:Number.isFinite(event.at)?event.at:Date.now(),
+      state:['ok','recovered','degraded'].includes(event.state)?event.state:'unknown',
+      reason:['missing','duplicate','manual',''].includes(event.reason)?event.reason:'',
+      duration:Number.isSafeInteger(event.duration)&&event.duration>=0?event.duration:0,
+      repairs:Number.isSafeInteger(event.repairs)&&event.repairs>=0?event.repairs:0,
+      missing:Array.isArray(event.missing)?event.missing.filter(x=>typeof x==='string').slice(0,8):[],
+      duplicates:Array.isArray(event.duplicates)?event.duplicates.filter(x=>typeof x==='string').slice(0,8):[]
+    };
+  }
+  async function stabilityHistory(){
+    if(!dataDir)return [];
+    try{
+      const rows=JSON.parse(await readFile(join(dataDir,'stability-history.json'),'utf8'));
+      return Array.isArray(rows)?rows.filter(row=>cleanStability(row)).slice(-10):[];
+    }catch{return []}
+  }
+  async function stabilityEvent({event}={}){
+    if(!dataDir)return {state:'unavailable'};
+    const row=cleanStability(event);if(!row)return {state:'ignored'};
+    const rows=[...(await stabilityHistory()),row].slice(-10);
+    await mkdir(dataDir,{recursive:true});
+    await writeFile(join(dataDir,'stability-history.json'),JSON.stringify(rows,null,2)+'\n','utf8');
+    return {state:'ready',count:rows.length};
+  }
   return {
-    pluginUpdate,speak,diagnosticExport,
+    pluginUpdate,speak,diagnosticExport,stabilityEvent,stabilityHistory,
     async background({ids}={}){
       if(!Array.isArray(ids)||ids.length>32||ids.some(id=>typeof id!=='string'||!/^[-\w]{1,100}$/.test(id)))throw Error('任务编号不正确');
       return readSummary({monitor:ids});
