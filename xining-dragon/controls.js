@@ -81,6 +81,35 @@ const xiControlsCss=`
 .tools .choice[aria-pressed=true]{color:#5a329e;background:#ece3ff;border-color:#b7a0e7;font-weight:650}
 .tools .recent{width:100%;padding:8px;margin:4px 0 8px;color:var(--accent);font-weight:600}
 .tools .recent:after{content:"  ›";margin-left:4px}
+.warm-plan{margin:3px 0 12px;padding:11px 12px;min-width:0;border:1px solid #ddd2f1;
+ border-radius:14px;background:linear-gradient(135deg,#f5f0ff,#fff 80%);color:var(--ink)}
+.warm-plan-head,.warm-plan-footer,.warm-plan-title{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.warm-plan-head{justify-content:space-between}
+.warm-plan-title:before{content:"";width:14px;height:14px;border:1.6px solid var(--accent);border-radius:50%;
+ background:linear-gradient(var(--accent),var(--accent)) 50% 28%/1.4px 5px no-repeat,
+ linear-gradient(34deg,transparent 35%,var(--accent) 36% 60%,transparent 61%) 84% 68%/5px 5px no-repeat}
+.warm-plan-state{padding:2px 8px;border-radius:10px;background:#eee9f7;color:#726185;font-size:11px}
+.warm-plan-state[data-on=true]{background:#e1f5eb;color:#22634c}
+.warm-plan-times{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(115px,100%),1fr));gap:6px;margin:9px 0}
+.warm-plan-slot{display:flex;min-width:0;align-items:center;padding:3px 4px 3px 7px;background:white;
+ border:1px solid #dfd6f1;border-radius:9px;color:#4f3a77}
+.warm-plan-slot:focus-within{border-color:#9472d3;box-shadow:0 0 0 2px #eae1ff}
+.warm-plan-slot input{min-width:0;flex:1;width:100%;padding:0;border:0;background:none;color:inherit;font:600 13px/1.5 "Segoe UI",sans-serif;
+ color-scheme:light;font-variant-numeric:tabular-nums}
+.warm-plan-slot input::-webkit-calendar-picker-indicator{margin:0;padding:2px;cursor:pointer;opacity:.67}
+.warm-plan-slot button{border-radius:6px;width:21px;height:23px;flex:none;font-size:17px;line-height:1;text-align:center;color:#77618e}
+.warm-plan-slot button:hover{background:#fbe6ed;color:#a73256}
+.warm-plan-add{padding:5px 2px;border:1px dashed #c7b5ea;min-height:31px;border-radius:9px;text-align:center;color:#67459f;font-weight:600}
+.warm-plan-info,.warm-plan-hint,.warm-plan-note{font-size:11px;line-height:1.55;color:#6d5b83;overflow-wrap:anywhere}
+.warm-plan-info{font-size:12px;color:#514065;font-weight:600;margin-top:6px}
+.warm-plan-footer{margin-top:9px}
+.warm-plan-footer button{padding:6px 12px;background:var(--tint);border-radius:9px;font-weight:600;color:#5b3d92}
+.warm-plan-footer button:hover,.warm-plan-add:hover{background:#e4d7fb}
+.warm-plan-footer .warm-plan-apply{background:var(--accent);color:white}
+.warm-plan-footer .warm-plan-apply:hover{background:#5e3e9f}
+.warm-plan-note:not(:empty){margin-top:6px;color:#346856}
+.warm-plan-note[data-error=true]{color:#a83b50}
+@container settings-body (max-width:245px){.warm-plan{padding:9px}.warm-plan-footer button{padding-inline:8px}}
 .update-heading{margin:4px 0 12px}
 .update-heading h4{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
 .update-heading small{color:#75648d;font-weight:400;font-size:11px}
@@ -464,7 +493,7 @@ function xiSettingPages(parent,btn,version,done,history,restartAction,preheatAct
   if(preheatAction)preheatAction(head,'settings-preheat');
   if(restartAction)restartAction(head,'settings-restart');
   const finish=btn(head,'settings-done','完成',done);
-  finish.title='关闭设置，修改已自动保存';
+  finish.title='关闭设置，定时预热需单独保存';
   const nav=el('div','settings-nav','',parent);
   nav.setAttribute('role','tablist');nav.setAttribute('aria-label','设置分类');
   const tabs=new Map(),pages={},labels=[['look','外观'],['actions','互动'],['alerts','提醒'],['tasks','任务'],['updates','更新']];
@@ -518,6 +547,118 @@ function xiSettingPages(parent,btn,version,done,history,restartAction,preheatAct
   };
   show('look');
   return ui;
+}
+// The scheduler lives outside the page. Only read it when the user visits Tasks.
+function xiWarmPlan(ctx,ui,btn){
+  const card=el('section','warm-plan','',ui.pages.tasks);
+  card.setAttribute('aria-label','定时预热');
+  const head=el('div','warm-plan-head','',card);
+  el('h4','warm-plan-title','定时预热',head);
+  const state=el('span','warm-plan-state','读取中',head);
+  const next=el('div','warm-plan-info','',card);
+  const last=el('div','warm-plan-hint','',card);
+  const times=el('div','warm-plan-times','',card);
+  const hint=el('div','warm-plan-hint','',card);
+  const footer=el('div','warm-plan-footer','',card);
+  const apply=btn(footer,'warm-plan-apply','开启定时预热',e=>save(e,true));
+  const pause=btn(footer,'warm-plan-off','关闭',e=>save(e,false));
+  pause.setAttribute('aria-label','关闭定时预热');
+  const retry=btn(footer,'warm-plan-retry','重新读取',()=>load());
+  const note=el('div','warm-plan-note','',card);
+  note.setAttribute('role','status');
+  let plan=null,editing=false,disposed=false,busy=false,seq=0;
+  const clock=/^([01]\d|2[0-3]):[0-5]\d$/;
+  const results={ready:'已执行',skipped:'无需预热',running:'执行中',error:'执行失败',partial:'部分完成',
+    timeout:'执行超时',unavailable:'预热工具不可用',interrupted:'未确认结果'};
+  function tell(text,error=false){note.textContent=text;note.dataset.error=String(error)}
+  function inputs(){return [...times.querySelectorAll('input')]}
+  function controls(){
+    const on=!!plan?.enabled;
+    pause.hidden=!on;pause.disabled=busy;
+    retry.hidden=busy||!!plan;
+    apply.hidden=!plan;
+    apply.disabled=busy||!plan?.available||(on&&!editing&&!plan?.needsSync);
+    apply.textContent=busy?'正在保存…':on?(plan.needsSync?'重新启用':'保存修改'):'开启定时预热';
+    for(const c of times.querySelectorAll('button,input'))c.disabled=busy;
+  }
+  function changed(){
+    editing=true;controls();tell('更改尚未保存');
+  }
+  function render(values,focus=-1){
+    times.replaceChildren();
+    values.forEach((value,i)=>{
+      const row=el('div','warm-plan-slot','',times);
+      const input=el('input','','',row);
+      input.type='time';input.step='60';input.value=value;input.required=true;
+      input.setAttribute('aria-label','每日预热时间 '+(i+1));
+      input.oninput=changed;
+      if(values.length>1){
+        const del=btn(row,'','×',()=>{
+          const copy=inputs().map(t=>t.value);
+          copy.splice(i,1);render(copy,Math.min(i,copy.length-1));changed();
+        });
+        del.setAttribute('aria-label','移除第 '+(i+1)+' 个时间');
+      }
+    });
+    if(values.length<8)btn(times,'warm-plan-add','＋ 添加时间',()=>{
+      const copy=inputs().map(t=>t.value);
+      const [h,m]=(copy.at(-1)||'01:00').split(':');
+      const proposed=String((+h+5)%24).padStart(2,'0')+':'+m;
+      render([...copy,copy.includes(proposed)?'':proposed],copy.length);changed();
+    });
+    inputs()[focus]?.focus({preventScroll:true});
+  }
+  function show(p){
+    plan=p;editing=false;
+    state.dataset.on=String(p.enabled&&!p.needsSync&&p.available);
+    state.textContent=p.needsSync?'需重新启用':p.enabled?(p.available?'已开启':'不可用'):'已关闭';
+    const fmt=ms=>new Date(ms).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+    next.textContent=p.enabled&&!p.needsSync&&p.available&&p.next?'下次 '+fmt(p.next)+' · 每天':'每天 · 本机时间';
+    last.textContent=p.last?.at?'上次 '+fmt(p.last.at)+' · '+(results[p.last.state]||'未确认结果'):'';
+    hint.textContent='启用后由 Windows 计划任务执行，登录期间关闭 Codex 也有效。错过后 1 小时内只补最近一次。仅预热符合条件的非当前账号，可能消耗少量额度。';
+    render(p.times);
+    if(!p.available)tell('未找到兼容的 CC-Warmup 工具，定时预热不可用。',true);
+    else if(p.needsSync)tell('计划已失效，请重新启用。',true);
+    else tell('');
+    controls();
+  }
+  const request=(action,data={})=>ctx.backend.call('startupUpdate',{action,...data},{timeout:15000});
+  const failure=r=>({conflict:'已有同名任务，未覆盖。',busy:'预热计划正在更新，请稍后重试。',stale:'计划已变更，请重新打开任务页。',
+    unavailable:'预热工具缺失或版本不匹配。',unsupported:'请更新小白龙直启版后再设置。',invalid:'请填写有效且不重复的时间。'}[r?.state]);
+  async function load(){
+    if(disposed||busy||editing)return;
+    const n=++seq;
+    let r;
+    try{r=await request('warmPlanRead')}catch{}
+    if(disposed||n!==seq||editing)return;
+    if(r?.state==='ready'&&Array.isArray(r.times))show(r);
+    else{
+      plan=null;state.textContent='暂不可用';state.dataset.on='false';
+      times.replaceChildren();next.textContent=last.textContent=hint.textContent='';
+      tell(failure(r)||'暂时无法读取预热计划，请重试。',true);controls();
+    }
+  }
+  async function save(e,enabled){
+    if(!e?.isTrusted||disposed||busy||!plan||document.hidden||document.hasFocus?.()===false)return;
+    const values=enabled?inputs().map(t=>t.value):plan.times;
+    const bad=values.findIndex((t,i)=>!clock.test(t)||values.indexOf(t)!==i);
+    if(bad>=0){tell('请填写有效且不重复的时间。',true);inputs()[bad]?.focus();return}
+    const n=++seq;
+    busy=true;controls();tell('正在更新计划…');
+    let r;
+    try{r=await request('warmPlanSave',{enabled,times:[...values].sort(),revision:plan.revision})}catch{}
+    if(disposed||n!==seq)return;
+    busy=false;
+    if(r?.state==='ready'&&r.enabled===enabled&&Array.isArray(r.times)){
+      show(r);
+      if(!r.needsSync)tell(enabled?'计划已保存，从下个时间点生效。':'定时预热已关闭。');
+    }else{
+      if(r?.state==='stale')editing=false;
+      tell(failure(r)||'保存失败，请核对计划状态后重试。',true);controls();
+    }
+  }
+  controls();retry.hidden=true;
+  return {load,close(){if(!busy){editing=false;seq++}},dispose(){disposed=true;seq++}};
 }
 function xiPreheat(ctx,dock,btn){
   let disposed=false,busy=false,reset=null;
@@ -649,6 +790,7 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=
     xiRestart(ctx,dock,btn,save):null;
   const preheat=ctx.canRestartCodex===true&&ctx.backend?.call?xiPreheat(ctx,dock,btn):null;
   const ui=xiSettingPages(settingsRoot,btn,version,()=>{close();size.focus?.({preventScroll:true})},from=>openHistory(own,from),restart?.button,preheat?.button);
+  const plan=preheat?xiWarmPlan(ctx,ui,btn):null;
   const fields=ui.pages.updates;
   const scale=el('div','size-settings','',ui.pages.look);
   const title=el('div','widgetrow','',scale);
@@ -676,6 +818,7 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=
   let timer,last=null,thread,closing=false,reported='',pending=null;
   function close(){
     const bill=pending;
+    plan?.close();
     ui.leaveActions?.();
     releaseSlider();
     leaveUpdate();
@@ -1019,7 +1162,10 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=
   }
   const seenPages=new Set();
   let sizeQueued=false,lastSize='';
-  ui.onShow=()=>report('size',pane);
+  ui.onShow=()=>{
+    if(settingsRoot.dataset.active==='tasks'&&!pane.hidden)plan?.load();
+    report('size',pane);
+  };
   function report(kind,box){
     if(!ctx.backend?.call||typeof requestAnimationFrame!=='function'||(reported===kind&&!['history','size'].includes(kind)))return;
     if(kind==='size'){
@@ -1093,7 +1239,7 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=
     },
     close,settings,ui,
     dispose(){
-      closing=true;restart?.dispose();preheat?.dispose();online.dispose();stability?.dispose();clearTimeout(timer);dock.removeEventListener('keydown',escape,true);
+      closing=true;restart?.dispose();preheat?.dispose();plan?.dispose();online.dispose();stability?.dispose();clearTimeout(timer);dock.removeEventListener('keydown',escape,true);
       if(claim)startup('cancel',{ticket:claim}).catch(()=>{});
       if(ticket)send('cancel',{ticket}).catch(()=>{});
     }

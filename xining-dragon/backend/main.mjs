@@ -324,7 +324,7 @@ export default function localUsage({dataDir} = {}) {
     ];
     const exe=candidates.find(file=>existsSync(file));
     if(!exe)return Promise.resolve({state:'unavailable'});
-    const env=Object.fromEntries(['SYSTEMROOT','WINDIR','USERPROFILE','LOCALAPPDATA','APPDATA','TEMP','TMP','PATH','HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','NO_PROXY']
+    const env=Object.fromEntries(['SYSTEMROOT','WINDIR','USERPROFILE','LOCALAPPDATA','CODEX_HOME','APPDATA','TEMP','TMP','PATH','HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','NO_PROXY']
       .filter(key=>process.env[key]).map(key=>[key,process.env[key]]));
     warmupJob=new Promise(resolve=>{
       let settled=false,output='';
@@ -338,9 +338,31 @@ export default function localUsage({dataDir} = {}) {
     }).finally(()=>{warmupJob=null});
     return warmupJob;
   }
+  function warmPlan({action,enabled,times,revision}){
+    const helper=fileURLToPath(new URL('./warm_plan.py',import.meta.url));
+    if(!existsSync(helper))return {state:'unsupported'};
+    if(action==='warmPlanSave'&&(typeof enabled!=='boolean'||!Number.isSafeInteger(revision)||revision<0||
+        !Array.isArray(times)||times.length<1||times.length>8||new Set(times).size!==times.length||
+        !times.every(t=>typeof t==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(t))))return {state:'invalid'};
+    return new Promise(resolve=>{
+      const child=spawn(python,['-I','-B',helper,'--settings'],{
+        windowsHide:true,shell:false,timeout:12000,stdio:['pipe','pipe','ignore']});
+      const fail=()=>resolve({state:'error'});
+      let output='';
+      child.on('error',fail);
+      child.stdin.on('error',fail);
+      child.stdout.on('data',chunk=>{if(output.length<4096)output+=chunk});
+      child.on('close',code=>{
+        if(code!==0)return fail();
+        try{resolve(JSON.parse(output))}catch{fail()}
+      });
+      child.stdin.end(JSON.stringify(action==='warmPlanRead'?{action}:{action,enabled,times,revision}));
+    });
+  }
   async function diagnosticExport({report}={}){
     if(!dataDir)return {state:'unavailable'};
     const safe={
+      history:await stabilityHistory(),
       at:typeof report?.at==='string'?report.at:new Date().toISOString(),
       hostVersion:typeof report?.hostVersion==='string'?report.hostVersion:'',
       dragonVersion:typeof report?.dragonVersion==='string'?report.dragonVersion:version,
@@ -387,7 +409,7 @@ export default function localUsage({dataDir} = {}) {
     if(!dataDir)return [];
     try{
       const rows=JSON.parse(await readFile(join(dataDir,'stability-history.json'),'utf8'));
-      return Array.isArray(rows)?rows.filter(row=>cleanStability(row)).slice(-10):[];
+      return Array.isArray(rows)?rows.map(cleanStability).filter(Boolean).slice(-10):[];
     }catch{return []}
   }
   async function stabilityEvent({event}={}){
@@ -407,6 +429,7 @@ export default function localUsage({dataDir} = {}) {
     async startupUpdate(args){
       if(args?.action==='preheat')return preheat();
       if(args?.action==='warmup')return warmup();
+      if(args?.action==='warmPlanRead'||args?.action==='warmPlanSave')return warmPlan(args);
       if(!existsSync(updater))return {state:'quiet'};
       if(args?.action==='poll'){
         const rows=Object.values(pluginUpdate({action:'status'}));
