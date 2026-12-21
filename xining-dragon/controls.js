@@ -239,7 +239,15 @@ function xiStability(ctx,fields,btn){
   const fix=btn(actions,'','修复组件',()=>repair(false));fix.title='自动重新挂载缺失组件，不重启 Codex';
   const exportButton=btn(actions,'','导出诊断',()=>exportReport());exportButton.title='导出不含聊天正文和凭据的本地诊断报告';
   const note=el('span','stability-note','',actions);note.setAttribute('role','status');
-  let disposed=false,busy=false,lastRepair=0,timer=null;
+  let disposed=false,busy=false,lastRepair=0,timer=null,hostNoteTimer=null;
+  let host=ctx.hostStability?.()||{state:'ok',at:0,repairs:0,reason:'',missing:[],duplicates:[]};
+  ctx.on?.('host/stability',state=>{
+    if(disposed||!state)return;
+    host={...state};
+    draw();
+    clearTimeout(hostNoteTimer);
+    hostNoteTimer=ctx.setTimeout?.(()=>{if(!disposed){host={...host,state:'ok'};draw()}},4200);
+  });
   const service=name=>{try{return ctx.get?.(name)}catch{return null}};
   const current=()=>{
     const home=!!document.querySelector('[data-codex-composer-root][data-composer-placement="home"]');
@@ -259,10 +267,12 @@ function xiStability(ctx,fields,btn){
     ];
     values.forEach((value,i)=>{entries[i].row.dataset.state=value.state;entries[i].detail.textContent=value.text});
     const needs=!s.dragon.visible||(!s.home&&!s.usage.bar)||(s.home&&!s.usage.home);
-    const at=Math.max(s.dragon.at||0,s.usage.at||0);
+    const at=Math.max(s.dragon.at||0,s.usage.at||0,host.at||0);
     time.textContent=at?'最近 '+new Date(at).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',second:'2-digit'}):'尚未加载';
     fix.disabled=busy;fix.textContent=busy?'修复中…':'修复组件';
-    if(!busy&&!needs)note.textContent='全部组件正常';
+    if(!busy&&!needs&&host.state==='recovered')note.textContent='宿主已恢复组件 · '+host.repairs+' 次';
+    else if(!busy&&!needs&&host.state==='degraded')note.textContent='宿主仍有组件缺失';
+    else if(!busy&&!needs)note.textContent='全部组件正常';
     else if(!busy&&needs)note.textContent='检测到组件缺失';
     return {needs,s};
   }
@@ -273,6 +283,7 @@ function xiStability(ctx,fields,btn){
     const dragon=service('xiningDragonStabilityV1'),usage=service('xiningUsageStabilityV1');
     if(typeof dragon?.repair==='function')tasks.push(dragon.repair());
     if(typeof usage?.repair==='function')tasks.push(usage.repair());
+    if(typeof ctx.hostRepair==='function')tasks.push(Promise.resolve(ctx.hostRepair()));
     await Promise.allSettled(tasks);
     busy=false;draw();note.textContent=tasks.length?'已尝试页内修复':'等待插件服务';
     if(auto)setTimeout(()=>{if(!disposed)draw()},260);
@@ -280,7 +291,8 @@ function xiStability(ctx,fields,btn){
   function report(){
     const s=current(),at=new Date().toISOString();
     return {at,hostVersion:ctx.hostVersion||'',dragonVersion:ctx.manifest?.version||'',usageVersion:ctx.pluginVersions?.usage||'',
-      home:s.home,dragon:s.dragon,usage:s.usage,visibleComponents:{dragon:!!s.dragon.visible,bar:!!s.usage.bar,home:!!s.usage.home}};
+      home:s.home,dragon:s.dragon,usage:s.usage,host,
+      visibleComponents:{dragon:!!s.dragon.visible,bar:!!s.usage.bar,home:!!s.usage.home}};
   }
   async function exportReport(){
     if(disposed||busy||!ctx.backend?.call)return;
@@ -293,7 +305,7 @@ function xiStability(ctx,fields,btn){
   }
   const reconcile=()=>{const result=draw();if(result.needs&&!busy&&!document.hidden&&Date.now()-lastRepair>2500)repair(true)};
   timer=setInterval(reconcile,1200);reconcile();
-  return {refresh:reconcile,dispose(){disposed=true;if(timer)clearInterval(timer);card.remove()}};
+  return {refresh:reconcile,dispose(){disposed=true;if(timer)clearInterval(timer);clearTimeout(hostNoteTimer);card.remove()}};
 }
 function xiOnline(ctx,fields,links,btn,visible,animate=()=>{},notify=()=>{}){
   const keys=['dragon','usage'],rows={},data={},names={dragon:'小白龙桌宠',usage:'用量统计'};

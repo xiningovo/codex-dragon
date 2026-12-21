@@ -354,6 +354,14 @@ export default function localUsage({dataDir} = {}) {
         home:report.usage.home===true,bar:report.usage.bar===true,at:Number.isFinite(report.usage.at)?report.usage.at:null,
         repairAt:Number.isFinite(report.usage.repairAt)?report.usage.repairAt:null,repairs:Number.isSafeInteger(report.usage.repairs)?report.usage.repairs:0
       }:{},
+      host:report?.host&&typeof report.host==='object'?{
+        state:['ok','recovered','degraded'].includes(report.host.state)?report.host.state:'unknown',
+        at:Number.isFinite(report.host.at)?report.host.at:null,
+        repairs:Number.isSafeInteger(report.host.repairs)?report.host.repairs:0,
+        reason:['missing','duplicate','manual',''].includes(report.host.reason)?report.host.reason:'',
+        missing:Array.isArray(report.host.missing)?report.host.missing.filter(x=>typeof x==='string').slice(0,8):[],
+        duplicates:Array.isArray(report.host.duplicates)?report.host.duplicates.filter(x=>typeof x==='string').slice(0,8):[]
+      }:{},
       visibleComponents:report?.visibleComponents&&typeof report.visibleComponents==='object'?{
         dragon:report.visibleComponents.dragon===true,bar:report.visibleComponents.bar===true,home:report.visibleComponents.home===true
       }:{}
