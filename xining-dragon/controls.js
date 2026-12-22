@@ -551,7 +551,9 @@ function xiSettingPages(parent,btn,version,done,history,restartAction,preheatAct
 function xiWarmSummary(row){
   if(!Number.isSafeInteger(row?.total)||row.total<=0)return '';
   const text=['已预热 '+row.completed+'/'+row.total];
-  for(const [key,label] of [['login','本地会话不可用'],['limited','额度受限'],['cooldown','近期已预热'],['failed','请求失败']]){
+  const reasons=row.managed&&row.failed>0&&row.failed===row.model+row.rejected+row.transport+row.invalid?
+    [['model','模型不可用'],['rejected','服务拒绝'],['transport','连接异常'],['invalid','验证未通过']]:[['failed','请求失败']];
+  for(const [key,label] of [['login',row.managed?'托管授权不可用':'本地会话不可用'],['limited','额度受限'],['cooldown',row.managed?'冷却中':'近期已预热'],...reasons]){
     if(row[key]>0)text.push(label+' '+row[key]);
   }
   return text.join(' · ');
@@ -578,7 +580,7 @@ function xiWarmPlan(ctx,ui,btn){
   let plan=null,editing=false,disposed=false,busy=false,seq=0;
   const clock=/^([01]\d|2[0-3]):[0-5]\d$/;
   const results={ready:'已执行',skipped:'无需预热',running:'执行中',error:'执行失败',partial:'部分完成',
-    timeout:'执行超时',unavailable:'预热工具不可用',interrupted:'未确认结果',busy:'已有预热正在执行'};
+    timeout:'执行超时',unavailable:'预热工具不可用',interrupted:'未确认结果',busy:'已有预热正在执行',disconnected:'未连接到 CC Switch 适配版'};
   function tell(text,error=false){note.textContent=text;note.dataset.error=String(error)}
   function inputs(){return [...times.querySelectorAll('input')]}
   function controls(){
@@ -622,13 +624,14 @@ function xiWarmPlan(ctx,ui,btn){
     state.dataset.on=String(p.enabled&&!p.needsSync&&p.available);
     state.textContent=p.needsSync?'需重新启用':p.enabled?(p.available?'已开启':'不可用'):'已关闭';
     const all=p.scope==='all',audit=p.audit;
-    scope.textContent=all?'全部账号 · '+(audit?.total?'本地会话可用 '+audit.ready+'/'+audit.total:
-      audit?.state==='busy'?'预热进行中':'暂时无法核对本地会话'):'';
+    scope.textContent=all?'全部账号 · '+(audit?.total?(p.managed?'CC Switch 托管绑定 ':'本地会话可用 ')+audit.ready+'/'+audit.total:
+      audit?.state==='busy'?'预热进行中':p.managed?'未连接到 CC Switch 适配版':'暂时无法核对本地会话'):'';
     scope.hidden=!all;
     const fmt=ms=>new Date(ms).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
     next.textContent=p.enabled&&!p.needsSync&&p.available&&p.next?'下次 '+fmt(p.next)+' · 每天':'每天 · 本机时间';
     last.textContent=p.last?.at?'上次 '+fmt(p.last.at)+' · '+(xiWarmSummary(p.last)||results[p.last.state]||'未确认结果'):'';
-    const why=all&&audit?.login?audit.login+' 个账号缺少可用于预热的本地会话。CC Switch 中的托管授权仍可能有效。':'';
+    const why=p.managed?'预热由 CC Switch 适配版执行，请保持它在后台运行。':
+      all&&audit?.login?audit.login+' 个账号缺少可用于预热的本地会话。CC Switch 中的托管授权仍可能有效。':'';
     hint.textContent=why+(all?'手动和定时预热均包含当前账号与使用中的账号，10 分钟内不重复发送。':'当前工具仅预热空闲的非当前账号。')+
       '每个账号可能消耗少量额度。启用后由 Windows 在登录期间运行，关闭 Codex 也有效。错过后 1 小时内只补最近一次。';
     render(p.times);
@@ -678,7 +681,7 @@ function xiWarmPlan(ctx,ui,btn){
 function xiPreheat(ctx,dock,btn){
   let disposed=false,busy=false,reset=null;
   const nodes=[];
-  const labels={idle:'预热',working:'预热中…',ready:'已预热',partial:'部分完成',error:'预热失败',skipped:'已跳过',busy:'进行中'};
+  const labels={idle:'预热',working:'预热中…',ready:'已预热',partial:'部分完成',error:'预热失败',skipped:'已跳过',busy:'进行中',disconnected:'未连接'};
   const set=(state,row)=>{
     const detail=xiWarmSummary(row);
     for(const node of nodes){
@@ -686,7 +689,7 @@ function xiPreheat(ctx,dock,btn){
       node.disabled=state==='working';
       node.setAttribute('aria-busy',String(state==='working'));
       node.title=detail||({working:'正在预热账号和本地缓存',ready:'账号预热和本地缓存准备完成',partial:'部分预热未完成',
-        error:'账号预热未完成，请检查本机登录与预热工具',busy:'已有预热正在执行',skipped:'本次无需预热'}[state]||'预热账号和本地缓存，可能消耗少量额度');
+        error:'账号预热未完成，请检查本机登录与预热工具',busy:'已有预热正在执行',skipped:'本次无需预热',disconnected:'未连接到 CC Switch 适配版'}[state]||'预热账号和本地缓存，可能消耗少量额度');
       node.setAttribute('aria-label',detail||'一键预热 Codex');
     }
   };
@@ -702,7 +705,7 @@ function xiPreheat(ctx,dock,btn){
       const account=rows[1]?.value;
       const cached=rows.every((r,i)=>i===1||r.value?.state==='ready');
       const result=account?.state==='ready'?(cached?'ready':'partial'):
-        ['partial','busy','skipped'].includes(account?.state)?account.state:'error';
+        ['partial','busy','skipped','disconnected'].includes(account?.state)?account.state:'error';
       set(result,account);
     }catch{set('error')}
     busy=false;

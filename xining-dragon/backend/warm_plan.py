@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -17,6 +18,7 @@ HELPER = HOME / "CC-Warmup.exe"
 DIGEST = "bfadb21b26c4bdffea3c082736f287c9684eeb4784a425664e8481d6870b57d0"
 ALL_DIGEST = "a563050c9dd04eae7180a7712647eb671d1bf40330fc33675a7c848fb0bdcb45"
 COUNTERS = ("completed", "login", "limited", "cooldown", "failed", "ready")
+MANAGED_MARKER = b"XiningDragon-CCSwitch-1"
 SCRIPT = HOME / "warm_plan.py"
 CONFIG = HOME / "schedule.json"
 SOURCE = "XiningDragon.DailyWarmup.v1"
@@ -25,6 +27,18 @@ CLOCK = re.compile(r"(?:[01]\d|2[0-3]):[0-5]\d", re.ASCII)
 
 class PlanError(Exception):
     pass
+
+
+def managed_enabled():
+    try:
+        return (HOME / "cc-managed-v1/enabled").read_bytes() == MANAGED_MARKER
+    except OSError:
+        return False
+
+
+def managed_selected():
+    # A damaged opt-in marker must never silently route a batch to another sender.
+    return (HOME / "cc-managed-v1/enabled").exists()
 
 
 def tool():
@@ -43,7 +57,7 @@ def tool():
 
 
 def available():
-    return tool()[0] is not None
+    return managed_enabled() if managed_selected() else tool()[0] is not None
 
 
 def slots(values):
@@ -79,9 +93,9 @@ def write(p):
 
 
 @contextmanager
-def locked():
+def locked(filename="schedule.lock"):
     HOME.mkdir(parents=True, exist_ok=True)
-    with (HOME / "schedule.lock").open("a+b") as f:
+    with (HOME / filename).open("a+b") as f:
         f.seek(0)
         try:
             msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
@@ -136,7 +150,7 @@ class Scheduler:
         task = self.current()
         if not task or not task.Enabled or not SCRIPT.is_file():
             return False
-        if tool()[1] and SCRIPT.read_bytes() != Path(__file__).read_bytes():
+        if (managed_selected() or tool()[1]) and SCRIPT.read_bytes() != Path(__file__).read_bytes():
             return False
         triggers = task.Definition.Triggers
         actual = [t.StartBoundary[11:16] for t in triggers
@@ -185,10 +199,11 @@ def view(p, now, scheduler=None):
         last = {**last, "state": "interrupted"}
     synced = not on or (scheduler or Scheduler()).matches(p)
     upcoming = min(boundaries(p["times"], now, True)) if on and synced else None
-    all_accounts = tool()[1]
+    managed = managed_selected()
+    all_accounts = managed or tool()[1]
     audit = execute(offline=True) if all_accounts else None
     return dict(state="ready", enabled=on, times=p["times"], revision=p["revision"],
-                scope="all" if all_accounts else "idle", audit=audit,
+                scope="all" if all_accounts else "idle", audit=audit, managed=managed,
                 available=available(), needsSync=not synced,
                 next=int(upcoming.timestamp() * 1000) if upcoming else None, last=last)
 
@@ -243,7 +258,62 @@ def summary(raw, offline):
     return dict(counts, state=state)
 
 
+def managed_request(action):
+    """Only predefined operations and aggregate counts. Do not retry a timed-out batch."""
+    if action not in ("check", "verify", "warm") or not managed_enabled():
+        return {"state": "unavailable"}
+    try:
+        with locked("managed.lock"):
+            return managed_exchange(action)
+    except PlanError as e:
+        return {"state": str(e)}
+    except (OSError, ValueError):
+        return {"state": "error"}
+
+
+def managed_exchange(action):
+    folder = HOME / "cc-managed-v1"
+    request, reply = folder / "request.json", folder / "result.json"
+    if request.exists() and time.time() - request.stat().st_mtime < 5:
+        return {"state": "busy"}
+    key = str(uuid.uuid4())
+    start = time.monotonic()
+    replace(request, json.dumps({"action": action, "id": key, "at": int(time.time()*1000)}).encode())
+    deadline = start + (5 if action == "check" else 119)
+    while time.monotonic() < deadline:
+        if time.monotonic() - start > 4 and request.exists():
+            if json.loads(request.read_bytes()).get("id") == key:
+                request.unlink(missing_ok=True)
+                return {"state": "disconnected"}
+        if reply.is_file() and reply.stat().st_size <= 2048:
+            try:
+                r = json.loads(reply.read_bytes())
+            except (ValueError, OSError):
+                r = {}
+            if isinstance(r, dict) and r.get("id") == key:
+                if r.get("state") != "ok":
+                    return {"state": "timeout" if r.get("state") == "timeout" else "error"}
+                raw = r.get("counts")
+                result = summary(json.dumps(raw), action != "warm")
+                if ("total" not in result or result["total"] > 32
+                        or type(raw.get("sent")) is not int
+                        or not result["completed"] <= raw["sent"] <= result["total"]
+                        or (action != "warm" and raw["sent"])):
+                    return {"state": "error"}
+                result["managed"] = True
+                for field in ("sent", "span_ms", "model", "rejected", "invalid", "transport"):
+                    n = raw.get(field)
+                    if type(n) is int and 0 <= n <= (120000 if field == "span_ms" else result["total"]):
+                        result[field] = n
+                result["overlap"] = raw.get("overlap") is True
+                return result
+        time.sleep(.10)
+    return {"state": "timeout"}
+
+
 def execute(offline=False):
+    if managed_selected():
+        return managed_request("check" if offline else "warm")
     exe, all_accounts = tool()
     if exe is None or (offline and not all_accounts):
         return {"state": "unavailable"}
