@@ -319,7 +319,7 @@ export default function localUsage({dataDir} = {}) {
     if(warmupJob)return warmupJob;
     const local=process.env.LOCALAPPDATA||join(homedir(),'AppData','Local');
     const root=join(local,'XiningWidgets','direct','warmup');
-    if(existsSync(join(root,'cc-managed-v1','enabled'))||existsSync(join(root,'CC-Warmup-All.exe'))||
+    if(existsSync(join(root,'cc-stack-v1','enabled'))||existsSync(join(root,'cc-managed-v1','enabled'))||existsSync(join(root,'CC-Warmup-All.exe'))||
        (existsSync(join(root,'CC-Warmup.exe'))&&existsSync(new URL('./warm_plan.py',import.meta.url)))){
       warmupJob=Promise.resolve(warmPlan({action:'warmup'})).finally(()=>{warmupJob=null});
       return warmupJob;

@@ -41,6 +41,194 @@ def managed_selected():
     return (HOME / "cc-managed-v1/enabled").exists()
 
 
+def stack_selected():
+    return (HOME / "cc-stack-v1/enabled").exists()
+
+
+def stack_routes():
+    """Resolve only the dedicated CC Switch stack. Never open login files."""
+    import sqlite3
+    from contextlib import closing
+
+    root = Path.home() / ".cc-switch"
+    settings = json.loads((root / "settings.json").read_bytes())
+    if Path(settings.get("claudeConfigDir") or "") != HOME.parent.parent / "cc-stack/claude":
+        raise PlanError("binding")
+    state = json.loads((root / "live-state.json").read_bytes())["apps"]["claude"]
+    stack = state.get("stack") or {}
+    if state["mode"] != "proxy" or not state.get("attached") or not stack.get("enabled"):
+        raise PlanError("disconnected")
+    with closing(sqlite3.connect((root / "cc-switch.db").as_uri()+"?mode=ro", uri=True, timeout=2)) as db:
+        db.execute("BEGIN")
+        host, port, active, failover = db.execute(
+            "SELECT listen_address, listen_port, enabled, auto_failover_enabled "
+            "FROM proxy_config WHERE app_type='claude'").fetchone()
+        if host != "127.0.0.1" or not active or failover or not 1024 <= port <= 65535:
+            raise PlanError("disconnected")
+        rows = db.execute("""
+            SELECT id, json_extract(meta,'$.authBinding.accountId')
+            FROM providers WHERE app_type='claude' AND name GLOB 'Dragon Warm [1234]'
+              AND category='third_party' AND json_extract(meta,'$.providerType')='codex_oauth'
+              AND json_extract(meta,'$.authBinding.source')='managed_account'
+              AND json_extract(meta,'$.authBinding.authProvider')='codex_oauth'
+              AND json_extract(meta,'$.apiFormat')='openai_responses'
+              AND coalesce(json_extract(meta,'$.codexFastMode'),0)=0
+              AND json_extract(settings_config,'$.env.ANTHROPIC_BASE_URL')='https://chatgpt.com/backend-api/codex'
+              AND json_extract(settings_config,'$.env.ANTHROPIC_MODEL')='gpt-6-luna'
+              ORDER BY name""").fetchall()
+        accounts = db.execute("""
+            SELECT DISTINCT json_extract(meta,'$.authBinding.accountId')
+            FROM providers WHERE app_type='codex' AND category='official'
+              AND json_extract(meta,'$.authBinding.source')='managed_account'
+              AND json_extract(meta,'$.authBinding.authProvider')='codex_oauth'""").fetchall()
+    targets = {x[0] for x in accounts}
+    members = {r[0] for r in rows}
+    if (len(rows) != 4 or len(targets) != 4 or not all(targets)
+            or {r[1] for r in rows} != targets or len(members) != 4
+            or set(stack["members"]) != members or state["proxy_route"] not in members):
+        raise PlanError("binding")
+    keys = {v: k for k, v in stack["keys"].items() if v in members}
+    if set(keys) != members or not all(re.fullmatch("[a-z0-9]+(?:-[a-z0-9]+)*", k) for k in keys.values()):
+        raise PlanError("binding")
+    models = ["ccs-claude-"+keys[i]+"--gpt-6-luna" for i, _ in rows]
+    fingerprint = hashlib.sha256(json.dumps([rows, models, port], sort_keys=True).encode()).hexdigest()
+    return port, models, fingerprint
+
+
+def stack_catalog(port, models):
+    import http.client
+    import psutil
+    exe = Path(os.environ["LOCALAPPDATA"]) / "Programs/CC Switch/cc-switch.exe"
+    listeners = [c for c in psutil.net_connections(kind="tcp") if
+                 c.status == "LISTEN" and c.laddr.port == port]
+    if (len(listeners) != 1 or listeners[0].laddr.ip != "127.0.0.1" or not listeners[0].pid
+            or Path(psutil.Process(listeners[0].pid).exe()) != exe):
+        raise PlanError("disconnected")
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+    try:
+        conn.request("GET", "/v1/models", headers={"anthropic-version": "2023-06-01"})
+        response = conn.getresponse()
+        if response.status != 200:
+            raise PlanError("disconnected")
+        data = json.loads(response.read(262144))["data"]
+        ids = [item["id"] for item in data]
+        if any(ids.count(m) != 1 for m in models):
+            raise PlanError("binding")
+    finally:
+        conn.close()
+
+
+def stack_result(code, raw):
+    if code == 429:
+        return "limited"
+    if code in (401, 403):
+        return "rejected"
+    if code != 200:
+        return "transport"
+    if len(raw) > 1048576:
+        return "invalid"
+    try:
+        if raw.lstrip().startswith(b"{"):
+            msg = json.loads(raw)
+            ok = (msg.get("type") == "message" and not msg.get("error") and msg.get("stop_reason") == "end_turn"
+                  and any(p.get("text", "").strip() for p in msg.get("content", [])))
+            return "completed" if ok else "invalid"
+        ended = stopped = text = False
+        for line in raw.splitlines():
+            if not line.startswith(b"data:") or line[5:].strip() in (b"", b"[DONE]"):
+                continue
+            row = json.loads(line[5:])
+            kind = row.get("type")
+            if kind == "error" or row.get("error"):
+                return "rejected"
+            if kind in ("content_block_start", "content_block_delta"):
+                text |= bool((row.get("delta") or row.get("content_block") or {}).get("text", "").strip())
+            if kind == "message_delta":
+                ended = row["delta"].get("stop_reason") == "end_turn"
+            if kind == "message_stop":
+                stopped = ended
+        return "completed" if stopped and text and ended else "invalid"
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return "invalid"
+
+
+def stack_post(port, model, gate):
+    import http.client
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=85)
+    try:
+        conn.connect()
+        payload = json.dumps(dict(model=model, max_tokens=64, stream=True,
+                                  messages=[dict(role="user", content="Reply with OK only.")],
+                                  output_config={"effort": "low"}))
+        gate.wait(timeout=6)
+        start = time.perf_counter_ns()
+        try:
+            conn.request("POST", "/v1/messages", payload, {
+                "Content-Type": "application/json", "Accept": "text/event-stream",
+                "anthropic-version": "2023-06-01", "Authorization": "Bearer PROXY_MANAGED"})
+            response = conn.getresponse()
+            result = stack_result(response.status, response.read(1048577))
+        except (OSError, http.client.HTTPException):
+            result = "transport"
+        return start, time.perf_counter_ns(), result
+    except Exception:
+        gate.abort()
+        return 0, 0, "transport"
+    finally:
+        conn.close()
+
+
+def stack_execute(offline):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    folder = HOME / "cc-stack-v1"
+    stamp = folder / "last-submit-ms"
+    try:
+        with locked("managed.lock"):
+            port, models, fingerprint = stack_routes()
+            def confirm():
+                if (managed_selected() or (folder / "enabled").read_text(encoding="ascii") != fingerprint
+                        or stack_routes() != (port, models, fingerprint)):
+                    raise PlanError("binding")
+            confirm()
+            stack_catalog(port, models)
+            counts = dict.fromkeys(COUNTERS, 0)
+            counts.update(total=4, managed=True, stack=True, sent=0, overlap=False)
+            if offline:
+                return dict(counts, state="ready", ready=4)
+            if stamp.exists() and time.time()*1000 - int(stamp.read_bytes()) < 600000:
+                return dict(counts, state="skipped", cooldown=4)
+            cancelled = []
+            def reserve():
+                try:
+                    confirm()
+                    replace(stamp, str(int(time.time()*1000)).encode("ascii"))
+                except Exception as exc:
+                    cancelled.append(exc)
+                    raise
+            gate = threading.Barrier(4, action=reserve)
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                tasks = [pool.submit(stack_post, port, model, gate) for model in models]
+                results = [task.result() for task in tasks]
+            if cancelled:
+                raise cancelled[0]
+            for label in ("completed", "limited", "rejected", "invalid", "transport"):
+                counts[label] = sum(r[2] == label for r in results)
+            counts["failed"] = 4 - counts["completed"] - counts["limited"]
+            counts["model"] = 0
+            counts["sent"] = sum(bool(r[0]) for r in results)
+            if counts["sent"] == 4:
+                last = max(r[0] for r in results)
+                counts["overlap"] = last < min(r[1] for r in results)
+                counts["span_ms"] = round((last-min(r[0] for r in results))/1000000, 2)
+            return dict(counts, state="ready" if counts["completed"] == 4 else
+                        "partial" if counts["completed"] else "error")
+    except PlanError as exc:
+        return {"state": str(exc), "stack": True, "sent": 0}
+    except Exception:
+        return {"state": "disconnected", "stack": True}
+
+
 def tool():
     # The all-account helper is installed separately. Keep older, idle-only
     # installations working without silently falling back on a hash mismatch.
@@ -57,6 +245,8 @@ def tool():
 
 
 def available():
+    if stack_selected():
+        return not managed_selected()
     return managed_enabled() if managed_selected() else tool()[0] is not None
 
 
@@ -150,7 +340,7 @@ class Scheduler:
         task = self.current()
         if not task or not task.Enabled or not SCRIPT.is_file():
             return False
-        if (managed_selected() or tool()[1]) and SCRIPT.read_bytes() != Path(__file__).read_bytes():
+        if (stack_selected() or managed_selected() or tool()[1]) and SCRIPT.read_bytes() != Path(__file__).read_bytes():
             return False
         triggers = task.Definition.Triggers
         actual = [t.StartBoundary[11:16] for t in triggers
@@ -199,11 +389,11 @@ def view(p, now, scheduler=None):
         last = {**last, "state": "interrupted"}
     synced = not on or (scheduler or Scheduler()).matches(p)
     upcoming = min(boundaries(p["times"], now, True)) if on and synced else None
-    managed = managed_selected()
+    managed = managed_selected() or stack_selected()
     all_accounts = managed or tool()[1]
     audit = execute(offline=True) if all_accounts else None
     return dict(state="ready", enabled=on, times=p["times"], revision=p["revision"],
-                scope="all" if all_accounts else "idle", audit=audit, managed=managed,
+                scope="all" if all_accounts else "idle", audit=audit, managed=managed, stack=stack_selected(),
                 available=available(), needsSync=not synced,
                 next=int(upcoming.timestamp() * 1000) if upcoming else None, last=last)
 
@@ -312,6 +502,8 @@ def managed_exchange(action):
 
 
 def execute(offline=False):
+    if stack_selected():
+        return stack_execute(offline)
     if managed_selected():
         return managed_request("check" if offline else "warm")
     exe, all_accounts = tool()
@@ -362,6 +554,23 @@ def run(now, dispatch=execute):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--bind-stack"]:
+        # Explicit local enrollment only, never called by the renderer or timer.
+        try:
+            with locked("managed.lock"):
+                if managed_selected():
+                    raise PlanError("conflict")
+                port, models, fingerprint = stack_routes()
+                stack_catalog(port, models)
+                if stack_routes() != (port, models, fingerprint):
+                    raise PlanError("binding")
+                folder = HOME / "cc-stack-v1"
+                folder.mkdir(exist_ok=True)
+                replace(folder / "enabled", fingerprint.encode("ascii"))
+        except Exception:
+            sys.exit("CC Switch stack not confirmed. No warmup sent.")
+        print("4 CC Switch routes pinned. No warmup sent.")
+        sys.exit(0)
     if sys.argv[1:] == ["--run"]:
         result = run(time.time())
         sys.exit(0 if result in ("disabled", "skipped", "ready") else 1)
