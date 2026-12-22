@@ -15,6 +15,8 @@ from pathlib import Path
 HOME = Path(os.environ["LOCALAPPDATA"]) / "XiningWidgets/direct/warmup"
 HELPER = HOME / "CC-Warmup.exe"
 DIGEST = "bfadb21b26c4bdffea3c082736f287c9684eeb4784a425664e8481d6870b57d0"
+ALL_DIGEST = "a563050c9dd04eae7180a7712647eb671d1bf40330fc33675a7c848fb0bdcb45"
+COUNTERS = ("completed", "login", "limited", "cooldown", "failed", "ready")
 SCRIPT = HOME / "warm_plan.py"
 CONFIG = HOME / "schedule.json"
 SOURCE = "XiningDragon.DailyWarmup.v1"
@@ -25,11 +27,23 @@ class PlanError(Exception):
     pass
 
 
-def available():
+def tool():
+    # The all-account helper is installed separately. Keep older, idle-only
+    # installations working without silently falling back on a hash mismatch.
+    path = HOME / "CC-Warmup-All.exe"
+    all_accounts = path.exists()
+    if not all_accounts:
+        path = HELPER
     try:
-        return hashlib.sha256(HELPER.read_bytes()).hexdigest() == DIGEST
+        if hashlib.sha256(path.read_bytes()).hexdigest() == (ALL_DIGEST if all_accounts else DIGEST):
+            return path, all_accounts
     except OSError:
-        return False
+        pass
+    return None, False
+
+
+def available():
+    return tool()[0] is not None
 
 
 def slots(values):
@@ -122,6 +136,8 @@ class Scheduler:
         task = self.current()
         if not task or not task.Enabled or not SCRIPT.is_file():
             return False
+        if tool()[1] and SCRIPT.read_bytes() != Path(__file__).read_bytes():
+            return False
         triggers = task.Definition.Triggers
         actual = [t.StartBoundary[11:16] for t in triggers
                   if t.Enabled and t.Type == 2 and t.DaysInterval == 1]
@@ -169,7 +185,10 @@ def view(p, now, scheduler=None):
         last = {**last, "state": "interrupted"}
     synced = not on or (scheduler or Scheduler()).matches(p)
     upcoming = min(boundaries(p["times"], now, True)) if on and synced else None
+    all_accounts = tool()[1]
+    audit = execute(offline=True) if all_accounts else None
     return dict(state="ready", enabled=on, times=p["times"], revision=p["revision"],
+                scope="all" if all_accounts else "idle", audit=audit,
                 available=available(), needsSync=not synced,
                 next=int(upcoming.timestamp() * 1000) if upcoming else None, last=last)
 
@@ -202,22 +221,50 @@ def settings(req):
         return view(p, now, scheduler)
 
 
-def execute():
-    if not available():
-        return "unavailable"
+def summary(raw, offline):
+    try:
+        row = json.loads(raw)
+        counts = {k: row[k] for k in ("total", *COUNTERS)}
+        if (not all(type(n) is int and n >= 0 for n in counts.values())
+                or counts["total"] < 1 or sum(counts[k] for k in COUNTERS) != counts["total"]
+                or (not offline and counts["ready"]) or (offline and counts["completed"])):
+            raise ValueError()
+    except (KeyError, TypeError, ValueError):
+        return {"state": "error"}
+    succeeded = counts["ready" if offline else "completed"]
+    if succeeded == counts["total"]:
+        state = "ready"
+    elif succeeded:
+        state = "partial"
+    elif counts["failed"] or counts["login"]:
+        state = "error"
+    else:
+        state = "skipped"
+    return dict(counts, state=state)
+
+
+def execute(offline=False):
+    exe, all_accounts = tool()
+    if exe is None or (offline and not all_accounts):
+        return {"state": "unavailable"}
+    args = [str(exe), "--no-pause"]
+    if all_accounts:
+        args.append("--check-all" if offline else "--all")
     env = {k: os.environ[k] for k in ("SYSTEMROOT", "WINDIR", "USERPROFILE", "LOCALAPPDATA", "CODEX_HOME",
            "APPDATA", "TEMP", "TMP", "PATH", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY",
            "NO_PROXY") if k in os.environ}
     try:
-        result = subprocess.run([str(HELPER), "--no-pause"], env=env, timeout=120,
+        result = subprocess.run(args, env=env, timeout=5 if offline else 120,
                                 creationflags=subprocess.CREATE_NO_WINDOW,
-                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE if all_accounts else subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL)
-        return {0: "ready", 2: "partial"}.get(result.returncode, "error")
+        if all_accounts and result.returncode in (0, 2):
+            return summary(result.stdout, offline)
+        return {"state": {0: "ready", 2: "partial", 3: "busy", 4: "timeout"}.get(result.returncode, "error")}
     except subprocess.TimeoutExpired:
-        return "timeout"
+        return {"state": "timeout"}
     except OSError:
-        return "error"
+        return {"state": "error"}
 
 
 def run(now, dispatch=execute):
@@ -233,19 +280,24 @@ def run(now, dispatch=execute):
         p["seen"][key] = int(now)
         p["last"] = {"at": int(now * 1000), "state": "running"}
         write(p)
-    state = dispatch()
+    result = dispatch()
+    if isinstance(result, str):
+        result = {"state": result}
     with locked():
         latest = read()
         if latest["last"] == p["last"]:
-            latest["last"]["state"] = state
+            latest["last"].update(result)
             write(latest)
-    return state
+    return result["state"]
 
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["--run"]:
         result = run(time.time())
         sys.exit(0 if result in ("disabled", "skipped", "ready") else 1)
+    if sys.argv[1:] == ["--manual"]:
+        print(json.dumps(execute()))
+        sys.exit(0)
     if sys.argv[1:] != ["--settings"]:
         sys.exit(2)
     try:

@@ -548,6 +548,14 @@ function xiSettingPages(parent,btn,version,done,history,restartAction,preheatAct
   show('look');
   return ui;
 }
+function xiWarmSummary(row){
+  if(!Number.isSafeInteger(row?.total)||row.total<=0)return '';
+  const text=['已预热 '+row.completed+'/'+row.total];
+  for(const [key,label] of [['login','需重新登录'],['limited','额度受限'],['cooldown','近期已预热'],['failed','请求失败']]){
+    if(row[key]>0)text.push(label+' '+row[key]);
+  }
+  return text.join(' · ');
+}
 // The scheduler lives outside the page. Only read it when the user visits Tasks.
 function xiWarmPlan(ctx,ui,btn){
   const card=el('section','warm-plan','',ui.pages.tasks);
@@ -555,6 +563,7 @@ function xiWarmPlan(ctx,ui,btn){
   const head=el('div','warm-plan-head','',card);
   el('h4','warm-plan-title','定时预热',head);
   const state=el('span','warm-plan-state','读取中',head);
+  const scope=el('div','warm-plan-info warm-plan-scope','',card);
   const next=el('div','warm-plan-info','',card);
   const last=el('div','warm-plan-hint','',card);
   const times=el('div','warm-plan-times','',card);
@@ -569,7 +578,7 @@ function xiWarmPlan(ctx,ui,btn){
   let plan=null,editing=false,disposed=false,busy=false,seq=0;
   const clock=/^([01]\d|2[0-3]):[0-5]\d$/;
   const results={ready:'已执行',skipped:'无需预热',running:'执行中',error:'执行失败',partial:'部分完成',
-    timeout:'执行超时',unavailable:'预热工具不可用',interrupted:'未确认结果'};
+    timeout:'执行超时',unavailable:'预热工具不可用',interrupted:'未确认结果',busy:'已有预热正在执行'};
   function tell(text,error=false){note.textContent=text;note.dataset.error=String(error)}
   function inputs(){return [...times.querySelectorAll('input')]}
   function controls(){
@@ -612,10 +621,16 @@ function xiWarmPlan(ctx,ui,btn){
     plan=p;editing=false;
     state.dataset.on=String(p.enabled&&!p.needsSync&&p.available);
     state.textContent=p.needsSync?'需重新启用':p.enabled?(p.available?'已开启':'不可用'):'已关闭';
+    const all=p.scope==='all',audit=p.audit;
+    scope.textContent=all?'全部账号 · '+(audit?.total?'本机登录就绪 '+audit.ready+'/'+audit.total:
+      audit?.state==='busy'?'预热进行中':'暂时无法核对登录'):'';
+    scope.hidden=!all;
+    if(all&&audit?.login)scope.textContent+=' · 需重新登录 '+audit.login;
     const fmt=ms=>new Date(ms).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
     next.textContent=p.enabled&&!p.needsSync&&p.available&&p.next?'下次 '+fmt(p.next)+' · 每天':'每天 · 本机时间';
-    last.textContent=p.last?.at?'上次 '+fmt(p.last.at)+' · '+(results[p.last.state]||'未确认结果'):'';
-    hint.textContent='启用后由 Windows 计划任务执行，登录期间关闭 Codex 也有效。错过后 1 小时内只补最近一次。仅预热符合条件的非当前账号，可能消耗少量额度。';
+    last.textContent=p.last?.at?'上次 '+fmt(p.last.at)+' · '+(xiWarmSummary(p.last)||results[p.last.state]||'未确认结果'):'';
+    hint.textContent=(all?'手动和定时预热均包含当前账号与使用中的账号，10 分钟内不重复发送。':'当前工具仅预热空闲的非当前账号。')+
+      '每个账号可能消耗少量额度。启用后由 Windows 在登录期间运行，关闭 Codex 也有效。错过后 1 小时内只补最近一次。';
     render(p.times);
     if(!p.available)tell('未找到兼容的 CC-Warmup 工具，定时预热不可用。',true);
     else if(p.needsSync)tell('计划已失效，请重新启用。',true);
@@ -634,7 +649,7 @@ function xiWarmPlan(ctx,ui,btn){
     if(r?.state==='ready'&&Array.isArray(r.times))show(r);
     else{
       plan=null;state.textContent='暂不可用';state.dataset.on='false';
-      times.replaceChildren();next.textContent=last.textContent=hint.textContent='';
+      times.replaceChildren();scope.textContent=next.textContent=last.textContent=hint.textContent='';
       tell(failure(r)||'暂时无法读取预热计划，请重试。',true);controls();
     }
   }
@@ -663,13 +678,16 @@ function xiWarmPlan(ctx,ui,btn){
 function xiPreheat(ctx,dock,btn){
   let disposed=false,busy=false,reset=null;
   const nodes=[];
-  const labels={idle:'预热',working:'预热中…',ready:'已预热',partial:'部分完成',error:'重试预热'};
-  const set=(state)=>{
+  const labels={idle:'预热',working:'预热中…',ready:'已预热',partial:'部分完成',error:'预热失败',skipped:'已跳过',busy:'进行中'};
+  const set=(state,row)=>{
+    const detail=xiWarmSummary(row);
     for(const node of nodes){
-      node.textContent=labels[state]||labels.idle;
+      node.textContent=detail?row.completed+'/'+row.total:labels[state]||labels.idle;
       node.disabled=state==='working';
       node.setAttribute('aria-busy',String(state==='working'));
-      node.title=state==='working'?'正在准备本地用量和界面缓存':state==='ready'?'本地缓存已准备好':state==='partial'?'部分缓存已准备好，可继续使用':'预热 Codex';
+      node.title=detail||({working:'正在预热账号和本地缓存',ready:'账号预热和本地缓存准备完成',partial:'部分预热未完成',
+        error:'账号预热未完成，请检查本机登录与预热工具',busy:'已有预热正在执行',skipped:'本次无需预热'}[state]||'预热账号和本地缓存，可能消耗少量额度');
+      node.setAttribute('aria-label',detail||'一键预热 Codex');
     }
   };
   async function run(event){
@@ -681,14 +699,17 @@ function xiPreheat(ctx,dock,btn){
       const usage=ctx.get?.('xiningUsagePreheatV1');
       if(typeof usage?.run==='function')tasks.push(usage.run());
       const rows=await Promise.allSettled(tasks);
-      const ok=rows.filter(row=>row.status==='fulfilled'&&['ready','partial'].includes(row.value?.state)).length;
-      set(ok===rows.length?'ready':ok?'partial':'error');
+      const account=rows[1]?.value;
+      const cached=rows.every((r,i)=>i===1||r.value?.state==='ready');
+      const result=account?.state==='ready'?(cached?'ready':'partial'):
+        ['partial','busy','skipped'].includes(account?.state)?account.state:'error';
+      set(result,account);
     }catch{set('error')}
     busy=false;
-    reset=setTimeout(()=>{if(!disposed&&!busy)set('idle')},1800);
+    reset=setTimeout(()=>{if(!disposed&&!busy)set('idle')},5000);
   }
   function button(parent,cls){
-    const node=btn(parent,cls,'预热',run);node.title='预热 Codex';node.setAttribute('aria-label','一键预热 Codex');
+    const node=btn(parent,cls,'预热',run);node.title='预热账号和本地缓存，可能消耗少量额度';node.setAttribute('aria-label','一键预热 Codex');
     node.setAttribute('aria-live','polite');nodes.push(node);return node;
   }
   const quick=button(dock,'preheat-quick');

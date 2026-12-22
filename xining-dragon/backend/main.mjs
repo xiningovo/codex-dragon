@@ -318,6 +318,13 @@ export default function localUsage({dataDir} = {}) {
   function warmup(){
     if(warmupJob)return warmupJob;
     const local=process.env.LOCALAPPDATA||join(homedir(),'AppData','Local');
+    const root=join(local,'XiningWidgets','direct','warmup');
+    if(existsSync(join(root,'CC-Warmup-All.exe'))||
+       (existsSync(join(root,'CC-Warmup.exe'))&&existsSync(new URL('./warm_plan.py',import.meta.url)))){
+      warmupJob=Promise.resolve(warmPlan({action:'warmup'})).finally(()=>{warmupJob=null});
+      return warmupJob;
+    }
+    // Older hosts do not package the scheduler. Preserve their manual button.
     const candidates=[
       join(local,'XiningWidgets','direct','warmup','CC-Warmup.exe'),
       join(homedir(),'Documents','Codex','2026-12-20','gpt','outputs','CC-Warmup.exe')
@@ -341,12 +348,13 @@ export default function localUsage({dataDir} = {}) {
   function warmPlan({action,enabled,times,revision}){
     const helper=fileURLToPath(new URL('./warm_plan.py',import.meta.url));
     if(!existsSync(helper))return {state:'unsupported'};
+    const manual=action==='warmup';
     if(action==='warmPlanSave'&&(typeof enabled!=='boolean'||!Number.isSafeInteger(revision)||revision<0||
         !Array.isArray(times)||times.length<1||times.length>8||new Set(times).size!==times.length||
         !times.every(t=>typeof t==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(t))))return {state:'invalid'};
     return new Promise(resolve=>{
-      const child=spawn(python,['-I','-B',helper,'--settings'],{
-        windowsHide:true,shell:false,timeout:12000,stdio:['pipe','pipe','ignore']});
+      const child=spawn(python,['-I','-B',helper,manual?'--manual':'--settings'],{
+        windowsHide:true,shell:false,timeout:manual?123000:12000,stdio:['pipe','pipe','ignore']});
       const fail=()=>resolve({state:'error'});
       let output='';
       child.on('error',fail);
@@ -356,7 +364,7 @@ export default function localUsage({dataDir} = {}) {
         if(code!==0)return fail();
         try{resolve(JSON.parse(output))}catch{fail()}
       });
-      child.stdin.end(JSON.stringify(action==='warmPlanRead'?{action}:{action,enabled,times,revision}));
+      child.stdin.end(manual?'':JSON.stringify(action==='warmPlanRead'?{action}:{action,enabled,times,revision}));
     });
   }
   async function diagnosticExport({report}={}){
