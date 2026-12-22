@@ -551,7 +551,7 @@ function xiSettingPages(parent,btn,version,done,history,restartAction,preheatAct
 function xiWarmSummary(row){
   if(!Number.isSafeInteger(row?.total)||row.total<=0)return '';
   const text=['已预热 '+row.completed+'/'+row.total];
-  for(const [key,label] of [['login','需重新登录'],['limited','额度受限'],['cooldown','近期已预热'],['failed','请求失败']]){
+  for(const [key,label] of [['login','本地会话不可用'],['limited','额度受限'],['cooldown','近期已预热'],['failed','请求失败']]){
     if(row[key]>0)text.push(label+' '+row[key]);
   }
   return text.join(' · ');
@@ -622,14 +622,14 @@ function xiWarmPlan(ctx,ui,btn){
     state.dataset.on=String(p.enabled&&!p.needsSync&&p.available);
     state.textContent=p.needsSync?'需重新启用':p.enabled?(p.available?'已开启':'不可用'):'已关闭';
     const all=p.scope==='all',audit=p.audit;
-    scope.textContent=all?'全部账号 · '+(audit?.total?'本机登录就绪 '+audit.ready+'/'+audit.total:
-      audit?.state==='busy'?'预热进行中':'暂时无法核对登录'):'';
+    scope.textContent=all?'全部账号 · '+(audit?.total?'本地会话可用 '+audit.ready+'/'+audit.total:
+      audit?.state==='busy'?'预热进行中':'暂时无法核对本地会话'):'';
     scope.hidden=!all;
-    if(all&&audit?.login)scope.textContent+=' · 需重新登录 '+audit.login;
     const fmt=ms=>new Date(ms).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
     next.textContent=p.enabled&&!p.needsSync&&p.available&&p.next?'下次 '+fmt(p.next)+' · 每天':'每天 · 本机时间';
     last.textContent=p.last?.at?'上次 '+fmt(p.last.at)+' · '+(xiWarmSummary(p.last)||results[p.last.state]||'未确认结果'):'';
-    hint.textContent=(all?'手动和定时预热均包含当前账号与使用中的账号，10 分钟内不重复发送。':'当前工具仅预热空闲的非当前账号。')+
+    const why=all&&audit?.login?audit.login+' 个账号缺少可用于预热的本地会话。CC Switch 中的托管授权仍可能有效。':'';
+    hint.textContent=why+(all?'手动和定时预热均包含当前账号与使用中的账号，10 分钟内不重复发送。':'当前工具仅预热空闲的非当前账号。')+
       '每个账号可能消耗少量额度。启用后由 Windows 在登录期间运行，关闭 Codex 也有效。错过后 1 小时内只补最近一次。';
     render(p.times);
     if(!p.available)tell('未找到兼容的 CC-Warmup 工具，定时预热不可用。',true);
