@@ -602,7 +602,7 @@ function xiWarmBoard(ctx,ui,card,btn,refresh){
   const more=btn(past,'warm-more','更早记录',()=>readHistory(cursor));
   const info=el('div','warm-board-info','',board);info.setAttribute('role','status');
   let plan=null,archive=false,working=0,checking=false,exporting=false,alive=false,dead=false,
-    generation=0,cursor=0,timer=0,due=0,queued=0;
+    generation=0,cursor=0,timer=0,due=0,queued=0,recheck=0;
   let rendered=[];
   const rpc=(action,data={},timeout=15000)=>ctx.backend.call('startupUpdate',{action,...data},{timeout});
   const allowed=e=>e?.isTrusted&&alive&&!dead&&!document.hidden&&document.hasFocus?.()!==false;
@@ -628,7 +628,7 @@ function xiWarmBoard(ctx,ui,card,btn,refresh){
     if(value)readHistory();
   }
   function tick(){
-    if(!alive||dead||!plan||board.hidden)return;
+    if(!alive||dead||!plan||board.hidden||document.hidden)return;
     const now=Date.now(),ready=plan.audit?.state==='ready'&&plan.available;
     const next=plan.next&&plan.enabled&&!plan.needsSync?plan.next:0;
     counter.textContent=next?(next>now?'距下次 '+countdown(next-now):'等待执行结果'):plan.needsSync?'计划需重新启用':'定时已关闭';
@@ -650,9 +650,12 @@ function xiWarmBoard(ctx,ui,card,btn,refresh){
     all.title='每个可用账号会发送一条短请求，跳过冷却中的账号';
     check.disabled=checking||!!working;check.textContent=checking?'检查中…':'检查状态';
     if(!checking&&!working&&queued&&now>=queued){queued=0;checkNow(true)}
-    else if(!checking&&!working&&next&&now>=next+3500&&due!==next){due=next;checkNow(true)}
+    else if(!checking&&!working&&!queued&&next&&now>=next+1500&&due!==next){
+      due=next;recheck=0;checkNow(true);
+    }
   }
   function draw(p){
+    const previous=plan;
     plan=p;board.hidden=!p?.stack;clearInterval(timer);timer=0;
     if(board.hidden||dead||!alive)return;
     setTab();
@@ -668,7 +671,14 @@ function xiWarmBoard(ctx,ui,card,btn,refresh){
       button.setAttribute('aria-label','预热账号 '+account.slot);
       rendered.push({account,sub,button});
     }
-    queued=p.audit?.state==='busy'||p.last?.state==='running'?Date.now()+4000:0;
+    // A task may start several seconds late, or after a sleeping PC wakes.
+    // Poll only its status, never issue a second warmup from the countdown.
+    const now=Date.now();
+    if(!p.enabled||p.needsSync||p.revision!==previous?.revision||p.last?.at>=due)due=0;
+    const running=p.audit?.state==='busy'||p.last?.state==='running';
+    if(running)queued=now+3000;
+    else if(due&&now-due<=3600000&&recheck<5)queued=now+[2500,5000,10000,20000,30000][recheck++];
+    else queued=0;
     tick();timer=setInterval(tick,1000);
     if(archive)readHistory();
   }
@@ -679,6 +689,7 @@ function xiWarmBoard(ctx,ui,card,btn,refresh){
     try{p=await refresh()}catch{}
     checking=false;
     if(!alive||dead)return;
+    if(!p&&quiet&&recheck<5){recheck++;queued=Date.now()+5000}
     tick();
     if(!quiet)note(p?.audit?.state==='ready'?'已核对 4 条路由，未发送预热请求。':xiWarmReasons[p?.audit?.state]||'暂时无法检查连接。',p?.audit?.state!=='ready');
   }
@@ -695,6 +706,7 @@ function xiWarmBoard(ctx,ui,card,btn,refresh){
   }
   function record(row){
     const group=el('details','warm-entry','',records),summary=el('summary','','',group);
+    group.dataset.batch=String(row.id);
     const line=el('div','warm-entry-head','',summary),items=row.items;
     const ok=items.filter(r=>r.state==='completed').length;
     const skip=items.filter(r=>r.state==='cooldown').length;
@@ -705,7 +717,8 @@ function xiWarmBoard(ctx,ui,card,btn,refresh){
     const count=el('b','',skip===items.length?'冷却跳过':ok+'/'+items.length+' 成功',line);
     count.dataset.tone=ok===items.length?'ok':ok+skip===items.length?'':'warn';
     const recovered=items.filter(r=>r.state==='completed'&&r.retries>0).length;
-    el('div','warm-entry-body',[row.ms==null?'待确认':(row.imported?'约 ':'')+duration(row.ms),amount,
+    const elapsed=row.ms==null?(items.some(r=>r.state==='pending')?'执行中':'耗时未记录'):(row.imported?'约 ':'')+duration(row.ms);
+    el('div','warm-entry-body',[elapsed,amount,
       recovered?'恢复 '+recovered+' 个':'',skip?'冷却 '+skip+' 个':''].filter(Boolean).join(' · '),summary);
     for(const item of items)el('div','warm-entry-body','账号 '+item.slot+'　'+describe(item)+
       (Number.isFinite(item.tokens)?' · '+item.tokens+' Token':'')+
@@ -713,15 +726,20 @@ function xiWarmBoard(ctx,ui,card,btn,refresh){
   }
   async function readHistory(before=0){
     const id=++generation;
-    if(!before){records.replaceChildren();cursor=0;more.hidden=true}
+    if(!before&&!records.childElementCount)more.hidden=true;
     more.disabled=true;
     let r;
     try{r=await rpc('warmHistory',{before})}catch{}
     if(id!==generation||dead||!alive)return;
     more.disabled=false;
     if(!Array.isArray(r?.rows)){note('历史暂时无法读取，请稍后再试。',true);return}
+    const open=new Set([...records.querySelectorAll('details[open]')].map(n=>n.dataset.batch));
+    if(!before)records.replaceChildren();
     if(!before&&!r.rows.length)el('div','warm-entry-body','近 30 天暂无记录。',records);
-    for(const row of r.rows)record(row);
+    for(const row of r.rows){
+      record(row);
+      if(open.has(String(row.id)))records.lastElementChild.open=true;
+    }
     cursor=r.rows.at(-1)?.id||0;more.hidden=!r.more;
   }
   async function exportRows(e){
@@ -733,7 +751,8 @@ function xiWarmBoard(ctx,ui,card,btn,refresh){
     if(!dead&&alive&&archive)note(r?.state==='ready'?'已导出 '+r.count+' 批记录到 '+r.path:'导出失败，请检查本机保存目录。',r?.state!=='ready');
   }
   function stop(){alive=false;clearInterval(timer);timer=0;generation++}
-  return {draw,checkNow,stop,start(){alive=true;if(plan)draw(plan)},close(){stop();archive=false;note('')},dispose(){dead=true;stop()}};
+  return {draw,checkNow,stop,start(){alive=true;setTab()},
+    close(){stop();archive=false;note('')},dispose(){dead=true;stop()}};
 }
 function xiWarmSummary(row){
   if(row?.stack&&['disconnected','binding','offline','storage','interrupted'].includes(row.state))return xiWarmReasons[row.state];
@@ -741,7 +760,7 @@ function xiWarmSummary(row){
   if(row.stack&&row.state==='skipped'&&row.cooldown===row.total)return '10 分钟冷却中，本次未重复发送';
   const text=['已预热 '+row.completed+'/'+row.total];
   if(row.recovered>0)text.push('重连恢复 '+row.recovered);
-  const reasons=row.stack?[['rejected','服务拒绝'],['transport','已提交，结果未知'],['invalid','回复不完整'],['unsent','连接失败，未发送']]:
+  const reasons=row.stack?[['rejected','服务拒绝'],['transport','已提交，结果未知'],['interrupted','结果未确认'],['invalid','回复不完整'],['unsent','连接失败，未发送']]:
     row.managed&&row.failed>0&&row.failed===row.model+row.rejected+row.transport+row.invalid?
     [['model','模型不可用'],['rejected','服务拒绝'],['transport','连接异常'],['invalid','验证未通过']]:[['failed','请求失败']];
   for(const [key,label] of [['login',row.managed?'托管授权不可用':'本地会话不可用'],['limited','额度受限'],['cooldown',row.managed?'冷却中':'近期已预热'],...reasons]){

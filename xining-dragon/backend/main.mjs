@@ -305,7 +305,7 @@ export default function localUsage({dataDir} = {}) {
   const readSummary = createReader(), readBar = createReader();
   const pluginUpdate=createUpdater(dataDir);
   const launchCheck=createLaunchCheck(dataDir,pluginUpdate);
-  let summary = null, preheatJob = null, warmupJob = null;
+  let summary = null, preheatJob = null, warmupJob = null, warmPlanRead = null;
   function preheat(){
     if(preheatJob)return preheatJob;
     preheatJob=Promise.resolve().then(async()=>{
@@ -442,9 +442,25 @@ export default function localUsage({dataDir} = {}) {
     },
     async startupUpdate(args){
       if(args?.action==='preheat')return preheat();
-      if(args?.action==='warmup')return warmup();
-      if(args?.action==='warmSlot')return args.slot===undefined?{state:'invalid'}:warmup(args.slot);
-      if(['warmPlanRead','warmPlanSave','warmHistory','warmExport'].includes(args?.action))return warmPlan(args);
+      if(args?.action==='warmPlanRead'){
+        // Share only in-flight reads. A new read after a write always sees fresh data.
+        if(!warmPlanRead){
+          const job=Promise.resolve(warmPlan({action:'warmPlanRead'})).finally(()=>{
+            if(warmPlanRead===job)warmPlanRead=null;
+          });
+          warmPlanRead=job;
+        }
+        return warmPlanRead;
+      }
+      if(['warmup','warmSlot','warmPlanSave'].includes(args?.action)){
+        warmPlanRead=null;
+        try{
+          if(args.action==='warmup')return await warmup();
+          if(args.action==='warmSlot')return args.slot===undefined?{state:'invalid'}:await warmup(args.slot);
+          return await warmPlan(args);
+        }finally{warmPlanRead=null}
+      }
+      if(['warmHistory','warmExport'].includes(args?.action))return warmPlan(args);
       if(!existsSync(updater))return {state:'quiet'};
       if(args?.action==='poll'){
         const rows=Object.values(pluginUpdate({action:'status'}));

@@ -251,6 +251,7 @@ def ledger(models=None):
         db.execute("""CREATE TABLE IF NOT EXISTS batches(
             id INTEGER PRIMARY KEY, at INTEGER NOT NULL, origin TEXT NOT NULL,
             ms INTEGER, resumed INTEGER DEFAULT 0, imported INTEGER DEFAULT 0)""")
+        db.execute("CREATE INDEX IF NOT EXISTS batch_time ON batches(at DESC, id DESC)")
         db.execute("""CREATE TABLE IF NOT EXISTS items(
             batch INTEGER REFERENCES batches(id) ON DELETE CASCADE, slot INTEGER, state TEXT,
             ms INTEGER, tokens INTEGER, submitted INTEGER, retries INTEGER DEFAULT 0, reason TEXT,
@@ -259,7 +260,9 @@ def ledger(models=None):
             db.execute("ALTER TABLE items ADD COLUMN reason TEXT")
         with db:
             now = millis()
-            db.execute("DELETE FROM batches WHERE at<?", (now-30*DAY,))
+            cutoff = now-30*DAY
+            if db.execute("SELECT 1 FROM batches WHERE at<? LIMIT 1", (cutoff,)).fetchone():
+                db.execute("DELETE FROM batches WHERE at<?", (cutoff,))
             if models is not None:
                 try:
                     import_previous(db, models, now)
@@ -278,6 +281,17 @@ def cooldowns(db):
     return {i: last.get(i, 0)+600000 for i in ROUTES}
 
 
+def public_item(slot, state, cost, tokens, retries, reason, at):
+    if slot not in ROUTES or state not in ITEM_STATES:
+        return None
+    if state == "pending" and millis() - at > 180000:
+        state = "interrupted"
+    return dict(slot=slot, state=state, ms=cost if type(cost) is int else None,
+                tokens=tokens if type(tokens) is int else None,
+                reason=reason if reason in ("offline", "disconnected", "unsent") else None,
+                retries=retries if type(retries) is int else 0)
+
+
 def entries(db, before=0, limit=None):
     rows = db.execute("""SELECT id,at,origin,ms,resumed,imported FROM batches
                          WHERE (?=0 OR (at,id)<(SELECT at,id FROM batches WHERE id=?))
@@ -289,14 +303,9 @@ def entries(db, before=0, limit=None):
         parts = []
         for slot, state, cost, tokens, retries, reason in db.execute(
                 "SELECT slot,state,ms,tokens,retries,reason FROM items WHERE batch=? ORDER BY slot", (ident,)):
-            if slot not in ROUTES or state not in ITEM_STATES:
-                continue
-            if state == "pending" and millis() - at > 180000:
-                state = "interrupted"
-            parts.append(dict(slot=slot, state=state, ms=cost if type(cost) is int else None,
-                              tokens=tokens if type(tokens) is int else None,
-                              reason=reason if reason in ("offline", "disconnected", "unsent") else None,
-                              retries=retries if type(retries) is int else 0))
+            item = public_item(slot, state, cost, tokens, retries, reason, at)
+            if item:
+                parts.append(item)
         if parts:
             charged = [r["tokens"] for r in parts if r["state"] not in (
                 "cooldown", "offline", "binding", "disconnected", "unsent")]
@@ -331,12 +340,17 @@ def account_rows(db, show_labels):
     names = labels() if show_labels else {}
     ends = cooldowns(db)
     known = {}
-    for entry in entries(db):
-        for item in entry["items"]:
-            if item["state"] != "cooldown":
-                known.setdefault(item["slot"], dict(item, at=entry["at"]))
-        if len(known) == 4:
-            break
+    # Walk the timestamp index newest first and stop at the first real
+    # result for each route, even if the rest have never been used.
+    for slot in ROUTES:
+        row = db.execute("""SELECT i.slot,i.state,i.ms,i.tokens,i.retries,i.reason,b.at
+                            FROM batches b CROSS JOIN items i ON i.batch=b.id
+                            WHERE i.slot=? AND i.state<>'cooldown'
+                            ORDER BY b.at DESC,b.id DESC LIMIT 1""", (slot,)).fetchone()
+        if row and type(row[-1]) is int:
+            item = public_item(*row)
+            if item:
+                known[slot] = dict(item, at=row[-1])
     return [dict(slot=i, label=names.get(i, ""), until=ends[i] if ends[i] > millis() else 0,
                  last=known.get(i)) for i in ROUTES]
 
@@ -433,12 +447,14 @@ def inspect_stack():
 def stack_audit():
     state, models = "ready", None
     try:
+        # A slow GET must not prevent a manual or scheduled submit.
+        _, models, _ = inspect_stack()
         with locked("managed.lock"):
-            _, models, _ = inspect_stack()
+            pass
     except PlanError as exc:
         state = str(exc)
     with ledger(models) as db:
-        accounts = account_rows(db, state == "ready")
+        accounts = account_rows(db, models is not None)
     return dict(dict.fromkeys(COUNTERS, 0), state=state, stack=True, managed=True, sent=0,
                 total=4, ready=4 if state == "ready" else 0, accounts=accounts)
 
@@ -456,7 +472,7 @@ def finish_batch(db, at, started, origin, resumed, items, ident, results):
                         for i, r in items.items()])
     counts = dict.fromkeys(COUNTERS, 0)
     counts.update(total=len(items), managed=True, stack=True, sent=len(results), overlap=False, model=0)
-    for label in ("completed", "cooldown", "limited", "rejected", "invalid", "transport", "unsent"):
+    for label in ("completed", "cooldown", "limited", "rejected", "invalid", "transport", "unsent", "interrupted"):
         counts[label] = sum(r["state"] == label for r in items.values())
     counts["failed"] = len(items)-counts["completed"]-counts["limited"]-counts["cooldown"]
     counts["recovered"] = sum(r["state"] == "completed" and r["retries"] > 0 for r in items.values())
@@ -474,7 +490,7 @@ def finish_batch(db, at, started, origin, resumed, items, ident, results):
 
 def stack_batch(db, slots, origin, resumed):
     import threading
-    from concurrent.futures import ThreadPoolExecutor
+    from concurrent.futures import ThreadPoolExecutor, as_completed
     at, started = millis(), time.perf_counter_ns()
     ends = cooldowns(db)
     items = {i: dict(state="cooldown" if ends[i] > at else "unsent", retries=0) for i in slots}
@@ -505,7 +521,10 @@ def stack_batch(db, slots, origin, resumed):
                     port, models, _ = routes
                     jobs = {i: pool.submit(stack_connect, port) for i in waiting}
                     for i, job in jobs.items():
-                        conn = job.result()
+                        try:
+                            conn = job.result()
+                        except Exception:
+                            conn = None  # no POST was attempted on this socket
                         if conn:
                             conns[i] = conn
                         else:
@@ -521,16 +540,27 @@ def stack_batch(db, slots, origin, resumed):
                     with db:
                         ident = db.execute("INSERT INTO batches(at,origin,resumed) VALUES(?,?,?)",
                                            (at, origin, resumed)).lastrowid
-                        for i in conns:
-                            items[i].update(submitted=submitted, state="pending")
-                            db.execute("INSERT INTO items(batch,slot,state,submitted,retries) VALUES(?,?,'pending',?,?)",
-                                       (ident, i, submitted, items[i]["retries"]))
+                        for i, item in items.items():
+                            if i in conns:
+                                item.update(submitted=submitted, state="pending")
+                            db.execute("INSERT INTO items(batch,slot,state,submitted,retries,reason) VALUES(?,?,?,?,?,?)",
+                                       (ident, i, item["state"], item.get("submitted"), item["retries"], item.get("reason")))
                     replace(HOME/"cc-stack-v1/last-submit-ms", str(submitted).encode("ascii"))
                     gate = threading.Barrier(len(conns))
-                    jobs = {i: pool.submit(stack_post, conn, models[i-1], gate) for i, conn in conns.items()}
-                    for i, job in jobs.items():
-                        a, b, state, tokens = results[i] = job.result()
-                        items[i].update(state=state, ms=(b-a)//1000000, tokens=tokens)
+                    jobs = {pool.submit(stack_post, conn, models[i-1], gate): i for i, conn in conns.items()}
+                    for job in as_completed(jobs):
+                        i = jobs[job]
+                        try:
+                            a, b, state, tokens = job.result()
+                            results[i] = a, b, state, tokens
+                            items[i].update(state=state, ms=(b-a)//1000000, tokens=tokens)
+                        except Exception:
+                            # A sent request might have reached the service.
+                            # Keep its reservation and continue with the others.
+                            items[i].update(state="interrupted", ms=None, tokens=None)
+                        with db:
+                            db.execute("UPDATE items SET state=?,ms=?,tokens=? WHERE batch=? AND slot=?",
+                                       (items[i]["state"], items[i]["ms"], items[i]["tokens"], ident, i))
                     missing = [i for i in conns if items[i]["state"] == "completed" and items[i]["tokens"] is None]
                     if missing:
                         try:
@@ -632,14 +662,19 @@ def write(p):
 
 
 @contextmanager
-def locked(filename="schedule.lock"):
+def locked(filename="schedule.lock", wait=0):
     HOME.mkdir(parents=True, exist_ok=True)
     with (HOME / filename).open("a+b") as f:
         f.seek(0)
-        try:
-            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
-        except OSError as exc:
-            raise PlanError("busy") from exc
+        deadline = time.monotonic() + wait
+        while True:
+            try:
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                break
+            except OSError as exc:
+                if time.monotonic() >= deadline:
+                    raise PlanError("busy") from exc
+                time.sleep(.05)
         yield
 
 
@@ -779,7 +814,7 @@ def settings(req):
         except Exception:
             write(old)
             raise
-        return view(p, now, scheduler)
+    return view(p, now, scheduler)
 
 
 def summary(raw, offline):
@@ -886,7 +921,7 @@ def execute(offline=False, origin="manual", resumed=False):
 
 
 def run(now, dispatch=None):
-    with locked():
+    with locked(wait=5):
         p = read()
         if not p["enabled"]:
             return "disabled"
@@ -898,10 +933,13 @@ def run(now, dispatch=None):
         p["seen"][key] = int(now)
         p["last"] = {"at": int(now * 1000), "state": "running"}
         write(p)
-    result = dispatch() if dispatch else execute(origin="scheduled", resumed=now-due >= 60)
+    try:
+        result = dispatch() if dispatch else execute(origin="scheduled", resumed=now-due >= 60)
+    except Exception:
+        result = {"state": "interrupted"}
     if isinstance(result, str):
         result = {"state": result}
-    with locked():
+    with locked(wait=5):
         latest = read()
         if latest["last"] == p["last"]:
             latest["last"].update(result)
