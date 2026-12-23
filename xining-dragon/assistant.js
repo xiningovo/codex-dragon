@@ -585,7 +585,11 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
    warmResult(row){
      const age=Date.now()-row?.finishedAt;
      if(!Number.isSafeInteger(row?.finishedAt)||age<0||age>86400000||row.state==='running')return;
-     const text=xiWarmSummary(row)||xiWarmReasons[row.state]||'结果未确认，请查看预热历史';
+     const issues=Array.isArray(row.issues)?row.issues.filter(pair=>Array.isArray(pair)&&
+       [1,2,3,4].includes(pair[0])&&Object.hasOwn(xiWarmReasons,pair[1])):[];
+     const text=issues.length&&row.total?'已预热 '+row.completed+'/'+row.total+'\n'+
+       issues.map(([slot,key])=>'账号 '+slot+' · '+xiWarmReasons[key]).join('\n'):
+       xiWarmSummary(row)||xiWarmReasons[row.state]||'结果未确认，请查看预热历史';
      const title=(row.smart?'智能定时预热':'定时预热')+(row.state==='ready'?'完成':row.state==='skipped'?'检查完成':'有异常');
      enqueue('warmResult',title,text,null,String(row.finishedAt));
    },

@@ -143,7 +143,7 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
   history.setAttribute('aria-label','打开预热历史');
   const toggle=new Map(),cells=new Map();
   let disposed=false,reading=false,writing=false,watching=false,revision='',probeAt=0,
-      tickAt=0,health='',clearTimer=0,refreshAgain=false,compact=false,reported='';
+      tickAt=0,health='',clearTimer=0,refreshAgain=false,compact=false,reported='',disconnected=0;
   const rpc=(action,timeout=15000)=>ctx.backend.call('startupUpdate',{action},{timeout});
   const set=(node,text)=>{if(node.textContent!==text)node.textContent=text};
   const title=a=>a.current?'主账号 · '+String(a.slot).padStart(2,'0'):'账号'+['一','二','三','四'][a.slot-1];
@@ -276,6 +276,9 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
       if(p.last?.finishedAt)assist.warmResult(p.last);
       if(manual)note(health==='ready'?'4 条路由就绪 · 已重读本机额度快照':xiWarmReasons[health]||'连接异常，请检查 CC Switch',health!=='ready');
       if(health==='busy'||p.last?.state==='running'){revision='';probeAt=Date.now()+3000}
+      else if(health==='disconnected'){
+        revision='';probeAt=Date.now()+[5000,15000,60000][Math.min(disconnected++,2)];
+      }else disconnected=0;
     }catch{
       if(!disposed){health='error';revision='';probeAt=Date.now()+15000;if(manual)note('检查失败，请稍后重试。',true)}
     }finally{

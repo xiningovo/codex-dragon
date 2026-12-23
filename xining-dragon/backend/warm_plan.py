@@ -540,6 +540,8 @@ def finish_batch(db, at, started, origin, resumed, items, ident, results, smart=
         counts[label] = sum(r["state"] == label for r in items.values())
     skipped = sum(counts[k] for k in ("cooldown", "active", "exhausted", "unknown"))
     counts["failed"] = len(items)-counts["completed"]-counts["limited"]-skipped
+    counts["issues"] = [[i, r["state"]] for i,r in items.items() if
+                        r["state"] not in ("completed","active","cooldown","unknown","exhausted")]
     counts["recovered"] = sum(r["state"] == "completed" and r["retries"] > 0 for r in items.values())
     if len(results) > 1:
         starts = [r[0] for r in results.values()]
@@ -1018,6 +1020,30 @@ def execute(offline=False, origin="manual", resumed=False, smart=False):
         return {"state": "error"}
 
 
+def wait_for_reset(plan, due):
+    # The Windows clock fires at :00. Real 5-hour quotas can turn over a
+    # few seconds later. Align the whole group before any socket is opened.
+    with ledger() as db:
+        readings = windows(db)
+    start = int(due*1000)
+    end = max((r["reset"] for r in readings.values()
+               if start-2000 <= r["reset"] <= start+60000), default=0)
+    if not end:
+        return True
+    deadline = end+3000
+    pause = deadline-millis()
+    if pause <= 0:
+        return True
+    if pause > 65000:
+        return False
+    time.sleep(pause/1000)
+    with locked(wait=5):
+        current = read()
+        return (current["enabled"] and current["revision"] == plan["revision"]
+                and current["last"] == plan["last"] and stack_selected()
+                and deadline <= millis() <= start+3600000)
+
+
 def run(now, dispatch=None):
     with locked(wait=5):
         p = read()
@@ -1032,7 +1058,12 @@ def run(now, dispatch=None):
         p["last"] = {"at": int(now * 1000), "state": "running"}
         write(p)
     try:
-        result = dispatch() if dispatch else execute(origin="scheduled", resumed=now-due >= 60,smart=p.get("smart") is True)
+        if dispatch:
+            result = dispatch()
+        elif stack_selected() and not wait_for_reset(p, due):
+            result = {"state":"cancelled", "sent":0}
+        else:
+            result = execute(origin="scheduled", resumed=now-due >= 60,smart=p.get("smart") is True)
     except Exception:
         result = {"state": "interrupted"}
     if isinstance(result, str):

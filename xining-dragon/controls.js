@@ -585,6 +585,7 @@ function xiSettingPages(parent,btn,version,done,history,restartAction,preheatAct
   return ui;
 }
 const xiWarmReasons={
+  cancelled:'等待重置期间计划或时间发生变化，未发送',
   active:'周期已激活',exhausted:'额度已用完',unknown:'缺少额度快照',
   completed:'成功',limited:'额度受限',rejected:'服务拒绝',invalid:'回复不完整',transport:'已提交，结果未知',
   disconnected:'未连接 CC Switch',binding:'绑定已变更',offline:'网络离线',unsent:'连接失败，未发送',
@@ -811,7 +812,7 @@ function xiWarmPlan(ctx,ui,btn){
   let plan=null,editing=false,disposed=false,busy=false,seq=0;
   const clock=/^([01]\d|2[0-3]):[0-5]\d$/;
   const results={ready:'已执行',skipped:'无需预热',running:'执行中',error:'执行失败',partial:'部分完成',
-    timeout:'执行超时',unavailable:'预热工具不可用',interrupted:'未确认结果',busy:'已有预热正在执行',disconnected:'未连接到 CC Switch',binding:'预热路由已变更'};
+    timeout:'执行超时',unavailable:'预热工具不可用',interrupted:'未确认结果',busy:'已有预热正在执行',disconnected:'未连接到 CC Switch',binding:'预热路由已变更',cancelled:'计划变更，已取消'};
   function tell(text,error=false){note.textContent=text;note.dataset.error=String(error)}
   function inputs(){return [...times.querySelectorAll('input')]}
   function controls(){
