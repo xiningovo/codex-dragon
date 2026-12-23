@@ -109,6 +109,37 @@ const xiControlsCss=`
 .warm-plan-footer .warm-plan-apply:hover{background:#5e3e9f}
 .warm-plan-note:not(:empty){margin-top:6px;color:#346856}
 .warm-plan-note[data-error=true]{color:#a83b50}
+.warm-board{margin:9px 0 11px;border-radius:12px;background:#ffffffed;border:1px solid #e4dbf5;padding:8px 9px;color:#473960;min-width:0}
+.warm-board [hidden]{display:none!important}
+.warm-board-top,.warm-board-nav,.warm-board-foot,.warm-entry-head{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.warm-board-top,.warm-board-foot{justify-content:space-between}
+.warm-board-nav{border-radius:9px;background:#f2ecfc;padding:3px;gap:1px}
+.warm-board button{border-radius:7px;font-size:11.5px;font-weight:600;padding:5px 7px;color:#71519d;text-align:center;white-space:nowrap}
+.warm-board button:hover:not(:disabled){color:#553591;background:#eee6ff}
+.warm-board button:disabled{opacity:.58;cursor:default}
+.warm-board-nav button[aria-pressed=true]{background:white;box-shadow:0 1px 3px #39235724;color:#6438a2}
+.warm-board-top .warm-check{padding-inline:3px}
+.warm-board .warm-all{background:var(--accent);color:#fff;padding-inline:11px}
+.warm-board .warm-all:hover:not(:disabled){background:#583b9e;color:white}
+.warm-account{display:grid;grid-template-columns:21px minmax(0,1fr) auto;gap:7px;align-items:center;border-bottom:1px solid #f1edf7;padding:6px 0}
+.warm-number{height:21px;line-height:21px;font-size:11px;border-radius:7px;color:#734fb0;background:#f2ecff;text-align:center;font-weight:700}
+.warm-account strong,.warm-result{font-size:12px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.45}
+.warm-result,.warm-board-foot,.warm-board-info,.warm-entry-body{font-size:11px;color:#736487}
+.warm-result[data-tone=ok],.warm-entry-head b[data-tone=ok]{color:#25745b}
+.warm-result[data-tone=warn],.warm-entry-head b[data-tone=warn],.warm-board-info[data-error=true]{color:#a24456}
+.warm-board .warm-one{background:#f4effd;min-width:45px}
+.warm-board-foot{padding-top:7px}
+.warm-board-info:not(:empty){padding-top:6px;line-height:1.5;overflow-wrap:anywhere;user-select:text}
+.warm-entry{padding:7px 1px;border-top:1px solid #eee8f7;font-size:11.5px}
+.warm-entry summary{cursor:pointer;list-style:none}
+.warm-entry-head{justify-content:space-between}
+.warm-entry-head:after{content:"›";font-size:15px;color:#8466b0;line-height:1}
+.warm-entry[open] .warm-entry-head:after{transform:rotate(90deg)}
+.warm-entry-body{padding:3px 0 0;line-height:1.6;overflow-wrap:anywhere}
+.warm-board .warm-export,.warm-board .warm-more{background:#f3edfe}
+.warm-board .warm-more{width:100%;margin-top:5px}
+@container settings-body (max-width:315px){.warm-board{padding:7px}.warm-account{gap:4px}.warm-board button{font-size:11px;padding:5px}
+.warm-board-nav{gap:0}.warm-plan{padding-inline:8px}}
 @container settings-body (max-width:245px){.warm-plan{padding:9px}.warm-plan-footer button{padding-inline:8px}}
 .update-heading{margin:4px 0 12px}
 .update-heading h4{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
@@ -548,11 +579,170 @@ function xiSettingPages(parent,btn,version,done,history,restartAction,preheatAct
   show('look');
   return ui;
 }
+const xiWarmReasons={
+  completed:'成功',limited:'额度受限',rejected:'服务拒绝',invalid:'回复不完整',transport:'已提交，结果未知',
+  disconnected:'未连接 CC Switch',binding:'绑定已变更',offline:'网络离线',unsent:'连接失败，未发送',
+  pending:'预热中',interrupted:'结果未确认',cooldown:'冷却跳过',busy:'预热进行中',storage:'无法安全保存预热记录'
+};
+function xiWarmBoard(ctx,ui,card,btn,refresh){
+  const board=el('div','warm-board','',card);
+  board.hidden=true;
+  const top=el('div','warm-board-top','',board),nav=el('div','warm-board-nav','',top);
+  const status=btn(nav,'warm-status','账号状态',()=>switchView(false));
+  const history=btn(nav,'warm-history','预热历史',()=>switchView(true));
+  const check=btn(top,'warm-check','检查状态',()=>checkNow());
+  check.title='只核对本机路由和连接，不发送预热请求';
+  const live=el('div','warm-live','',board),list=el('div','warm-account-list','',live);
+  const foot=el('div','warm-board-foot','',live),counter=el('span','warm-countdown','',foot);
+  const all=btn(foot,'warm-all','全部预热',e=>send(e));
+  const past=el('div','warm-past','',board),tools=el('div','warm-board-foot','',past);
+  el('span','','近 30 天 · 本机',tools);
+  const exportBtn=btn(tools,'warm-export','导出脱敏记录',e=>exportRows(e));
+  const records=el('div','warm-entries','',past);
+  const more=btn(past,'warm-more','更早记录',()=>readHistory(cursor));
+  const info=el('div','warm-board-info','',board);info.setAttribute('role','status');
+  let plan=null,archive=false,working=0,checking=false,exporting=false,alive=false,dead=false,
+    generation=0,cursor=0,timer=0,due=0,queued=0;
+  let rendered=[];
+  const rpc=(action,data={},timeout=15000)=>ctx.backend.call('startupUpdate',{action,...data},{timeout});
+  const allowed=e=>e?.isTrusted&&alive&&!dead&&!document.hidden&&document.hasFocus?.()!==false;
+  const stamp=ms=>new Date(ms).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+  const duration=ms=>Number.isFinite(ms)?(ms<1000?ms+' ms':(ms/1000).toFixed(1)+' 秒'):'';
+  const countdown=ms=>{
+    const t=Math.max(0,Math.ceil(ms/1000));
+    return [Math.floor(t/3600),Math.floor(t/60)%60,t%60].map(v=>String(v).padStart(2,'0')).join(':');
+  };
+  function note(text,error=false){info.textContent=text;info.dataset.error=String(error)}
+  function describe(item){
+    if(!item)return '尚无预热记录';
+    const retried=item.retries>0?(item.state==='completed'?'重连恢复':'重连 '+item.retries+' 次'):'';
+    return [xiWarmReasons[item.state]||'未确认',duration(item.ms),retried].filter(Boolean).join(' · ');
+  }
+  function setTab(){
+    status.setAttribute('aria-pressed',String(!archive));history.setAttribute('aria-pressed',String(archive));
+    live.hidden=archive;past.hidden=!archive;check.hidden=archive;
+  }
+  function switchView(value){
+    if(value===archive)return;
+    archive=value;generation++;setTab();note('');
+    if(value)readHistory();
+  }
+  function tick(){
+    if(!alive||dead||!plan||board.hidden)return;
+    const now=Date.now(),ready=plan.audit?.state==='ready'&&plan.available;
+    const next=plan.next&&plan.enabled&&!plan.needsSync?plan.next:0;
+    counter.textContent=next?(next>now?'距下次 '+countdown(next-now):'等待执行结果'):plan.needsSync?'计划需重新启用':'定时已关闭';
+    let eligible=0;
+    for(const {account,button,sub} of rendered){
+      const cooling=account.until>now,active=working===-1||working===account.slot;
+      if(!cooling)eligible++;
+      const item=account.last;
+      button.disabled=!!working||checking||!ready||cooling;
+      button.textContent=cooling?countdown(account.until-now).slice(3):active?'执行中':'预热';
+      button.title=cooling?'冷却剩余 '+countdown(account.until-now):'仅预热账号 '+account.slot+'，可能消耗少量额度';
+      const time=item&&new Date(item.at).toDateString()===new Date(now).toDateString()?stamp(item.at).slice(-5):item?stamp(item.at):'';
+      const text=active&&!cooling?'正在预热…':item?time+' · '+describe(item):'尚无预热记录';
+      if(sub.textContent!==text){sub.textContent=text;sub.title=item?stamp(item.at)+' · '+describe(item):text}
+      sub.dataset.tone=active||!item?'':item.state==='completed'?'ok':'warn';
+    }
+    all.disabled=!!working||checking||!ready||!eligible;
+    all.textContent=working===-1?'预热中…':!eligible&&rendered.length?'全部冷却中':eligible>0&&eligible<4?'预热其余 '+eligible+' 个':'全部预热';
+    all.title='每个可用账号会发送一条短请求，跳过冷却中的账号';
+    check.disabled=checking||!!working;check.textContent=checking?'检查中…':'检查状态';
+    if(!checking&&!working&&queued&&now>=queued){queued=0;checkNow(true)}
+    else if(!checking&&!working&&next&&now>=next+3500&&due!==next){due=next;checkNow(true)}
+  }
+  function draw(p){
+    plan=p;board.hidden=!p?.stack;clearInterval(timer);timer=0;
+    if(board.hidden||dead||!alive)return;
+    setTab();
+    list.replaceChildren();rendered=[];
+    for(const account of p.audit?.accounts||[]){
+      const row=el('div','warm-account','',list);
+      el('span','warm-number',String(account.slot).padStart(2,'0'),row);
+      const column=el('div','','',row);
+      const label=el('strong','',account.label||'账号 '+account.slot,column);
+      label.title=label.textContent;
+      const sub=el('span','warm-result','',column);
+      const button=btn(row,'warm-one','预热',e=>send(e,account.slot));
+      button.setAttribute('aria-label','预热账号 '+account.slot);
+      rendered.push({account,sub,button});
+    }
+    queued=p.audit?.state==='busy'||p.last?.state==='running'?Date.now()+4000:0;
+    tick();timer=setInterval(tick,1000);
+    if(archive)readHistory();
+  }
+  async function checkNow(quiet=false){
+    if(checking||working||!alive||dead)return;
+    checking=true;tick();
+    let p;
+    try{p=await refresh()}catch{}
+    checking=false;
+    if(!alive||dead)return;
+    tick();
+    if(!quiet)note(p?.audit?.state==='ready'?'已核对 4 条路由，未发送预热请求。':xiWarmReasons[p?.audit?.state]||'暂时无法检查连接。',p?.audit?.state!=='ready');
+  }
+  async function send(e,slot){
+    if(!allowed(e)||working||checking)return;
+    working=slot||-1;tick();note('正在检查网络和 CC Switch…');
+    let result;
+    try{result=await rpc(slot?'warmSlot':'warmup',slot?{slot}:{},125000)}catch{}
+    working=0;
+    if(!alive||dead)return;
+    const message=xiWarmSummary(result)||xiWarmReasons[result?.state]||'结果未确认，请查看历史，未自动重发。';
+    note(message,result?.state!=='ready'&&result?.state!=='skipped');
+    await checkNow(true);
+  }
+  function record(row){
+    const group=el('details','warm-entry','',records),summary=el('summary','','',group);
+    const line=el('div','warm-entry-head','',summary),items=row.items;
+    const ok=items.filter(r=>r.state==='completed').length;
+    const skip=items.filter(r=>r.state==='cooldown').length;
+    const known=items.every(r=>Number.isFinite(r.tokens)||['cooldown','offline','binding','disconnected','unsent'].includes(r.state));
+    const amount=known?items.reduce((n,r)=>n+(r.tokens||0),0).toLocaleString()+' Token':'Token 未知';
+    el('b','',row.origin==='scheduled'?(row.resumed?'定时补跑':'定时'):'手动',line);
+    el('span','',stamp(row.at),line);
+    const count=el('b','',skip===items.length?'冷却跳过':ok+'/'+items.length+' 成功',line);
+    count.dataset.tone=ok===items.length?'ok':ok+skip===items.length?'':'warn';
+    const recovered=items.filter(r=>r.state==='completed'&&r.retries>0).length;
+    el('div','warm-entry-body',[row.ms==null?'待确认':(row.imported?'约 ':'')+duration(row.ms),amount,
+      recovered?'恢复 '+recovered+' 个':'',skip?'冷却 '+skip+' 个':''].filter(Boolean).join(' · '),summary);
+    for(const item of items)el('div','warm-entry-body','账号 '+item.slot+'　'+describe(item)+
+      (Number.isFinite(item.tokens)?' · '+item.tokens+' Token':'')+
+      (item.retries&&item.reason?'（'+({unsent:'本机连接失败',offline:'网络离线',disconnected:'CC Switch 断开'}[item.reason]||'重连')+'）':''),group);
+  }
+  async function readHistory(before=0){
+    const id=++generation;
+    if(!before){records.replaceChildren();cursor=0;more.hidden=true}
+    more.disabled=true;
+    let r;
+    try{r=await rpc('warmHistory',{before})}catch{}
+    if(id!==generation||dead||!alive)return;
+    more.disabled=false;
+    if(!Array.isArray(r?.rows)){note('历史暂时无法读取，请稍后再试。',true);return}
+    if(!before&&!r.rows.length)el('div','warm-entry-body','近 30 天暂无记录。',records);
+    for(const row of r.rows)record(row);
+    cursor=r.rows.at(-1)?.id||0;more.hidden=!r.more;
+  }
+  async function exportRows(e){
+    if(!allowed(e)||exporting)return;
+    exporting=exportBtn.disabled=true;
+    let r;
+    try{r=await rpc('warmExport')}catch{}
+    exporting=exportBtn.disabled=false;
+    if(!dead&&alive&&archive)note(r?.state==='ready'?'已导出 '+r.count+' 批记录到 '+r.path:'导出失败，请检查本机保存目录。',r?.state!=='ready');
+  }
+  function stop(){alive=false;clearInterval(timer);timer=0;generation++}
+  return {draw,checkNow,stop,start(){alive=true;if(plan)draw(plan)},close(){stop();archive=false;note('')},dispose(){dead=true;stop()}};
+}
 function xiWarmSummary(row){
+  if(row?.stack&&['disconnected','binding','offline','storage','interrupted'].includes(row.state))return xiWarmReasons[row.state];
   if(!Number.isSafeInteger(row?.total)||row.total<=0)return '';
   if(row.stack&&row.state==='skipped'&&row.cooldown===row.total)return '10 分钟冷却中，本次未重复发送';
   const text=['已预热 '+row.completed+'/'+row.total];
-  const reasons=row.managed&&row.failed>0&&row.failed===row.model+row.rejected+row.transport+row.invalid?
+  if(row.recovered>0)text.push('重连恢复 '+row.recovered);
+  const reasons=row.stack?[['rejected','服务拒绝'],['transport','已提交，结果未知'],['invalid','回复不完整'],['unsent','连接失败，未发送']]:
+    row.managed&&row.failed>0&&row.failed===row.model+row.rejected+row.transport+row.invalid?
     [['model','模型不可用'],['rejected','服务拒绝'],['transport','连接异常'],['invalid','验证未通过']]:[['failed','请求失败']];
   for(const [key,label] of [['login',row.managed?'托管授权不可用':'本地会话不可用'],['limited','额度受限'],['cooldown',row.managed?'冷却中':'近期已预热'],...reasons]){
     if(row[key]>0)text.push(label+' '+row[key]);
@@ -569,6 +759,7 @@ function xiWarmPlan(ctx,ui,btn){
   const scope=el('div','warm-plan-info warm-plan-scope','',card);
   const next=el('div','warm-plan-info','',card);
   const last=el('div','warm-plan-hint','',card);
+  const board=xiWarmBoard(ctx,ui,card,btn,()=>load(true));
   const times=el('div','warm-plan-times','',card);
   const hint=el('div','warm-plan-hint','',card);
   const footer=el('div','warm-plan-footer','',card);
@@ -620,22 +811,26 @@ function xiWarmPlan(ctx,ui,btn){
     });
     inputs()[focus]?.focus({preventScroll:true});
   }
-  function show(p){
-    plan=p;editing=false;
+  function show(p,preserve=false){
+    plan=p;if(!preserve)editing=false;
     state.dataset.on=String(p.enabled&&!p.needsSync&&p.available);
     state.textContent=p.needsSync?'需重新启用':p.enabled?(p.available?'已开启':'不可用'):'已关闭';
     const all=p.scope==='all',audit=p.audit;
-    scope.textContent=all?'全部账号 · '+(audit?.total?(p.stack?'CC Switch 聚合路由 ':p.managed?'CC Switch 托管绑定 ':'本地会话可用 ')+audit.ready+'/'+audit.total:
+    scope.textContent=all?'全部账号 · '+(audit?.total&&(!p.stack||audit.ready)?(p.stack?'CC Switch 聚合路由 ':p.managed?'CC Switch 托管绑定 ':'本地会话可用 ')+audit.ready+'/'+audit.total:
       audit?.state==='busy'?'预热进行中':audit?.state==='binding'?'预热路由已变更':p.stack?'未连接到 CC Switch 聚合路由':p.managed?'未连接到 CC Switch 适配版':'暂时无法核对本地会话'):'';
     scope.hidden=!all;
     const fmt=ms=>new Date(ms).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
     next.textContent=p.enabled&&!p.needsSync&&p.available&&p.next?'下次 '+fmt(p.next)+' · 每天':'每天 · 本机时间';
     last.textContent=p.last?.at?'上次 '+fmt(p.last.at)+' · '+(xiWarmSummary(p.last)||results[p.last.state]||'未确认结果'):'';
-    const why=p.stack?'请保持原版 CC Switch 在后台运行。路由就绪数不代表预热成功数。':
+    const why=p.stack?(audit?.state==='disconnected'?'请启动原版 CC Switch，确认聚合已开启，再点「检查状态」。':
+      audit?.state==='binding'?'账号或路由与原绑定不一致，请先核对，已暂停提交。':
+      audit?.state==='storage'?'无法读取冷却记录，为避免重复已暂停提交。':'请保持原版 CC Switch 在后台运行。仅在发送前自动重连，结果不明时不重发。'):
       p.managed?'预热由 CC Switch 适配版执行，请保持它在后台运行。':
       all&&audit?.login?audit.login+' 个账号缺少可用于预热的本地会话。CC Switch 中的托管授权仍可能有效。':'';
-    hint.textContent=why+(all?'手动和定时预热均包含当前账号与使用中的账号，10 分钟内不重复发送。':'当前工具仅预热空闲的非当前账号。')+
+    hint.textContent=why+(p.stack?'每个账号独立冷却 10 分钟。':all?'手动和定时预热均包含当前账号与使用中的账号，10 分钟内不重复发送。':'当前工具仅预热空闲的非当前账号。')+
       '每个账号可能消耗少量额度。启用后由 Windows 在登录期间运行，关闭 Codex 也有效。错过后 1 小时内只补最近一次。';
+    board.draw(p);
+    if(preserve){controls();return}
     render(p.times);
     if(!p.available)tell('未找到兼容的 CC-Warmup 工具，定时预热不可用。',true);
     else if(p.needsSync)tell('计划已失效，请重新启用。',true);
@@ -645,14 +840,21 @@ function xiWarmPlan(ctx,ui,btn){
   const request=(action,data={})=>ctx.backend.call('startupUpdate',{action,...data},{timeout:15000});
   const failure=r=>({conflict:'已有同名任务，未覆盖。',busy:'预热计划正在更新，请稍后重试。',stale:'计划已变更，请重新打开任务页。',
     unavailable:'预热工具缺失或版本不匹配。',unsupported:'请更新小白龙直启版后再设置。',invalid:'请填写有效且不重复的时间。'}[r?.state]);
-  async function load(){
-    if(disposed||busy||editing)return;
+  async function load(refresh=false){
+    if(!refresh)board.start();
+    if(disposed||busy)return;
     const n=++seq;
     let r;
     try{r=await request('warmPlanRead')}catch{}
-    if(disposed||n!==seq||editing)return;
-    if(r?.state==='ready'&&Array.isArray(r.times))show(r);
+    if(disposed||n!==seq)return;
+    if(r?.state==='ready'&&Array.isArray(r.times)){
+      if(editing&&r.revision!==plan.revision){board.draw(r);tell(failure({state:'stale'}),true)}
+      else show(r,editing);
+      return r;
+    }
+    else if(editing||refresh)tell(failure(r)||'检查失败，请稍后重试。',true);
     else{
+      board.draw(null);
       plan=null;state.textContent='暂不可用';state.dataset.on='false';
       times.replaceChildren();scope.textContent=next.textContent=last.textContent=hint.textContent='';
       tell(failure(r)||'暂时无法读取预热计划，请重试。',true);controls();
@@ -678,7 +880,8 @@ function xiWarmPlan(ctx,ui,btn){
     }
   }
   controls();retry.hidden=true;
-  return {load,close(){if(!busy){editing=false;seq++}},dispose(){disposed=true;seq++}};
+  return {load,pause:board.stop,updated:()=>board.checkNow(true),
+    close(){board.close();if(!busy){editing=false;seq++}},dispose(){board.dispose();disposed=true;seq++}};
 }
 function xiPreheat(ctx,dock,btn){
   let disposed=false,busy=false,reset=null;
@@ -687,7 +890,7 @@ function xiPreheat(ctx,dock,btn){
   const set=(state,row)=>{
     const detail=xiWarmSummary(row);
     for(const node of nodes){
-      node.textContent=detail&&state!=='skipped'?row.completed+'/'+row.total:labels[state]||labels.idle;
+      node.textContent=detail&&Number.isInteger(row.completed)&&!['skipped','disconnected','binding'].includes(state)?row.completed+'/'+row.total:labels[state]||labels.idle;
       node.disabled=state==='working';
       node.setAttribute('aria-busy',String(state==='working'));
       node.title=detail||({working:'正在预热账号和本地缓存',ready:'账号预热和本地缓存准备完成',partial:'部分预热未完成',
@@ -711,6 +914,7 @@ function xiPreheat(ctx,dock,btn){
       set(result,account);
     }catch{set('error')}
     busy=false;
+    if(!disposed)onComplete?.();
     reset=setTimeout(()=>{if(!disposed&&!busy)set('idle')},5000);
   }
   function button(parent,cls){
@@ -718,7 +922,8 @@ function xiPreheat(ctx,dock,btn){
     node.setAttribute('aria-live','polite');nodes.push(node);return node;
   }
   const quick=button(dock,'preheat-quick');
-  return {button,parent:quick,dispose(){disposed=true;clearTimeout(reset);for(const node of nodes)node.remove()}};
+  let onComplete;
+  return {button,parent:quick,after(fn){onComplete=fn},dispose(){disposed=true;clearTimeout(reset);for(const node of nodes)node.remove()}};
 }
 // No startup RPC. Only the local host that implements the guarded operation
 // advertises this capability. A click opens an in-page confirmation first.
@@ -817,6 +1022,7 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=
   const preheat=ctx.canRestartCodex===true&&ctx.backend?.call?xiPreheat(ctx,dock,btn):null;
   const ui=xiSettingPages(settingsRoot,btn,version,()=>{close();size.focus?.({preventScroll:true})},from=>openHistory(own,from),restart?.button,preheat?.button);
   const plan=preheat?xiWarmPlan(ctx,ui,btn):null;
+  preheat?.after(()=>plan?.updated());
   const fields=ui.pages.updates;
   const scale=el('div','size-settings','',ui.pages.look);
   const title=el('div','widgetrow','',scale);
@@ -1190,6 +1396,7 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=
   let sizeQueued=false,lastSize='';
   ui.onShow=()=>{
     if(settingsRoot.dataset.active==='tasks'&&!pane.hidden)plan?.load();
+    else plan?.pause();
     report('size',pane);
   };
   function report(kind,box){

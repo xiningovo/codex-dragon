@@ -315,8 +315,13 @@ export default function localUsage({dataDir} = {}) {
     }).catch(()=>({state:'error'})).finally(()=>{preheatJob=null});
     return preheatJob;
   }
-  function warmup(){
-    if(warmupJob)return warmupJob;
+  function warmup(slot){
+    if(warmupJob)return Promise.resolve({state:'busy'});
+    if(slot!==undefined){
+      if(!Number.isInteger(slot)||slot<1||slot>4)return Promise.resolve({state:'invalid'});
+      warmupJob=Promise.resolve(warmPlan({action:'warmSlot',slot})).finally(()=>{warmupJob=null});
+      return warmupJob;
+    }
     const local=process.env.LOCALAPPDATA||join(homedir(),'AppData','Local');
     const root=join(local,'XiningWidgets','direct','warmup');
     if(existsSync(join(root,'cc-stack-v1','enabled'))||existsSync(join(root,'cc-managed-v1','enabled'))||existsSync(join(root,'CC-Warmup-All.exe'))||
@@ -345,26 +350,27 @@ export default function localUsage({dataDir} = {}) {
     }).finally(()=>{warmupJob=null});
     return warmupJob;
   }
-  function warmPlan({action,enabled,times,revision}){
+  function warmPlan({action,enabled,times,revision,slot,before}){
     const helper=fileURLToPath(new URL('./warm_plan.py',import.meta.url));
     if(!existsSync(helper))return {state:'unsupported'};
     const manual=action==='warmup';
+    if(action==='warmHistory'&&before!==undefined&&(!Number.isSafeInteger(before)||before<0))return {state:'invalid'};
     if(action==='warmPlanSave'&&(typeof enabled!=='boolean'||!Number.isSafeInteger(revision)||revision<0||
         !Array.isArray(times)||times.length<1||times.length>8||new Set(times).size!==times.length||
         !times.every(t=>typeof t==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(t))))return {state:'invalid'};
     return new Promise(resolve=>{
       const child=spawn(python,['-I','-B',helper,manual?'--manual':'--settings'],{
-        windowsHide:true,shell:false,timeout:manual?123000:12000,stdio:['pipe','pipe','ignore']});
+        windowsHide:true,shell:false,timeout:manual||action==='warmSlot'?123000:12000,stdio:['pipe','pipe','ignore']});
       const fail=()=>resolve({state:'error'});
       let output='';
       child.on('error',fail);
       child.stdin.on('error',fail);
-      child.stdout.on('data',chunk=>{if(output.length<4096)output+=chunk});
+      child.stdout.on('data',chunk=>{if(output.length<32768)output+=chunk});
       child.on('close',code=>{
         if(code!==0)return fail();
         try{resolve(JSON.parse(output))}catch{fail()}
       });
-      child.stdin.end(manual?'':JSON.stringify(action==='warmPlanRead'?{action}:{action,enabled,times,revision}));
+      child.stdin.end(manual?'':JSON.stringify(action==='warmPlanSave'?{action,enabled,times,revision}:{action,slot,before}));
     });
   }
   async function diagnosticExport({report}={}){
@@ -437,7 +443,8 @@ export default function localUsage({dataDir} = {}) {
     async startupUpdate(args){
       if(args?.action==='preheat')return preheat();
       if(args?.action==='warmup')return warmup();
-      if(args?.action==='warmPlanRead'||args?.action==='warmPlanSave')return warmPlan(args);
+      if(args?.action==='warmSlot')return args.slot===undefined?{state:'invalid'}:warmup(args.slot);
+      if(['warmPlanRead','warmPlanSave','warmHistory','warmExport'].includes(args?.action))return warmPlan(args);
       if(!existsSync(updater))return {state:'quiet'};
       if(args?.action==='poll'){
         const rows=Object.values(pluginUpdate({action:'status'}));
