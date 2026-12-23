@@ -196,7 +196,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
  const memory=new Map();
  const load=(k,f)=>{try{return ctx.storage?.get(k)??memory.get(k)??f}catch{return memory.get(k)??f}};
  const save=(k,v)=>{memory.set(k,v);try{ctx.storage?.set(k,v)}catch{}};
- const prefs={low:true,tasks:true,interact:true,outfit:'classic',cycle:false,voice:false,
+ const prefs={low:true,tasks:true,warmResult:true,interact:true,outfit:'classic',cycle:false,voice:false,
    scene:'auto',updates:true,stories:true,loop:false,rest:'0',festival:true,birthday:'',edge:false,report:false,...load('assistant-v1',{})};
  // Resolve retired costumes on read. The next ordinary edit persists the new
  // id, keeping a rollback possible without changing any unrelated preference.
@@ -364,6 +364,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
  const low=option('low','低额度提醒');
  el('small','pref-detail','剩余 20%、10%、5% 时提醒',low.parentElement.firstElementChild);
  option('tasks','其他对话的任务提醒');
+ option('warmResult','定时预热结果提醒');
  option('report','每日首次显示昨日简报');
  el('h4','setting-caption','日常陪伴',pages.alerts);
  option('rest','休息提醒',[['0','关闭'],['30','30 分钟'],['45','45 分钟'],['60','60 分钟'],['90','90 分钟']]);
@@ -484,6 +485,14 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
      dock.dataset.alert=item.option;box.hidden=false;
      if(item.voice==='recovered')motion.react?.('happy');
      if(item.voice)say(item.voice);
+     if(item.option==='warmResult'&&typeof requestAnimationFrame==='function'){
+       requestAnimationFrame(()=>requestAnimationFrame(()=>{
+         if(disposed||active?.key!==item.key||document.hidden||box.hidden||!box.isConnected)return;
+         const rect=box.getBoundingClientRect();
+         if(rect.width&&rect.height&&rect.top>=0&&rect.left>=0&&rect.right<=innerWidth+1&&rect.bottom<=innerHeight+1)
+           ctx.backend?.call('rendered',{view:'warm-result',width:Math.round(rect.width),height:Math.round(rect.height)}).catch(()=>{});
+       }));
+     }
      layout();break;
    }
  }
@@ -572,6 +581,13 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
        enqueue('low','额度已恢复',changed.map(x=>x.text).join('\n'),null,
          'reset-'+changed.map(x=>x.i+'-'+x.reset).join('-'),'recovered');
      }
+   },
+   warmResult(row){
+     const age=Date.now()-row?.finishedAt;
+     if(!Number.isSafeInteger(row?.finishedAt)||age<0||age>86400000||row.state==='running')return;
+     const text=xiWarmSummary(row)||xiWarmReasons[row.state]||'结果未确认，请查看预热历史';
+     const title=(row.smart?'智能定时预热':'定时预热')+(row.state==='ready'?'完成':row.state==='skipped'?'检查完成':'有异常');
+     enqueue('warmResult',title,text,null,String(row.finishedAt));
    },
    report(data){if(data?.text)enqueue('report','昨日简报 · '+data.date,data.text,null,data.date)},
    track(id,data,waiting,transition){

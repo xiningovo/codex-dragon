@@ -350,17 +350,27 @@ export default function localUsage({dataDir} = {}) {
     }).finally(()=>{warmupJob=null});
     return warmupJob;
   }
-  function warmPlan({action,enabled,times,revision,slot,before}){
+  function warmWatch(){
+    const root=join(process.env.LOCALAPPDATA||join(homedir(),'AppData','Local'),'XiningWidgets','direct','warmup');
+    const stamp=file=>{try{return statSync(file).mtimeMs}catch{return 0}};
+    const marker=stamp(join(root,'cc-stack-v1','enabled'));
+    if(!marker)return {state:'disabled'};
+    // No Python launch or upstream polling between real local changes.
+    return {state:'ready',revision:[marker,stamp(join(root,'schedule.json')),
+      stamp(join(root,'cc-stack-v1','history.sqlite3')),stamp(join(homedir(),'.cc-switch','settings.json')),
+      stamp(join(homedir(),'.cc-switch','live-state.json'))].join('/')};
+  }
+  function warmPlan({action,enabled,times,revision,slot,before,smart}){
     const helper=fileURLToPath(new URL('./warm_plan.py',import.meta.url));
     if(!existsSync(helper))return {state:'unsupported'};
     const manual=action==='warmup';
     if(action==='warmHistory'&&before!==undefined&&(!Number.isSafeInteger(before)||before<0))return {state:'invalid'};
-    if(action==='warmPlanSave'&&(typeof enabled!=='boolean'||!Number.isSafeInteger(revision)||revision<0||
+    if(action==='warmPlanSave'&&((smart!==undefined&&typeof smart!=='boolean')||typeof enabled!=='boolean'||!Number.isSafeInteger(revision)||revision<0||
         !Array.isArray(times)||times.length<1||times.length>8||new Set(times).size!==times.length||
         !times.every(t=>typeof t==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(t))))return {state:'invalid'};
     return new Promise(resolve=>{
       const child=spawn(python,['-I','-B',helper,manual?'--manual':'--settings'],{
-        windowsHide:true,shell:false,timeout:manual||action==='warmSlot'?123000:12000,stdio:['pipe','pipe','ignore']});
+        windowsHide:true,shell:false,timeout:manual||action==='warmSlot'||action==='warmSmart'?123000:12000,stdio:['pipe','pipe','ignore']});
       const fail=()=>resolve({state:'error'});
       let output='';
       child.on('error',fail);
@@ -370,7 +380,7 @@ export default function localUsage({dataDir} = {}) {
         if(code!==0)return fail();
         try{resolve(JSON.parse(output))}catch{fail()}
       });
-      child.stdin.end(manual?'':JSON.stringify(action==='warmPlanSave'?{action,enabled,times,revision}:{action,slot,before}));
+      child.stdin.end(manual?'':JSON.stringify(action==='warmPlanSave'?{action,enabled,times,revision,smart}:{action,slot,before}));
     });
   }
   async function diagnosticExport({report}={}){
@@ -442,6 +452,7 @@ export default function localUsage({dataDir} = {}) {
     },
     async startupUpdate(args){
       if(args?.action==='preheat')return preheat();
+      if(args?.action==='warmWatch')return warmWatch();
       if(args?.action==='warmPlanRead'){
         // Share only in-flight reads. A new read after a write always sees fresh data.
         if(!warmPlanRead){
@@ -452,9 +463,14 @@ export default function localUsage({dataDir} = {}) {
         }
         return warmPlanRead;
       }
-      if(['warmup','warmSlot','warmPlanSave'].includes(args?.action)){
+      if(['warmup','warmSlot','warmPlanSave','warmSmart'].includes(args?.action)){
         warmPlanRead=null;
         try{
+          if(args.action==='warmSmart'){
+            if(warmupJob)return {state:'busy'};
+            warmupJob=Promise.resolve(warmPlan({action:'warmSmart'})).finally(()=>{warmupJob=null});
+            return await warmupJob;
+          }
           if(args.action==='warmup')return await warmup();
           if(args.action==='warmSlot')return args.slot===undefined?{state:'invalid'}:await warmup(args.slot);
           return await warmPlan(args);
@@ -492,10 +508,15 @@ export default function localUsage({dataDir} = {}) {
       return true;
     },
     async rendered({view,width,height,bubbleWidth,bubbleHeight,quotaRows,hasToday,shownVersion,historyId,releases,scrollable,
-      tabs,shownTabs,previews,overflowPx,dragFrames,maxShiftPx} = {}) {
-      if (!dataDir || !['layout','companion','size','history','recent','finish','quota-detail'].includes(view)
+      tabs,shownTabs,previews,overflowPx,dragFrames,maxShiftPx,snapshotRows,visibleAccounts} = {}) {
+      if (!dataDir || !['layout','companion','size','history','recent','finish','quota-detail','account-center','warm-result'].includes(view)
           || ![width,height].every(x=>Number.isInteger(x)&&x>0&&x<=32768)) return false;
       const record = {version, at:new Date().toISOString(), view, width, height};
+      if(view==='account-center'){
+        if(!Number.isInteger(snapshotRows)||snapshotRows<0||snapshotRows>8||
+           !Number.isInteger(visibleAccounts)||visibleAccounts<1||visibleAccounts>4||typeof hasToday!=='boolean')return false;
+        Object.assign(record,{snapshotRows,visibleAccounts,hasToday});
+      }
       if(view==='size'&&[tabs,shownTabs,previews,overflowPx,dragFrames,maxShiftPx].every(n=>Number.isSafeInteger(n)&&n>=0&&n<=100000)
           &&tabs>0&&tabs<=20&&shownTabs<=tabs&&previews<=100)
         Object.assign(record,{tabs,shownTabs,previews,overflowPx,dragFrames,maxShiftPx});

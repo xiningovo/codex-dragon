@@ -156,6 +156,7 @@ def stack_result(code, raw):
 
 ROUTES = (1, 2, 3, 4)
 ITEM_STATES = {"completed", "limited", "rejected", "invalid", "transport", "binding",
+               "active", "exhausted", "unknown",
                "disconnected", "offline", "cooldown", "pending", "interrupted", "unsent"}
 DAY = 86400000
 
@@ -252,6 +253,12 @@ def ledger(models=None):
             id INTEGER PRIMARY KEY, at INTEGER NOT NULL, origin TEXT NOT NULL,
             ms INTEGER, resumed INTEGER DEFAULT 0, imported INTEGER DEFAULT 0)""")
         db.execute("CREATE INDEX IF NOT EXISTS batch_time ON batches(at DESC, id DESC)")
+        if not any(row[1] == "smart" for row in db.execute("PRAGMA table_info(batches)")):
+            db.execute("ALTER TABLE batches ADD COLUMN smart INTEGER DEFAULT 0")
+        db.execute("""CREATE TABLE IF NOT EXISTS windows(
+            slot INTEGER NOT NULL, minutes INTEGER NOT NULL, used REAL NOT NULL,
+            reset INTEGER NOT NULL, at INTEGER NOT NULL, scope BLOB NOT NULL,
+            PRIMARY KEY(slot,minutes))""")
         db.execute("""CREATE TABLE IF NOT EXISTS items(
             batch INTEGER REFERENCES batches(id) ON DELETE CASCADE, slot INTEGER, state TEXT,
             ms INTEGER, tokens INTEGER, submitted INTEGER, retries INTEGER DEFAULT 0, reason TEXT,
@@ -293,11 +300,11 @@ def public_item(slot, state, cost, tokens, retries, reason, at):
 
 
 def entries(db, before=0, limit=None):
-    rows = db.execute("""SELECT id,at,origin,ms,resumed,imported FROM batches
+    rows = db.execute("""SELECT id,at,origin,ms,resumed,imported,smart FROM batches
                          WHERE (?=0 OR (at,id)<(SELECT at,id FROM batches WHERE id=?))
                          ORDER BY at DESC,id DESC LIMIT ?""",
                       (before, before, limit or -1))
-    for ident, at, origin, ms, resumed, imported in rows:
+    for ident, at, origin, ms, resumed, imported, smart in rows:
         if origin not in ("scheduled", "manual") or type(at) is not int:
             continue
         parts = []
@@ -308,10 +315,10 @@ def entries(db, before=0, limit=None):
                 parts.append(item)
         if parts:
             charged = [r["tokens"] for r in parts if r["state"] not in (
-                "cooldown", "offline", "binding", "disconnected", "unsent")]
+                "cooldown", "offline", "binding", "disconnected", "unsent", "active", "exhausted", "unknown")]
             yield dict(id=ident, at=at, origin=origin, ms=ms if type(ms) is int else None,
                        completed=sum(r["state"] == "completed" for r in parts),
-                       skipped=sum(r["state"] == "cooldown" for r in parts),
+                       smart=bool(smart), skipped=sum(r["state"] in ("cooldown","active","exhausted","unknown") for r in parts),
                        recovered=sum(r["state"] == "completed" and r["retries"] > 0 for r in parts),
                        tokens=sum(charged) if None not in charged else None,
                        resumed=bool(resumed), imported=bool(imported), items=parts)
@@ -336,8 +343,60 @@ def history(req):
     return dict(state="ready", count=len(rows), path=str(path))
 
 
+def read_windows(response):
+    """Only quota numbers and reset timestamps cross the local proxy boundary."""
+    if not hasattr(response, "getheader"):
+        return []
+    now = millis()
+    rows = []
+    for kind in ("primary", "secondary"):
+        def field(key):
+            return response.getheader(f"x-codex-{kind}-{key}")
+        try:
+            minutes = int(field("window-minutes"))
+            used = float(field("used-percent"))
+            reset = field("reset-at")
+            until = int(reset)*1000 if reset else now + int(field("reset-after-seconds"))*1000
+            if (minutes in (300, 10080) and 0 <= used <= 100
+                    and now < until <= now+minutes*60000+120000):
+                rows.append((minutes, used, until, now))
+        except (TypeError, ValueError, OverflowError):
+            continue
+    return rows
+
+
+def quota_scope():
+    pin = (HOME / "cc-stack-v1/enabled").read_bytes()
+    return hashlib.sha256(b"quota-v1:" + pin).digest()[:16]
+
+
+def windows(db):
+    scope = quota_scope()
+    return {(slot, minutes):dict(minutes=minutes, used=used, reset=reset, at=at)
+            for slot, minutes, used, reset, at in db.execute(
+                "SELECT slot,minutes,used,reset,at FROM windows WHERE scope=?", (scope,))
+            if slot in ROUTES and minutes in (300, 10080) and type(used) in (float, int)
+            and 0 <= used <= 100 and type(at) is int and type(reset) is int
+            and at <= millis()+3000 and at < reset <= at+minutes*60000+120000}
+
+
+def current_route():
+    try:
+        setting = json.loads((Path.home()/".cc-switch/settings.json").read_bytes()).get("currentProviderCodex")
+        with closing(cc_database()) as db:
+            rows = db.execute("""
+                SELECT p.name FROM providers p JOIN providers a
+                  ON json_extract(p.meta,'$.authBinding.accountId')=json_extract(a.meta,'$.authBinding.accountId')
+                WHERE p.app_type='claude' AND p.name GLOB 'Dragon Warm [1234]'
+                  AND a.app_type='codex' AND a.category='official' AND a.is_current=1 AND a.id=?
+                  AND json_extract(a.meta,'$.authBinding.authProvider')='codex_oauth'""",(setting,)).fetchall()
+        return int(rows[0][0][-1]) if len(rows)==1 else None
+    except (OSError, ValueError, sqlite3.Error):
+        return None
 def account_rows(db, show_labels):
     names = labels() if show_labels else {}
+    quotas = windows(db) if show_labels else {}
+    current = current_route() if names else None
     ends = cooldowns(db)
     known = {}
     # Walk the timestamp index newest first and stop at the first real
@@ -345,13 +404,14 @@ def account_rows(db, show_labels):
     for slot in ROUTES:
         row = db.execute("""SELECT i.slot,i.state,i.ms,i.tokens,i.retries,i.reason,b.at
                             FROM batches b CROSS JOIN items i ON i.batch=b.id
-                            WHERE i.slot=? AND i.state<>'cooldown'
+                            WHERE i.slot=? AND i.state NOT IN ('cooldown','active','exhausted','unknown')
                             ORDER BY b.at DESC,b.id DESC LIMIT 1""", (slot,)).fetchone()
         if row and type(row[-1]) is int:
             item = public_item(*row)
             if item:
                 known[slot] = dict(item, at=row[-1])
     return [dict(slot=i, label=names.get(i, ""), until=ends[i] if ends[i] > millis() else 0,
+                 current=i==current, windows=[quotas[i,m] for m in (300,10080) if (i,m) in quotas],
                  last=known.get(i)) for i in ROUTES]
 
 
@@ -398,24 +458,27 @@ def stack_connect(port):
 
 def stack_post(conn, model, gate):
     # This is the point of no return. No retry path may call this twice.
-    payload = json.dumps(dict(model=model, max_tokens=64, stream=True,
+    # In aggregate mode CC Switch preserves the upstream quota headers.
+    payload = json.dumps(dict(model=model, max_tokens=64, stream=False,
                               messages=[dict(role="user", content="Reply with OK only.")],
                               output_config={"effort": "low"}))
     gate.wait(timeout=6)
     start = time.perf_counter_ns()
     tokens = None
+    quotas = []
     try:
         conn.request("POST", "/v1/messages", payload, {
-            "Content-Type": "application/json", "Accept": "text/event-stream",
+            "Content-Type": "application/json", "Accept": "application/json",
             "anthropic-version": "2023-06-01", "Authorization": "Bearer PROXY_MANAGED"})
         response = conn.getresponse()
         raw = response.read(1048577)
         result = stack_result(response.status, raw)
         if result == "completed":
             tokens = response_tokens(raw)
+            quotas = read_windows(response)
     except (OSError, http.client.HTTPException):
         result = "transport"
-    return start, time.perf_counter_ns(), result, tokens
+    return start, time.perf_counter_ns(), result, tokens, quotas
 
 
 def check_stack():
@@ -459,22 +522,24 @@ def stack_audit():
                 total=4, ready=4 if state == "ready" else 0, accounts=accounts)
 
 
-def finish_batch(db, at, started, origin, resumed, items, ident, results):
+def finish_batch(db, at, started, origin, resumed, items, ident, results, smart=False):
     ms = (time.perf_counter_ns()-started)//1000000
     with db:
         if ident is None:
             ident = db.execute("INSERT INTO batches(at,origin,resumed) VALUES(?,?,?)",
                                (at, origin, resumed)).lastrowid
-        db.execute("UPDATE batches SET ms=? WHERE id=?", (ms, ident))
+        db.execute("UPDATE batches SET ms=?,smart=? WHERE id=?", (ms, smart, ident))
         db.executemany("""INSERT OR REPLACE INTO items(batch,slot,state,ms,tokens,submitted,retries,reason)
                           VALUES(?,?,?,?,?,?,?,?)""",
                        [(ident, i, r["state"], r.get("ms"), r.get("tokens"), r.get("submitted"), r["retries"], r.get("reason"))
                         for i, r in items.items()])
     counts = dict.fromkeys(COUNTERS, 0)
-    counts.update(total=len(items), managed=True, stack=True, sent=len(results), overlap=False, model=0)
-    for label in ("completed", "cooldown", "limited", "rejected", "invalid", "transport", "unsent", "interrupted"):
+    counts.update(total=len(items), managed=True, stack=True, sent=len(results), overlap=False, model=0,smart=smart)
+    for label in ("completed", "cooldown", "limited", "rejected", "invalid", "transport", "unsent", "interrupted",
+                  "active", "exhausted", "unknown"):
         counts[label] = sum(r["state"] == label for r in items.values())
-    counts["failed"] = len(items)-counts["completed"]-counts["limited"]-counts["cooldown"]
+    skipped = sum(counts[k] for k in ("cooldown", "active", "exhausted", "unknown"))
+    counts["failed"] = len(items)-counts["completed"]-counts["limited"]-skipped
     counts["recovered"] = sum(r["state"] == "completed" and r["retries"] > 0 for r in items.values())
     if len(results) > 1:
         starts = [r[0] for r in results.values()]
@@ -482,19 +547,36 @@ def finish_batch(db, at, started, origin, resumed, items, ident, results):
         counts["span_ms"] = round((max(starts)-min(starts))/1000000, 2)
     state = next((r["state"] for r in items.values() if r["state"] in ("offline","disconnected","binding")), None)
     if not state:
-        state = ("skipped" if counts["cooldown"] == len(items) else
-                 "ready" if counts["completed"]+counts["cooldown"] == len(items) else
+        state = ("skipped" if skipped == len(items) else
+                 "ready" if counts["completed"]+skipped == len(items) else
                  "partial" if counts["completed"] else "error")
     return dict(counts, state=state)
 
 
-def stack_batch(db, slots, origin, resumed):
+def smart_reason(quotas, slot, at):
+    short = quotas.get((slot, 300))
+    week = quotas.get((slot, 10080))
+    if any(r and r["used"] >= 100 and r["reset"] > at for r in (short, week)):
+        return "exhausted"
+    # A successful request with 0% rounded usage is still an active period.
+    if not short:
+        return "unknown"
+    return "active" if short["reset"] > at else "unsent"
+
+
+def stack_batch(db, slots, origin, resumed, smart=False):
     import threading
     from concurrent.futures import ThreadPoolExecutor, as_completed
     at, started = millis(), time.perf_counter_ns()
     ends = cooldowns(db)
     items = {i: dict(state="cooldown" if ends[i] > at else "unsent", retries=0) for i in slots}
-    active = [i for i in slots if ends[i] <= at]
+    if smart:
+        check_stack()
+        quotas = windows(db)
+        for i in slots:
+            if ends[i] <= at:
+                items[i]["state"] = smart_reason(quotas, i, at)
+    active = [i for i in slots if items[i]["state"]=="unsent"]
     results, conns, ident = {}, {}, None
     if active:
         # Only retry preflight and failed local TCP connects. Nothing on this
@@ -534,12 +616,13 @@ def stack_batch(db, slots, origin, resumed):
                 if conns:
                     if check_stack() != routes:
                         raise PlanError("binding")
+                    scope = quota_scope()
                     # Durably reserve before releasing any worker. A crash or
                     # timeout leaves the cooldown intact and the result unknown.
                     submitted = millis()
                     with db:
-                        ident = db.execute("INSERT INTO batches(at,origin,resumed) VALUES(?,?,?)",
-                                           (at, origin, resumed)).lastrowid
+                        ident = db.execute("INSERT INTO batches(at,origin,resumed,smart) VALUES(?,?,?,?)",
+                                           (at, origin, resumed, smart)).lastrowid
                         for i, item in items.items():
                             if i in conns:
                                 item.update(submitted=submitted, state="pending")
@@ -550,8 +633,11 @@ def stack_batch(db, slots, origin, resumed):
                     jobs = {pool.submit(stack_post, conn, models[i-1], gate): i for i, conn in conns.items()}
                     for job in as_completed(jobs):
                         i = jobs[job]
+                        quotas = []
                         try:
-                            a, b, state, tokens = job.result()
+                            reply = job.result()
+                            a, b, state, tokens = reply[:4]
+                            quotas = reply[4] if len(reply)>4 else []
                             results[i] = a, b, state, tokens
                             items[i].update(state=state, ms=(b-a)//1000000, tokens=tokens)
                         except Exception:
@@ -561,6 +647,8 @@ def stack_batch(db, slots, origin, resumed):
                         with db:
                             db.execute("UPDATE items SET state=?,ms=?,tokens=? WHERE batch=? AND slot=?",
                                        (items[i]["state"], items[i]["ms"], items[i]["tokens"], ident, i))
+                            db.executemany("INSERT OR REPLACE INTO windows(slot,minutes,used,reset,at,scope) VALUES(?,?,?,?,?,?)",
+                                           [(i, *row, scope) for row in quotas])
                     missing = [i for i in conns if items[i]["state"] == "completed" and items[i]["tokens"] is None]
                     if missing:
                         try:
@@ -578,10 +666,10 @@ def stack_batch(db, slots, origin, resumed):
         finally:
             for conn in conns.values():
                 conn.close()
-    return finish_batch(db, at, started, origin, resumed, items, ident, results)
+    return finish_batch(db, at, started, origin, resumed, items, ident, results, smart)
 
 
-def stack_execute(offline, slot=None, origin="manual", resumed=False):
+def stack_execute(offline, slot=None, origin="manual", resumed=False, smart=False):
     try:
         if offline:
             return stack_audit()
@@ -596,7 +684,7 @@ def stack_execute(offline, slot=None, origin="manual", resumed=False):
                 with locked("managed.lock"):
                     acquired = True
                     with ledger() as db:
-                        return stack_batch(db, ROUTES if slot is None else (slot,), origin, resumed)
+                        return stack_batch(db, ROUTES if slot is None else (slot,), origin, resumed, smart)
             except PlanError as exc:
                 if acquired or str(exc) != "busy" or index == len(waits)-1:
                     raise
@@ -777,12 +865,17 @@ def view(p, now, scheduler=None):
     all_accounts = managed or tool()[1]
     audit = execute(offline=True) if all_accounts else None
     return dict(state="ready", enabled=on, times=p["times"], revision=p["revision"],
+                smart=p.get("smart") is True and stack_selected(),
                 scope="all" if all_accounts else "idle", audit=audit, managed=managed, stack=stack_selected(),
                 available=available(), needsSync=not synced,
                 next=int(upcoming.timestamp() * 1000) if upcoming else None, last=last)
 
 
 def settings(req):
+    if req["action"] == "warmSmart":
+        if not stack_selected():
+            raise PlanError("unavailable")
+        return stack_execute(False, smart=True)
     if req["action"] in ("warmHistory", "warmExport"):
         return history(req)
     if req["action"] == "warmSlot":
@@ -795,6 +888,8 @@ def settings(req):
     if (req["action"] != "warmPlanSave" or type(req.get("enabled")) is not bool
             or type(req.get("revision")) is not int):
         raise PlanError("invalid")
+    if type(req.get("smart", False)) is not bool or (req.get("smart") and not stack_selected()):
+        raise PlanError("invalid")
     times = slots(req.get("times"))
     with locked():
         old = read()
@@ -805,6 +900,7 @@ def settings(req):
         scheduler = Scheduler()
         now = time.time()
         p = dict(old, enabled=req["enabled"], times=times if req["enabled"] else old["times"],
+                 smart=req.get("smart", old.get("smart",False)) if stack_selected() else False,
                  revision=old["revision"] + 1, since=int(now))
         # Commit under the same lock used by --run. A failed registration
         # restores the old configuration, including its deduplication keys.
@@ -892,9 +988,11 @@ def managed_exchange(action):
     return {"state": "timeout"}
 
 
-def execute(offline=False, origin="manual", resumed=False):
+def execute(offline=False, origin="manual", resumed=False, smart=False):
     if stack_selected():
-        return stack_execute(offline, origin=origin, resumed=resumed)
+        return stack_execute(offline, origin=origin, resumed=resumed, smart=smart)
+    if smart:
+        return {"state":"unavailable"}
     if managed_selected():
         return managed_request("check" if offline else "warm")
     exe, all_accounts = tool()
@@ -934,7 +1032,7 @@ def run(now, dispatch=None):
         p["last"] = {"at": int(now * 1000), "state": "running"}
         write(p)
     try:
-        result = dispatch() if dispatch else execute(origin="scheduled", resumed=now-due >= 60)
+        result = dispatch() if dispatch else execute(origin="scheduled", resumed=now-due >= 60,smart=p.get("smart") is True)
     except Exception:
         result = {"state": "interrupted"}
     if isinstance(result, str):
@@ -943,6 +1041,8 @@ def run(now, dispatch=None):
         latest = read()
         if latest["last"] == p["last"]:
             latest["last"].update(result)
+            if stack_selected():
+                latest["last"]["finishedAt"] = millis()
             write(latest)
     return result["state"]
 

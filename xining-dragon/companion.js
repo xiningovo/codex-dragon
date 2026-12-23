@@ -41,6 +41,59 @@ strong[data-low]{color:#ae5227}
 [data-level=low] i{background:#d48a22}
 [data-level=urgent] i{background:#d34f67}
 [data-level=urgent] strong{color:#b03150}
+.bubble.account-center{width:min(258px,calc(100vw - 24px));border-radius:20px;padding:10px 11px 6px;
+ background:linear-gradient(162deg,#fff 3%,#fcfbff 49%,#f3efff);border:1px solid #bfb0eb;
+ box-shadow:0 6px 25px #2112492b,0 0 0 1px #512d8917;color:#493970;line-height:1.3}
+.account-center>.heading,.account-center>.numbers{display:none}
+.account-center .refresh{top:8px;right:10px;font-size:17px;width:24px;height:24px}
+.account-heading,.account-title,.account-meter,.account-actions{display:flex;align-items:center}
+.account-heading{font-size:13px;font-weight:700;gap:5px;line-height:21px;padding:0 29px 6px 2px;color:#503981}
+.account-heading:before{content:"✦";font-size:16px;color:#9568df}
+.account-heading span{font-weight:500;font-size:11px;color:#776999;margin-left:auto}
+.account-heading .account-asof{font-weight:400;font-size:10px;color:#8374a0;margin-left:3px}
+.account-list{min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#d9ccee transparent;
+ max-height:max(42px,calc(var(--account-room,520px) - 122px));text-align:left}
+.account-center[data-notice] .account-list{max-height:max(40px,calc(var(--account-room,520px) - 162px))}
+.account-row{border-top:1px solid #e8e1f6;padding:4px 2px 5px}
+.account-title{width:100%;gap:6px;line-height:22px;text-align:left;padding:0 2px;font-weight:650;font-size:12px}
+.account-title:before{content:"";width:6px;height:6px;border-radius:50%;background:#aa94d5;box-shadow:0 0 0 2px #ede6fa;margin:0 2px}
+.account-title:after{content:"";width:5px;height:5px;margin:0 3px;border:solid #a091be;border-width:0 1.3px 1.3px 0;
+ transform:rotate(-45deg)}
+.account-title[aria-expanded=true]:after{transform:rotate(45deg) translate(-1px,-1px)}
+.account-title span{margin-left:auto;font-weight:550;font-size:10.5px;padding:0 6px;line-height:17px;background:#efe9fb;color:#7358a1;border-radius:6px}
+.account-row[data-tone=live] .account-title:before{background:#8760db;box-shadow:0 0 0 2px #e6dafa}
+.account-row[data-tone=live] .account-title span{color:#6533bd;background:#eadfff}
+.account-row[data-tone=ok] .account-title:before{background:#40ad91;box-shadow:0 0 0 2px #daf4ec}
+.account-row[data-tone=ok] .account-title span{color:#237660;background:#e0f4ee}
+.account-row[data-tone=warn] .account-title span,.account-message[data-error=true]{color:#a34743;background:#ffede8}
+.account-meter{font-size:10.5px;height:19px;gap:6px;width:100%;line-height:18px;color:#74638f;padding:0 2px}
+.account-meter .period{width:33px;text-align:left;white-space:nowrap}
+.account-meter .allow-track{height:5px;flex:1;margin:0;background:#e6e0f4}
+.account-meter .allow-track i{background:linear-gradient(90deg,#9e79f1,#8057d8)}
+.account-meter[data-level=low] i{background:#de932c}
+.account-meter[data-level=urgent] i{background:#d65173}
+.account-meter b{text-align:right;width:37px;color:#503980;font-size:11.5px}
+.account-meter[data-level=urgent] b{color:#ad2449}
+.account-meter time{width:48px;text-align:right;white-space:nowrap;color:#7c6f97}
+.account-actions{padding-top:7px;border-top:1px solid #e6def7;gap:5px}
+.account-actions button{height:27px;flex:1;white-space:nowrap;background:#ede7fa;color:#69479d;font-size:11.5px;font-weight:600;text-align:center}
+.account-actions .account-smart{flex:1.28;background:linear-gradient(120deg,#9068dc,#7248c5);color:white;box-shadow:0 2px 4px #7043bc22}
+.account-actions .account-smart:hover{background:#6f44c1}
+.account-center button:disabled{opacity:.58;cursor:default}
+.account-center .today{display:block;width:100%;margin-top:4px;font-size:11px;line-height:20px}
+.account-message{margin-top:4px;padding:4px 5px;border-radius:7px;background:#f0eafb;color:#61498d;line-height:15px;font-size:11px;
+ max-height:39px;overflow:auto;overscroll-behavior:contain}
+.account-message:empty{display:none}
+.account-center[data-small-room] .account-row{padding-block:2px}
+.account-center[data-small-room] .account-title{line-height:19px}
+.account-center[data-small-room] .account-meter{height:16px}
+.account-center[data-small-room] .account-actions{padding-top:5px}
+.account-center[data-small-room] .today{line-height:17px;padding-top:3px}
+.account-center[data-small-room] .account-list{max-height:max(42px,calc(var(--account-room,520px) - 109px))}
+.account-center[data-small-room][data-notice] .account-list{max-height:max(42px,calc(var(--account-room,520px) - 144px))}
+@media (max-width:249px){.account-heading .account-asof{display:none}}
+@media (max-width:267px){.bubble.account-center{padding-inline:7px}.account-meter{gap:3px}.account-actions button{font-size:10px}.account-title{gap:3px}
+.account-heading span{font-size:10px}.account-meter time{width:43px}}
 .quota-detail .quota-block{padding:7px 8px;margin-top:6px;border-radius:9px;background:#ece7fa66}
 .quota-detail .quota-block[data-selected]{background:#eae2ff;box-shadow:inset 0 0 0 1px #cebef6}
 .quota-detail .quota-block b{color:#60419b}
@@ -67,6 +120,194 @@ function xiQuotaRows(limits,now){
     const n=Math.max(0,Math.min(100,100-r[2]));
     return {left:stale?null:Number(n.toFixed(1)),precise:stale?null:Number(n.toFixed(4)),reset,at:Date.parse(r[0])};
   });
+}
+// The visible card follows the same four pinned routes as the Windows schedule.
+// Local file changes trigger a read. Only a trusted click can start a model request.
+function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,localRows,openDetail){
+  const root=el('div','account-root','',bubble);
+  bubble.insertBefore(root,daily);root.hidden=true;
+  const heading=el('div','account-heading','账号中心',root);
+  const asof=el('span','account-asof','',heading);
+  el('span','','4 个账号',heading);
+  const list=el('div','account-list','',root);
+  const message=el('div','account-message','',root);message.setAttribute('role','status');
+  const actions=el('div','account-actions','',root);
+  function button(parent,cls,text,fn){
+    const b=el('button',cls,text,parent);b.type='button';b.onclick=fn;return b;
+  }
+  const check=button(actions,'account-check','全部检查',()=>inspect(true));
+  check.title='核对四条本机路由，重读额度快照，不发送模型请求';
+  const smart=button(actions,'account-smart','智能预热',send);
+  smart.title='仅预热已结束 5 小时周期的账号，可能消耗少量额度';
+  const history=button(actions,'account-history','历史',()=>controls.warmHistory());
+  history.setAttribute('aria-label','打开预热历史');
+  const toggle=new Map(),cells=new Map();
+  let disposed=false,reading=false,writing=false,watching=false,revision='',probeAt=0,
+      tickAt=0,health='',clearTimer=0,refreshAgain=false,compact=false,reported='';
+  const rpc=(action,timeout=15000)=>ctx.backend.call('startupUpdate',{action},{timeout});
+  const set=(node,text)=>{if(node.textContent!==text)node.textContent=text};
+  const title=a=>a.current?'主账号 · '+String(a.slot).padStart(2,'0'):'账号'+['一','二','三','四'][a.slot-1];
+  function note(value,error=false){
+    clearTimeout(clearTimer);set(message,value);message.dataset.error=String(error);
+    bubble.toggleAttribute('data-notice',!!value);
+    if(value)clearTimer=setTimeout(()=>{if(!disposed)note('')},9500);
+  }
+  function busy(){
+    const pending=reading||writing;
+    reload.disabled=check.disabled=pending;
+    smart.disabled=pending||health!=='ready';
+    set(smart,writing?'预热中…':'智能预热');
+    set(check,reading?'核对中…':'全部检查');
+  }
+  function make(a){
+    const row=el('div','account-row','',list);row.dataset.slot=String(a.slot);
+    const head=button(row,'account-title','',()=>{toggle.set(a.slot,details.hidden);paint(Date.now())});
+    const name=el('b','','',head),badge=el('span','','',head);
+    const details=el('div','account-lines','',row);
+    const lines=['5 小时','每周'].map((label,i)=>{
+      const item=button(details,'account-meter','',()=>openDetail(a.slot,i,item));
+      el('span','period',label,item);
+      const bar=el('i','','',el('span','allow-track','',item));
+      return {item,bar,text:el('b','','',item),time:el('time','','',item),label};
+    });
+    return {row,head,name,badge,details,lines,account:a};
+  }
+  function readings(slot,now){
+    const a=cells.get(slot)?.account;
+    if(!a)return [null,null];
+    const rows=xiQuotaRows((a.windows||[]).filter(w=>Number.isFinite(w.at)).map(w=>
+      [new Date(w.at).toISOString(),w.minutes,w.used,w.reset/1000]),now);
+    // Never copy one conversation's totals across accounts. Prefer a newer
+    // local reading only on the selected route with the same reset window.
+    if(a.current){
+      const latest=localRows(now);
+      rows.forEach((r,i)=>{
+        const live=latest[i];
+        if(r?.reset&&live?.left!=null&&live.at>r.at&&live.reset&&Math.abs(live.reset-r.reset)<=90000)rows[i]=live;
+      });
+    }
+    return rows;
+  }
+  function leftTime(r,now){
+    if(r?.left==null||!r.reset)return r?'待更新':'—';
+    const seconds=Math.ceil((r.reset-now)/1000);
+    if(seconds>=86400)return Math.floor(seconds/86400)+'天'+Math.floor(seconds/3600)%24+'时';
+    const mins=Math.floor(seconds/60);
+    return seconds<60?seconds+'秒':[Math.floor(mins/60),mins%60].map(n=>String(n).padStart(2,'0')).join(':');
+  }
+  function paint(now){
+    if(disposed||root.hidden)return;
+    tickAt=now+1000;
+    let index=0;
+    for(const row of list.children){
+      const {head,badge,name,details,lines,account:a}=cells.get(+row.dataset.slot);
+      const rows=readings(a.slot,now),period=rows[0],latest=a.last?.state;
+      const active=period?.left!=null&&period.reset>now;
+      const missing=health!=='ready'&&health!=='busy';
+      const alert=rows.some(r=>r?.left===0)||['limited','rejected','invalid','transport','interrupted','unsent','offline'].includes(latest);
+      const expanded=toggle.get(a.slot)??(!compact||index<2);index++;
+      details.hidden=!expanded;head.setAttribute('aria-expanded',String(expanded));
+      set(name,title(a));
+      row.dataset.tone=missing||alert?'warn':a.current?'live':active?'ok':'';
+      const tag=missing?'连接异常':latest==='pending'?'预热中':rows.some(r=>r?.left===0)?'额度用完':
+        alert?'查看异常':a.current?'使用中':active?'已预热':period?'待预热':'暂无快照';
+      set(badge,tag);
+      const meta=[a.label,a.current?'CC Switch 当前选择':'',xiWarmReasons[latest]].filter(Boolean).join(' · ');
+      if(head.title!==meta)head.title=meta;
+      lines.forEach(({item,bar,text,time,label},i)=>{
+        const r=rows[i],n=r?.left;
+        set(text,n==null?'—':n+'%');set(time,leftTime(r,now));
+        item.dataset.level=n==null?'missing':n<=10?'urgent':n<=20?'low':'normal';
+        bar.style.width=(n??0)+'%';
+        const tip=title(a)+' · '+label+(n==null?' · 等待新快照':'剩余 '+r.precise+'%')+
+          (r?.reset?' · 重置 '+new Date(r.reset).toLocaleString('zh-CN'):'')+
+          (r?.at?' · 快照 '+new Date(r.at).toLocaleString('zh-CN'):'');
+        if(item.title!==tip){item.title=tip;item.setAttribute('aria-label',tip)}
+      });
+    }
+    receipt();
+  }
+  function receipt(){
+    if(document.hidden||bubble.hidden||!bubble.isConnected||root.hidden||list.children.length!==4||!ctx.backend?.call)return;
+    const box=bubble.getBoundingClientRect();
+    if(!box.width||!box.height||box.left<0||box.right>innerWidth+1||box.top<0||box.bottom>innerHeight+1)return;
+    const snapshotRows=list.querySelectorAll('.account-meter:not([data-level=missing])').length;
+    const hasToday=/\d/.test(daily.textContent);
+    const visibleAccounts=[...list.children].filter(row=>{
+      const area=list.getBoundingClientRect(),rect=row.querySelector('.account-title').getBoundingClientRect();
+      return rect.top>=area.top-1&&rect.bottom<=area.bottom+1;
+    }).length;
+    const data={view:'account-center',width:Math.round(box.width),height:Math.round(box.height),snapshotRows,hasToday,visibleAccounts};
+    const signature=JSON.stringify(data);
+    if(!visibleAccounts||signature===reported)return;
+    reported=signature;
+    Promise.resolve(ctx.backend.call('rendered',data)).catch(()=>{if(reported===signature)reported=''});
+  }
+  function visible(enabled){
+    if(enabled===!root.hidden)return;
+    root.hidden=!enabled;bubble.classList.toggle('account-center',enabled);
+    if(enabled){bubble.title='';bubble.setAttribute('aria-label','账号中心 · 4 个账号')}
+    reload.title=enabled?'检查全部账号并刷新本机快照':'刷新本机快照与今日用量';
+    reload.setAttribute('aria-label',reload.title);layout();
+  }
+  async function inspect(manual=false){
+    if(disposed||writing)return;
+    if(reading){refreshAgain=true;return}
+    reading=true;busy();
+    if(manual)refresh();
+    try{
+      const p=await rpc('warmPlanRead');
+      if(disposed)return;
+      if(p?.state!=='ready')throw Error();
+      if(!p.stack){visible(false);return}
+      const audit=p.audit;
+      health=audit?.state||'error';
+      const accounts=audit?.accounts;
+      if(!Array.isArray(accounts)||accounts.length!==4)throw Error();
+      const snapshots=accounts.flatMap(a=>a.windows||[]).map(w=>w.at).filter(Number.isFinite);
+      const last=snapshots.length?new Date(Math.max(...snapshots)):null;
+      set(asof,last?'快照 '+last.toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'}):'');
+      asof.title=last?'最近预热快照 '+last.toLocaleString('zh-CN')+'，各档时间可点击查看':'等待首次预热';
+      for(const a of [...accounts].sort((x,y)=>Number(!!y.current)-Number(!!x.current)||x.slot-y.slot)){
+        if(!cells.has(a.slot))cells.set(a.slot,make(a));
+        const cell=cells.get(a.slot);cell.account=a;list.append(cell.row);
+      }
+      visible(true);paint(Date.now());
+      if(p.last?.finishedAt)assist.warmResult(p.last);
+      if(manual)note(health==='ready'?'4 条路由就绪 · 已重读本机额度快照':xiWarmReasons[health]||'连接异常，请检查 CC Switch',health!=='ready');
+      if(health==='busy'||p.last?.state==='running'){revision='';probeAt=Date.now()+3000}
+    }catch{
+      if(!disposed){health='error';revision='';probeAt=Date.now()+15000;if(manual)note('检查失败，请稍后重试。',true)}
+    }finally{
+      reading=false;
+      if(!disposed){busy();if(refreshAgain){refreshAgain=false;inspect()}}
+    }
+  }
+  async function send(e){
+    if(!e.isTrusted||writing||reading||disposed||health!=='ready'||document.hidden||document.hasFocus?.()===false)return;
+    writing=true;busy();note('正在核对周期和冷却状态…');
+    let r;
+    try{r=await rpc('warmSmart',125000)}catch{}
+    writing=false;if(disposed)return;
+    note(xiWarmSummary(r)||xiWarmReasons[r?.state]||'结果未确认，请查看历史。',!['ready','skipped'].includes(r?.state));
+    busy();await inspect();
+  }
+  function tick(now){
+    if(disposed||document.hidden||!ctx.canRestartCodex||!ctx.backend?.call)return;
+    if(now>=tickAt&&!bubble.hidden&&!root.hidden)paint(now);
+    if(now<probeAt||watching||writing||reading)return;
+    probeAt=now+10000;watching=true;
+    Promise.resolve().then(()=>rpc('warmWatch')).then(r=>{
+      if(disposed)return;
+      if(r?.state==='disabled'){visible(false);revision='';probeAt=Date.now()+60000;return}
+      if(r?.state==='ready'&&r.revision&&revision!==r.revision){revision=r.revision;return inspect()}
+    }).catch(()=>{}).finally(()=>{watching=false});
+  }
+  return {enabled:()=>!root.hidden,tick,paint,inspect,readings,
+    label:slot=>cells.has(slot)?title(cells.get(slot).account):'账号 '+slot,
+    fit(space){const small=space<421;bubble.toggleAttribute('data-small-room',small);
+      if(compact!==small){compact=small;paint(Date.now())}},
+    wake(){probeAt=0;tickAt=0},dispose(){disposed=true;clearTimeout(clearTimer)}};
 }
 function xiCompanion(ctx,container,refresh){
   const key='companion-layout-v1';
@@ -123,7 +364,7 @@ function xiCompanion(ctx,container,refresh){
   const quota=el('section','quota-detail','',dock);
   quota.hidden=true;quota.setAttribute('aria-label','额度详情');
   const heading=el('div','widgetrow','',quota);
-  el('h4','','✦  额度详情',heading);
+  const quotaTitle=el('h4','','✦  额度详情',heading);
   const hide=el('button','','×',heading);
   hide.type='button';hide.setAttribute('aria-label','关闭额度详情');
   const blocks=labels.map(label=>{
@@ -134,7 +375,7 @@ function xiCompanion(ctx,container,refresh){
       reset:el('small','','',block),at:el('small','','',block)};
   });
   const hint=el('div','missing-help','请启用或更新「用量统计」插件，查看今日明细。',quota);
-  let ticker=null,trigger=null,quotaThread;
+  let ticker=null,trigger=null,quotaThread,quotaSlot=null;
   function blocked(){
     if(!quota.hidden)return true;
     try{return !!ctx.get?.('xiningUsageDetailsV1')?.isOpen?.()}catch{return false}
@@ -142,6 +383,8 @@ function xiCompanion(ctx,container,refresh){
   const controls=xiControls(ctx,dock,size,options,layout,save,blocked,
     key=>{if(assist.prefs.updates)motion.updateAction?.(key)});
   const assist=xiAssistant(ctx,dock,motion,controls,layout,blocked);
+  const center=xiAccountCenter(ctx,bubble,reload,daily,controls,assist,later,refresh,
+    now=>xiQuotaRows(limits,now),(slot,i,node)=>showQuota(i,slot,node));
   let limits=[],todayTokens=null,date='',received=0,source=null,anchor=null,drag=null,nextCheck=0,
     disposed=false,verified=false,frame=0,showing=false,clickAfterDrag=false,lastRequest=0;
   function stamp(ms){
@@ -178,7 +421,9 @@ function xiCompanion(ctx,container,refresh){
     daily.title=details.at(-1)+' · 点击查看今日明细';
     details.push('点击额度查看详情，点击 ↻ 刷新');
     if(!quota.hidden)paintQuota(rows,now);
-    bubble.title=details.join('\n');bubble.setAttribute('aria-label',details.join('，'));
+    center.paint(now);
+    bubble.title=center.enabled()?'':details.join('\n');
+    bubble.setAttribute('aria-label',center.enabled()?'账号中心 · 4 个账号':details.join('，'));
   }
   function update(data){
     if(disposed||!data||data===source)return;
@@ -218,7 +463,8 @@ function xiCompanion(ctx,container,refresh){
     // Keep the send button accessible even with a narrow chat or an open side panel.
     const reading=panel==='history'||panel==='update';
     const editing=panel==='size'||panel==='history';
-    const panelWidth=editing?348:reading?336:panel?220:options.collapsed?0:150;
+    const overview=center.enabled()&&!panel&&!options.collapsed;
+    const panelWidth=editing?348:reading?336:panel?220:options.collapsed?0:overview?Math.min(258,w-24):150;
     // Keep the editor's footprint independent of the slider value, including
     // at mouse-up and when switching between a tab and its version history.
     const maxPet=Math.min(240,w-28);
@@ -255,11 +501,11 @@ function xiCompanion(ctx,container,refresh){
       reading?Math.min(424,Math.max(180,bottom-pet)):panel==='quota'?(hint.hidden?279:315):panel?215:45;
     if(panel)bottom=Math.min(h-5,Math.max(bottom,clearance+56));
     pet=Math.min(pet,Math.max(56,bottom-clearance));
-    const expanded=!panel&&!options.collapsed&&bottom>=pet+161;
-    const min=Math.min(bottom-pet,expanded?159:clearance),max=bottom-pet;
+    const expanded=!panel&&!options.collapsed&&bottom>=pet+(overview?218:161);
+    const min=Math.min(bottom-pet,expanded?(overview?244:159):clearance),max=bottom-pet;
     const reach=Math.max(pet,panelWidth);
     const fits=!card||(left?rect.left+10+reach<card.left-4:rect.right-10-reach>card.right+4);
-    const edge=assist.prefs.edge&&!panel&&rect.top>pet+175&&fits;
+    const edge=assist.prefs.edge&&!panel&&rect.top>pet+(overview?248:175)&&fits;
     bounds={min,max,pet,w,margin,hadCard:!!card,placement:placement(rect,card)};
     const y=edge?Math.round(rect.top-pet+3):Math.round(min+options.y*(max-min));
     dock.style.setProperty('--pet',pet+'px');
@@ -270,7 +516,7 @@ function xiCompanion(ctx,container,refresh){
     dock.style.left=left?margin+'px':'auto';
     dock.style.right=left?'auto':margin+'px';
     if(edge){
-      dock.style.left=clamp(left?rect.left+10:rect.right-pet-10,margin,w-pet-margin)+'px';dock.style.right='auto';
+      dock.style.left=clamp(left?rect.left+10:rect.right-pet-10,margin+(left?0:reach-pet),w-pet-margin-(left?reach-pet:0))+'px';dock.style.right='auto';
     }
     dock.classList.toggle('perched',edge);
     motion.perch?.(edge);
@@ -278,6 +524,9 @@ function xiCompanion(ctx,container,refresh){
     dock.style.bottom='auto';
     dock.classList.toggle('left',left);
     bubble.hidden=!expanded;
+    if(overview){
+      dock.style.setProperty('--account-room',Math.max(0,y-24)+'px');center.fit(y-24);
+    }
     face.setAttribute('aria-expanded',String(expanded));
     host.hidden=false;showing=true;motion.show(true);
     check();
@@ -314,6 +563,7 @@ function xiCompanion(ctx,container,refresh){
   }
   const resize=typeof ResizeObserver==='function'?new ResizeObserver(later):null;
   function follow(node){
+    if(node)center.tick(Date.now());
     if(node&&Date.now()>=nextCheck)render();
     if(node===anchor){
       if(showing&&!drag){
@@ -390,6 +640,7 @@ function xiCompanion(ctx,container,refresh){
   face.onpointerup=e=>finish(e,true);
   face.onpointercancel=face.onlostpointercapture=e=>finish(e,false);
   function paintQuota(rows,now){
+    if(quotaSlot)rows=center.readings(quotaSlot,now);
     rows.forEach((r,i)=>{
       const b=blocks[i];
       b.left.textContent=r?.left!=null?r.left+'%':'—';
@@ -415,8 +666,10 @@ function xiCompanion(ctx,container,refresh){
     stopClock();quota.hidden=true;
     if(restore){layout();trigger?.focus?.({preventScroll:true})}
   }
-  function showQuota(index){
-    trigger=index<0?daily:amounts[index].parentElement;
+  function showQuota(index,slot=null,origin=null){
+    quotaSlot=slot;
+    quotaTitle.textContent=slot?'✦  '+center.label(slot)+' 额度详情':'✦  额度详情';
+    trigger=origin||(index<0?daily:amounts[index].parentElement);
     hint.hidden=index>=0;
     blocks.forEach(({block},i)=>block.toggleAttribute('data-selected',i===index));
     quota.hidden=false;render();layout();quota.scrollTop=0;startClock();
@@ -438,6 +691,7 @@ function xiCompanion(ctx,container,refresh){
   };
   reload.onclick=()=>{
     if(Date.now()-lastRequest<1200)return;
+    if(center.enabled()){lastRequest=Date.now();center.inspect(true);return}
     lastRequest=Date.now();render();refresh();
   };
   // No document-wide pointer listeners, cursor tracking, or independent polling.
@@ -447,7 +701,7 @@ function xiCompanion(ctx,container,refresh){
   const url=ctx.asset?.('assets/companion.webp');
   if(url)photo.src=url;else photo.onerror();
   window.addEventListener('resize',later);
-  const wake=()=>{if(document.hidden)stopClock();else{render();later();startClock()}};
+  const wake=()=>{if(document.hidden)stopClock();else{center.wake();render();later();startClock()}};
   document.addEventListener('visibilitychange',wake);
   return {host,follow,update,inherit,assist,track(id,data,waiting){
     if(!quota.hidden&&quotaThread!==id){hideQuota(false);layout()}
@@ -456,7 +710,7 @@ function xiCompanion(ctx,container,refresh){
     if(transition==='complete')motion.burst?.();
     controls.sync(id,data,transition);assist.track(id,data,waiting,transition);
   },dispose(){
-    disposed=true;stopClock();resize?.disconnect();assist.dispose();motion.dispose();controls.dispose();
+    disposed=true;stopClock();center.dispose();resize?.disconnect();assist.dispose();motion.dispose();controls.dispose();
     if(frame&&typeof cancelAnimationFrame==='function')cancelAnimationFrame(frame);
     window.removeEventListener('resize',later);
     document.removeEventListener('visibilitychange',wake);

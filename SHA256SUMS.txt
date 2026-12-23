@@ -1,1 +1,1 @@
-bbd1552456b2b0180ad6ace803988143919adb8cdb3006842a1886b3fa7a48d5  xining-dragon-1.38.1.zip
+bcf5cfbd1a7cfd32791ecbd6c42cd8e5fb2a1718b6c352e752ce32770d235894  xining-dragon-1.39.0.zip
