@@ -393,10 +393,86 @@ def current_route():
         return int(rows[0][0][-1]) if len(rows)==1 else None
     except (OSError, ValueError, sqlite3.Error):
         return None
+def recent_local_windows():
+    """Read only recent numeric token events, also from the standalone timer."""
+    home = Path(os.getenv("CODEX_HOME") or (Path.home()/".codex")).resolve()
+    try:
+        index = max(home.glob("state_*.sqlite"), key=lambda f: f.stat().st_mtime)
+        with closing(sqlite3.connect(index.as_uri()+"?mode=ro", uri=True, timeout=.4)) as db:
+            files = db.execute("SELECT rollout_path FROM threads ORDER BY updated_at DESC LIMIT 4").fetchall()
+    except (OSError, ValueError, sqlite3.Error):
+        return {}
+    now = millis()
+    latest, best = 0, {}
+    for (path,) in files:
+        try:
+            f = Path(os.path.normpath(path.removeprefix('\\\\?\\'))).resolve()
+            if f.suffix != ".jsonl" or not f.is_relative_to(home/"sessions"):
+                continue
+            stat = f.stat()
+            if now-stat.st_mtime*1000 > 18000000:
+                continue
+            with f.open("rb") as stream:
+                stream.seek(max(0, stat.st_size-524288))
+                lines = stream.read(524288).splitlines()
+            for line in reversed(lines):
+                if b'"event_msg"' not in line[:256] or b'"token_count"' not in line[:256]:
+                    continue
+                try:
+                    event = json.loads(line)
+                    payload = event["payload"]
+                    rate = payload["rate_limits"]
+                    if (event.get("type") != "event_msg" or payload.get("type") != "token_count"
+                            or not rate or rate.get("limit_id") not in (None, "codex")):
+                        continue
+                    at = int(datetime.fromisoformat(event["timestamp"]).timestamp()*1000)
+                    if not max(latest, now-18000000)<at<=now+3000:
+                        continue
+                    valid = {}
+                    for name in ("primary", "secondary"):
+                        row = rate.get(name) or {}
+                        m, used, reset = row.get("window_minutes"), row.get("used_percent"), row.get("resets_at")
+                        if (m in (300,10080) and type(used) in (int,float) and 0<=used<=100
+                                and type(reset) is int and now<reset*1000<=at+m*60000+120000):
+                            valid[m] = dict(minutes=m,used=used,reset=reset*1000,at=at)
+                    if len(valid)==2:
+                        latest, best = at, valid
+                        break
+                except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+                    continue
+        except (AttributeError, OSError, TypeError, ValueError):
+            continue
+    return best
+
+
+def merge_current(quotas, current):
+    # The Codex event itself has no account ID. Only use it when the selected
+    # route and a unique weekly boundary agree. Nearby accounts can have
+    # similar clocks, so an ambiguous or older event must never replace data.
+    if current not in ROUTES or any((i,10080) not in quotas for i in ROUTES):
+        return
+    fresh = recent_local_windows()
+    if not fresh:
+        return
+    week = quotas[current,10080]
+    if (fresh[10080]["at"] <= week["at"] or fresh[10080]["used"] < week["used"]
+            or abs(fresh[10080]["reset"]-week["reset"]) > 2500
+            or any(i != current and abs(quotas[i,10080]["reset"]-fresh[10080]["reset"])<=2500 for i in ROUTES)):
+        return
+    previous = quotas.get((current,300))
+    if previous and (fresh[300]["at"]<=previous["at"] or
+                     (fresh[300]["at"]<previous["reset"] and
+                      (abs(fresh[300]["reset"]-previous["reset"])>3000 or fresh[300]["used"]<previous["used"]))):
+        return
+    for m, row in fresh.items():
+        quotas[current,m] = dict(row, local=True)
+
+
 def account_rows(db, show_labels):
     names = labels() if show_labels else {}
     quotas = windows(db) if show_labels else {}
     current = current_route() if names else None
+    merge_current(quotas, current)
     ends = cooldowns(db)
     known = {}
     # Walk the timestamp index newest first and stop at the first real
@@ -575,6 +651,8 @@ def stack_batch(db, slots, origin, resumed, smart=False):
     if smart:
         check_stack()
         quotas = windows(db)
+        if any(m==10080 for _,m in quotas):
+            merge_current(quotas, current_route())
         for i in slots:
             if ends[i] <= at:
                 items[i]["state"] = smart_reason(quotas, i, at)

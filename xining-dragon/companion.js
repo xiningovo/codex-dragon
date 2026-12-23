@@ -143,7 +143,7 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
   history.setAttribute('aria-label','打开预热历史');
   const toggle=new Map(),cells=new Map();
   let disposed=false,reading=false,writing=false,watching=false,revision='',probeAt=0,
-      tickAt=0,health='',clearTimer=0,refreshAgain=false,compact=false,reported='',disconnected=0;
+      tickAt=0,health='',clearTimer=0,refreshAgain=false,compact=false,reported='',disconnected=0,localPeriod=0;
   const rpc=(action,timeout=15000)=>ctx.backend.call('startupUpdate',{action},{timeout});
   const set=(node,text)=>{if(node.textContent!==text)node.textContent=text};
   const title=a=>a.current?'主账号 · '+String(a.slot).padStart(2,'0'):'账号'+['一','二','三','四'][a.slot-1];
@@ -179,11 +179,12 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
       [new Date(w.at).toISOString(),w.minutes,w.used,w.reset/1000]),now);
     // Never copy one conversation's totals across accounts. Prefer a newer
     // local reading only on the selected route with the same reset window.
-    if(a.current){
+    if(a.current&&a.windows?.every(w=>w.local)){
       const latest=localRows(now);
       rows.forEach((r,i)=>{
         const live=latest[i];
-        if(r?.reset&&live?.left!=null&&live.at>r.at&&live.reset&&Math.abs(live.reset-r.reset)<=90000)rows[i]=live;
+        if(r?.reset&&live?.left!=null&&live.left<=r.left&&live.at>r.at&&live.reset&&
+           Math.abs(live.reset-r.reset)<=2500)rows[i]=live;
       });
     }
     return rows;
@@ -267,7 +268,7 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
       const snapshots=accounts.flatMap(a=>a.windows||[]).map(w=>w.at).filter(Number.isFinite);
       const last=snapshots.length?new Date(Math.max(...snapshots)):null;
       set(asof,last?'快照 '+last.toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'}):'');
-      asof.title=last?'最近预热快照 '+last.toLocaleString('zh-CN')+'，各档时间可点击查看':'等待首次预热';
+      asof.title=last?'最近额度快照 '+last.toLocaleString('zh-CN')+'，各档时间可点击查看':'等待首次预热';
       for(const a of [...accounts].sort((x,y)=>Number(!!y.current)-Number(!!x.current)||x.slot-y.slot)){
         if(!cells.has(a.slot))cells.set(a.slot,make(a));
         const cell=cells.get(a.slot);cell.account=a;list.append(cell.row);
@@ -307,6 +308,15 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
     }).catch(()=>{}).finally(()=>{watching=false});
   }
   return {enabled:()=>!root.hidden,tick,paint,inspect,readings,
+    localChanged(){
+      if(root.hidden||health!=='ready'||disposed)return;
+      const now=Date.now(),short=localRows(now)[0];
+      if(!short?.reset||short.reset<=now||Math.abs(short.reset-localPeriod)<3000)return;
+      localPeriod=short.reset;
+      const current=[...cells.values()].find(c=>c.account.current)?.account;
+      const saved=current?.windows?.find(w=>w.minutes===300);
+      if(saved&&saved.reset<=now&&short.at>saved.at){revision='';probeAt=0}
+    },
     label:slot=>cells.has(slot)?title(cells.get(slot).account):'账号 '+slot,
     fit(space){const small=space<421;bubble.toggleAttribute('data-small-room',small);
       if(compact!==small){compact=small;paint(Date.now())}},
@@ -434,6 +444,7 @@ function xiCompanion(ctx,container,refresh){
     received=data.at||Date.now();
     date=day(new Date(received));todayTokens=Number.isSafeInteger(data.today)?data.today:null;
     limits=data.limits||[];
+    center.localChanged();
     render();check();
   }
   // Layout once per changed anchor or resize. The whole overlay remains click-through.
