@@ -56,6 +56,8 @@ strong[data-low]{color:#ae5227}
 .account-center[data-notice] .account-list{max-height:max(40px,calc(var(--account-room,520px) - 162px))}
 .account-row{border-top:1px solid #e8e1f6;padding:4px 2px 5px}
 .account-title{width:100%;gap:6px;line-height:22px;text-align:left;padding:0 2px;font-weight:650;font-size:12px}
+.account-title b{white-space:nowrap;text-overflow:ellipsis;overflow:hidden;min-width:0}
+.account-title:before,.account-title:after,.account-title span{flex:none}
 .account-title:before{content:"";width:6px;height:6px;border-radius:50%;background:#aa94d5;box-shadow:0 0 0 2px #ede6fa;margin:0 2px}
 .account-title:after{content:"";width:5px;height:5px;margin:0 3px;border:solid #a091be;border-width:0 1.3px 1.3px 0;
  transform:rotate(-45deg)}
@@ -65,6 +67,8 @@ strong[data-low]{color:#ae5227}
 .account-row[data-tone=live] .account-title span{color:#6533bd;background:#eadfff}
 .account-row[data-tone=ok] .account-title:before{background:#40ad91;box-shadow:0 0 0 2px #daf4ec}
 .account-row[data-tone=ok] .account-title span{color:#237660;background:#e0f4ee}
+.account-center .account-row[data-color] .account-title:before{background:var(--mark);box-shadow:0 0 0 2px color-mix(in srgb,var(--mark) 18%,white)}
+.account-row[data-color] .account-title b{color:var(--mark)}
 .account-row[data-tone=warn] .account-title span,.account-message[data-error=true]{color:#a34743;background:#ffede8}
 .account-meter{font-size:10.5px;height:19px;gap:6px;width:100%;line-height:18px;color:#74638f;padding:0 2px}
 .account-meter .period{width:33px;text-align:left;white-space:nowrap}
@@ -146,7 +150,19 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
       tickAt=0,health='',clearTimer=0,refreshAgain=false,compact=false,reported='',disconnected=0,localPeriod=0;
   const rpc=(action,timeout=15000)=>ctx.backend.call('startupUpdate',{action},{timeout});
   const set=(node,text)=>{if(node.textContent!==text)node.textContent=text};
-  const title=a=>a.current?'主账号 · '+String(a.slot).padStart(2,'0'):'账号'+['一','二','三','四'][a.slot-1];
+  const profiles=controls.profiles;
+  const title=a=>profiles.get(a.slot)?.name?profiles.name(a.slot):
+    a.current?'主账号 · '+String(a.slot).padStart(2,'0'):'账号'+['一','二','三','四'][a.slot-1];
+  function arrange(accounts){
+    for(const a of profiles.order(accounts)){
+      if(!cells.has(a.slot))cells.set(a.slot,make(a));
+      const cell=cells.get(a.slot);cell.account=a;profiles.mark(cell.row,a.slot);list.append(cell.row);
+    }
+  }
+  profiles.changed=()=>{
+    if(disposed)return;
+    arrange([...cells.values()].map(c=>c.account));paint(Date.now());
+  };
   function note(value,error=false){
     clearTimeout(clearTimer);set(message,value);message.dataset.error=String(error);
     bubble.toggleAttribute('data-notice',!!value);
@@ -213,7 +229,7 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
       const tag=missing?'连接异常':latest==='pending'?'预热中':rows.some(r=>r?.left===0)?'额度用完':
         alert?'查看异常':a.current?'使用中':active?'已预热':period?'待预热':'暂无快照';
       set(badge,tag);
-      const meta=[a.label,a.current?'CC Switch 当前选择':'',xiWarmReasons[latest]].filter(Boolean).join(' · ');
+      const meta=[title(a),a.label,a.current?'CC Switch 当前选择':'',xiWarmReasons[latest]].filter(Boolean).join(' · ');
       if(head.title!==meta)head.title=meta;
       lines.forEach(({item,bar,text,time,label},i)=>{
         const r=rows[i],n=r?.left;
@@ -269,10 +285,7 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
       const last=snapshots.length?new Date(Math.max(...snapshots)):null;
       set(asof,last?'快照 '+last.toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'}):'');
       asof.title=last?'最近额度快照 '+last.toLocaleString('zh-CN')+'，各档时间可点击查看':'等待首次预热';
-      for(const a of [...accounts].sort((x,y)=>Number(!!y.current)-Number(!!x.current)||x.slot-y.slot)){
-        if(!cells.has(a.slot))cells.set(a.slot,make(a));
-        const cell=cells.get(a.slot);cell.account=a;list.append(cell.row);
-      }
+      profiles.use(audit);arrange(accounts);
       visible(true);paint(Date.now());
       if(p.last?.finishedAt)assist.warmResult(p.last);
       if(manual)note(health==='ready'?'4 条路由就绪 · 已重读本机额度快照':xiWarmReasons[health]||'连接异常，请检查 CC Switch',health!=='ready');

@@ -476,7 +476,7 @@ export default function localUsage({dataDir} = {}) {
           return await warmPlan(args);
         }finally{warmPlanRead=null}
       }
-      if(['warmHistory','warmExport'].includes(args?.action))return warmPlan(args);
+      if(['warmStats','warmHistory','warmExport'].includes(args?.action))return warmPlan(args);
       if(!existsSync(updater))return {state:'quiet'};
       if(args?.action==='poll'){
         const rows=Object.values(pluginUpdate({action:'status'}));

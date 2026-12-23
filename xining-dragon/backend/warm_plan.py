@@ -11,7 +11,7 @@ import sys
 import tempfile
 import time
 import uuid
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -308,9 +308,9 @@ def entries(db, before=0, limit=None):
         if origin not in ("scheduled", "manual") or type(at) is not int:
             continue
         parts = []
-        for slot, state, cost, tokens, retries, reason in db.execute(
-                "SELECT slot,state,ms,tokens,retries,reason FROM items WHERE batch=? ORDER BY slot", (ident,)):
-            item = public_item(slot, state, cost, tokens, retries, reason, at)
+        for slot, state, cost, tokens, retries, reason, submitted in db.execute(
+                "SELECT slot,state,ms,tokens,retries,reason,submitted FROM items WHERE batch=? ORDER BY slot", (ident,)):
+            item = public_item(slot, state, cost, tokens, retries, reason, submitted or at)
             if item:
                 parts.append(item)
         if parts:
@@ -341,6 +341,51 @@ def history(req):
     with path.open("x", encoding="utf-8") as f:
         json.dump(dict(days=30, exportedAt=millis(), batches=rows), f, indent=2)
     return dict(state="ready", count=len(rows), path=str(path))
+
+
+def statistics():
+    """Rolling windows by request time. Skips and unsent rows are not failures."""
+    if not stack_selected():
+        raise PlanError("unavailable")
+    with ledger() as db:
+        now = millis()
+        rows = db.execute("""
+            SELECT i.slot,i.state,i.ms,i.tokens,i.submitted,b.at
+            FROM items i JOIN batches b ON b.id=i.batch
+            WHERE b.origin IN ('manual','scheduled') AND b.at >= ?
+        """, (now-30*DAY,)).fetchall()
+    def bucket():
+        return dict(sent=0, success=0, skipped=0, unsent=0, pending=0,
+                    tokens=0, unknown=0, measured=0, elapsed=0)
+    def period(days):
+        groups = [bucket() for _ in range(5)]
+        for slot, state, ms, tokens, submitted, at in rows:
+            stamp = submitted if submitted is not None else at
+            if (slot not in ROUTES or state not in ITEM_STATES or type(stamp) is not int
+                    or not now-days*DAY <= stamp <= now):
+                continue
+            for g in (groups[0], groups[slot]):
+                if submitted is None:
+                    g["skipped" if state in ("active","exhausted","cooldown","unknown") else "unsent"] += 1
+                    continue
+                if state == "pending" and now-stamp <= 180000:
+                    g["pending"] += 1
+                    continue
+                g["sent"] += 1
+                if state == "completed":
+                    g["success"] += 1
+                    if type(ms) is int and ms >= 0:
+                        g["measured"] += 1
+                        g["elapsed"] += ms
+                if type(tokens) is int and tokens >= 0:
+                    g["tokens"] += tokens
+                else:
+                    g["unknown"] += 1
+        for g in groups:
+            elapsed = g.pop("elapsed")
+            g["meanMs"] = round(elapsed/g["measured"]) if g["measured"] else None
+        return dict(days=days, total=groups[0], accounts=[dict(slot=i, **groups[i]) for i in ROUTES])
+    return dict(state="ready", at=now, periods=[period(7), period(30)])
 
 
 def read_windows(response):
@@ -478,7 +523,7 @@ def account_rows(db, show_labels):
     # Walk the timestamp index newest first and stop at the first real
     # result for each route, even if the rest have never been used.
     for slot in ROUTES:
-        row = db.execute("""SELECT i.slot,i.state,i.ms,i.tokens,i.retries,i.reason,b.at
+        row = db.execute("""SELECT i.slot,i.state,i.ms,i.tokens,i.retries,i.reason,COALESCE(i.submitted,b.at)
                             FROM batches b CROSS JOIN items i ON i.batch=b.id
                             WHERE i.slot=? AND i.state NOT IN ('cooldown','active','exhausted','unknown')
                             ORDER BY b.at DESC,b.id DESC LIMIT 1""", (slot,)).fetchone()
@@ -595,22 +640,26 @@ def stack_audit():
     with ledger(models) as db:
         accounts = account_rows(db, models is not None)
     return dict(dict.fromkeys(COUNTERS, 0), state=state, stack=True, managed=True, sent=0,
+                profile=quota_scope().hex() if models else None,
                 total=4, ready=4 if state == "ready" else 0, accounts=accounts)
 
 
-def finish_batch(db, at, started, origin, resumed, items, ident, results, smart=False):
+def finish_batch(db, at, started, origin, resumed, items, ident, results, smart=False, job=None):
     ms = (time.perf_counter_ns()-started)//1000000
     with db:
         if ident is None:
             ident = db.execute("INSERT INTO batches(at,origin,resumed) VALUES(?,?,?)",
                                (at, origin, resumed)).lastrowid
-        db.execute("UPDATE batches SET ms=?,smart=? WHERE id=?", (ms, smart, ident))
+        db.execute("UPDATE batches SET ms=?,smart=?,resumed=? WHERE id=?", (ms, smart, resumed, ident))
         db.executemany("""INSERT OR REPLACE INTO items(batch,slot,state,ms,tokens,submitted,retries,reason)
                           VALUES(?,?,?,?,?,?,?,?)""",
                        [(ident, i, r["state"], r.get("ms"), r.get("tokens"), r.get("submitted"), r["retries"], r.get("reason"))
                         for i, r in items.items()])
     counts = dict.fromkeys(COUNTERS, 0)
-    counts.update(total=len(items), managed=True, stack=True, sent=len(results), overlap=False, model=0,smart=smart)
+    if job is not None:
+        job["batch"] = ident
+    counts.update(total=len(items), managed=True, stack=True,
+                  sent=sum("submitted" in r for r in items.values()), overlap=False, model=0,smart=smart)
     for label in ("completed", "cooldown", "limited", "rejected", "invalid", "transport", "unsent", "interrupted",
                   "active", "exhausted", "unknown"):
         counts[label] = sum(r["state"] == label for r in items.values())
@@ -642,26 +691,69 @@ def smart_reason(quotas, slot, at):
     return "active" if short["reset"] > at else "unsent"
 
 
-def stack_batch(db, slots, origin, resumed, smart=False):
+RETRYABLE = ("offline", "disconnected", "unsent")
+
+
+def check_job(job):
+    if job is None:
+        return
+    p = read()
+    now = millis()
+    if (not p["enabled"] or p["revision"] != job["revision"] or
+            (p.get("last") or {}).get("at") != job["start"] or
+            not job["start"] <= now <= job["expires"] or
+            job["scope"] != quota_scope() or managed_selected()):
+        raise PlanError("cancelled")
+
+
+def stack_batch(db, slots, origin, resumed, smart=False, job=None):
     import threading
     from concurrent.futures import ThreadPoolExecutor, as_completed
     at, started = millis(), time.perf_counter_ns()
     ends = cooldowns(db)
     items = {i: dict(state="cooldown" if ends[i] > at else "unsent", retries=0) for i in slots}
+    ident = job.get("batch") if job else None
+    if job:
+        check_job(job)
+    if ident:
+        # Resume the original batch under managed.lock. Only slots with a
+        # definitive pre-POST failure and no reservation can be reconsidered.
+        row = db.execute("SELECT at,smart FROM batches WHERE id=? AND origin='scheduled'", (ident,)).fetchone()
+        if not row or bool(row[1]) != smart:
+            raise PlanError("cancelled")
+        original = row[0]
+        previous = db.execute("SELECT slot,state,ms,tokens,submitted,retries,reason FROM items WHERE batch=?",
+                              (ident,)).fetchall()
+        if {r[0] for r in previous} != set(slots):
+            raise PlanError("cancelled")
+        for i, state, cost, tokens, stamp, retries, reason in previous:
+            if stamp is not None or state not in RETRYABLE:
+                items[i] = dict(state=state, ms=cost, tokens=tokens, retries=retries, reason=reason)
+                if stamp is not None:
+                    items[i]["submitted"] = stamp
+            elif ends[i]-600000 >= original:
+                # A manual warmup may have happened even more than 10 minutes ago.
+                items[i]["state"] = "cooldown"
+            else:
+                items[i].update(retries=retries+1, reason=reason or state)
+        resumed = True
     if smart:
-        check_stack()
+        # Eligibility is read locally. inspect_stack verifies the binding before
+        # any submission, including when CC Switch was offline at the boundary.
+        if not job:
+            check_stack()
         quotas = windows(db)
         if any(m==10080 for _,m in quotas):
             merge_current(quotas, current_route())
         for i in slots:
-            if ends[i] <= at:
+            if items[i]["state"] == "unsent" and "submitted" not in items[i]:
                 items[i]["state"] = smart_reason(quotas, i, at)
-    active = [i for i in slots if items[i]["state"]=="unsent"]
-    results, conns, ident = {}, {}, None
+    active = [i for i in slots if items[i]["state"]=="unsent" and "submitted" not in items[i]]
+    results, conns = {}, {}
     if active:
         # Only retry preflight and failed local TCP connects. Nothing on this
         # path has written a model request, including the already-open sockets.
-        delays = (0, 2, 6, 15) if origin == "scheduled" else (0, 1, 2)
+        delays = (0,) if ident else (0, 2, 6, 15) if origin == "scheduled" else (0, 1, 2)
         try:
             with ThreadPoolExecutor(max_workers=len(active)) as pool:
                 for attempt, delay in enumerate(delays):
@@ -669,7 +761,8 @@ def stack_batch(db, slots, origin, resumed, smart=False):
                     if delay:
                         time.sleep(delay)
                     for i in waiting:
-                        items[i]["retries"] = attempt
+                        if not ident:
+                            items[i]["retries"] = attempt
                     try:
                         routes = inspect_stack()
                         if not connected():
@@ -682,9 +775,9 @@ def stack_batch(db, slots, origin, resumed, smart=False):
                         continue
                     port, models, _ = routes
                     jobs = {i: pool.submit(stack_connect, port) for i in waiting}
-                    for i, job in jobs.items():
+                    for i, future in jobs.items():
                         try:
-                            conn = job.result()
+                            conn = future.result()
                         except Exception:
                             conn = None  # no POST was attempted on this socket
                         if conn:
@@ -696,26 +789,38 @@ def stack_batch(db, slots, origin, resumed, smart=False):
                 if conns:
                     if check_stack() != routes:
                         raise PlanError("binding")
+                    if job and not connected():
+                        raise PlanError("offline")
                     scope = quota_scope()
                     # Durably reserve before releasing any worker. A crash or
                     # timeout leaves the cooldown intact and the result unknown.
-                    submitted = millis()
-                    with db:
-                        ident = db.execute("INSERT INTO batches(at,origin,resumed,smart) VALUES(?,?,?,?)",
-                                           (at, origin, resumed, smart)).lastrowid
+                    with (locked(wait=5) if job else nullcontext()), db:
+                        check_job(job)
+                        submitted = millis()
+                        if ident is None:
+                            ident = db.execute("INSERT INTO batches(at,origin,resumed,smart) VALUES(?,?,?,?)",
+                                               (at, origin, resumed, smart)).lastrowid
                         for i, item in items.items():
                             if i in conns:
                                 item.update(submitted=submitted, state="pending")
-                            db.execute("INSERT INTO items(batch,slot,state,submitted,retries,reason) VALUES(?,?,?,?,?,?)",
-                                       (ident, i, item["state"], item.get("submitted"), item["retries"], item.get("reason")))
+                            if not job or not job.get("batch"):
+                                db.execute("INSERT INTO items(batch,slot,state,submitted,retries,reason) VALUES(?,?,?,?,?,?)",
+                                           (ident, i, item["state"], item.get("submitted"), item["retries"], item.get("reason")))
+                            elif i in conns:
+                                changed = db.execute("""UPDATE items SET state='pending',submitted=?,retries=?,reason=?
+                                    WHERE batch=? AND slot=? AND submitted IS NULL
+                                      AND state IN ('offline','disconnected','unsent')""",
+                                    (submitted, item["retries"], item.get("reason"), ident, i))
+                                if changed.rowcount != 1:
+                                    raise PlanError("cancelled")
                     replace(HOME/"cc-stack-v1/last-submit-ms", str(submitted).encode("ascii"))
                     gate = threading.Barrier(len(conns))
                     jobs = {pool.submit(stack_post, conn, models[i-1], gate): i for i, conn in conns.items()}
-                    for job in as_completed(jobs):
-                        i = jobs[job]
+                    for future in as_completed(jobs):
+                        i = jobs[future]
                         quotas = []
                         try:
-                            reply = job.result()
+                            reply = future.result()
                             a, b, state, tokens = reply[:4]
                             quotas = reply[4] if len(reply)>4 else []
                             results[i] = a, b, state, tokens
@@ -740,16 +845,18 @@ def stack_batch(db, slots, origin, resumed, smart=False):
                         except (OSError, sqlite3.Error):
                             pass
         except PlanError as exc:
+            if str(exc) in ("busy", "cancelled"):
+                raise
             for i in active:
                 if items[i]["state"] == "unsent":
                     items[i]["state"] = str(exc)
         finally:
             for conn in conns.values():
                 conn.close()
-    return finish_batch(db, at, started, origin, resumed, items, ident, results, smart)
+    return finish_batch(db, at, started, origin, resumed, items, ident, results, smart, job)
 
 
-def stack_execute(offline, slot=None, origin="manual", resumed=False, smart=False):
+def stack_execute(offline, slot=None, origin="manual", resumed=False, smart=False, job=None):
     try:
         if offline:
             return stack_audit()
@@ -764,7 +871,7 @@ def stack_execute(offline, slot=None, origin="manual", resumed=False, smart=Fals
                 with locked("managed.lock"):
                     acquired = True
                     with ledger() as db:
-                        return stack_batch(db, ROUTES if slot is None else (slot,), origin, resumed, smart)
+                        return stack_batch(db, ROUTES if slot is None else (slot,), origin, resumed, smart, job)
             except PlanError as exc:
                 if acquired or str(exc) != "busy" or index == len(waits)-1:
                     raise
@@ -894,6 +1001,9 @@ class Scheduler:
             return False
         if (stack_selected() or managed_selected() or tool()[1]) and SCRIPT.read_bytes() != Path(__file__).read_bytes():
             return False
+        if stack_selected() and (task.Definition.Settings.MultipleInstances != 1 or
+                                 task.Definition.Settings.ExecutionTimeLimit not in ("PT65M", "PT1H5M")):
+            return False
         triggers = task.Definition.Triggers
         actual = [t.StartBoundary[11:16] for t in triggers
                   if t.Enabled and t.Type == 2 and t.DaysInterval == 1]
@@ -911,8 +1021,10 @@ class Scheduler:
         s.WakeToRun = False
         s.DisallowStartIfOnBatteries = False
         s.StopIfGoingOnBatteries = False
-        s.MultipleInstances = 2  # TASK_INSTANCES_IGNORE_NEW
-        s.ExecutionTimeLimit = "PT4M"
+        # Queue a close next boundary while the previous worker is winding
+        # down. A connected run still exits immediately upon completion.
+        s.MultipleInstances = 1 if stack_selected() else 2
+        s.ExecutionTimeLimit = "PT65M" if stack_selected() else "PT4M"
         for dt in boundaries(times, now, True):
             trigger = d.Triggers.Create(2)
             trigger.DaysInterval = 1
@@ -939,6 +1051,8 @@ def view(p, now, scheduler=None):
     last = p["last"]
     if last and last["state"] == "running" and now * 1000 - last["at"] > 180000:
         last = {**last, "state": "interrupted"}
+    if last and last["state"] == "waiting" and (not on or now*1000 > last["expires"]):
+        last = {**last, "state": "cancelled" if not on else "expired"}
     synced = not on or (scheduler or Scheduler()).matches(p)
     upcoming = min(boundaries(p["times"], now, True)) if on and synced else None
     managed = managed_selected() or stack_selected()
@@ -952,6 +1066,8 @@ def view(p, now, scheduler=None):
 
 
 def settings(req):
+    if req["action"] == "warmStats":
+        return statistics()
     if req["action"] == "warmSmart":
         if not stack_selected():
             raise PlanError("unavailable")
@@ -982,6 +1098,8 @@ def settings(req):
         p = dict(old, enabled=req["enabled"], times=times if req["enabled"] else old["times"],
                  smart=req.get("smart", old.get("smart",False)) if stack_selected() else False,
                  revision=old["revision"] + 1, since=int(now))
+        if (p.get("last") or {}).get("state") == "waiting":
+            p["last"] = dict(p["last"], state="cancelled")
         # Commit under the same lock used by --run. A failed registration
         # restores the old configuration, including its deduplication keys.
         write(p)
@@ -1122,6 +1240,44 @@ def wait_for_reset(plan, due):
                 and deadline <= millis() <= start+3600000)
 
 
+def scheduled_stack(p, due, now):
+    # No extra trigger, resident agent, or network request for checking the
+    # internet. The original scheduled worker waits only on proven non-sends.
+    start = p["last"]["at"]
+    until = min(due+3600, min(boundaries(p["times"], due, True)).timestamp()-.001)
+    job = dict(start=start, expires=int(until*1000), revision=p["revision"], scope=quota_scope())
+    smart = p.get("smart") is True
+    result = stack_execute(False, origin="scheduled", resumed=now-due>=60, smart=smart, job=job)
+    # Never keep managed.lock or a SQLite connection open during this wait.
+    deadline = time.monotonic()+max(0, (job["expires"]-millis())/1000)
+    attempt = 0
+    while job.get("batch"):
+        pending = [i for i, reason in result.get("issues", []) if reason in RETRYABLE]
+        if not pending:
+            break
+        waiting = dict(result, state="waiting", pending=pending, expires=job["expires"], at=start)
+        with locked(wait=5):
+            check_job(job)
+            current = read()
+            if current["last"] != waiting:
+                current["last"] = waiting
+                write(current)
+        delay = min((10, 20, 30, 60)[min(attempt,3)], deadline-time.monotonic())
+        if delay <= 0:
+            return dict(result, state="expired")
+        time.sleep(delay)
+        attempt += 1
+        if millis() >= job["expires"] or time.monotonic() >= deadline:
+            return dict(result, state="expired")
+        check_job(job)
+        if not connected():
+            continue
+        retry = stack_execute(False, origin="scheduled", resumed=True, smart=smart, job=job)
+        if retry["state"] != "busy":
+            result = retry
+    return result
+
+
 def run(now, dispatch=None):
     with locked(wait=5):
         p = read()
@@ -1138,18 +1294,23 @@ def run(now, dispatch=None):
     try:
         if dispatch:
             result = dispatch()
-        elif stack_selected() and not wait_for_reset(p, due):
-            result = {"state":"cancelled", "sent":0}
+        elif stack_selected():
+            if not wait_for_reset(p, due):
+                result = {"state":"cancelled", "sent":0}
+            else:
+                result = scheduled_stack(p, due, now)
         else:
             result = execute(origin="scheduled", resumed=now-due >= 60,smart=p.get("smart") is True)
+    except PlanError as exc:
+        result = {"state": str(exc)}
     except Exception:
         result = {"state": "interrupted"}
     if isinstance(result, str):
         result = {"state": result}
     with locked(wait=5):
         latest = read()
-        if latest["last"] == p["last"]:
-            latest["last"].update(result)
+        if (latest["last"] or {}).get("at") == p["last"]["at"]:
+            latest["last"] = dict(result, at=p["last"]["at"])
             if stack_selected():
                 latest["last"]["finishedAt"] = millis()
             write(latest)

@@ -138,6 +138,38 @@ const xiControlsCss=`
 .warm-entry-body{padding:3px 0 0;line-height:1.6;overflow-wrap:anywhere}
 .warm-board .warm-export,.warm-board .warm-more{background:#f3edfe}
 .warm-board .warm-more{width:100%;margin-top:5px}
+.warm-board-nav{max-width:100%}
+.warm-board-nav button{padding:5px 6px}
+.warm-board .warm-account .warm-number[data-color],.warm-edit-row .warm-number[data-color]{background:var(--mark);color:white}
+.warm-edit-row{border-bottom:1px solid #eee8f7;padding:5px 0}
+.warm-edit-line{display:grid;grid-template-columns:21px minmax(0,1fr) 25px 25px;gap:5px;align-items:center}
+.warm-edit-line input{width:100%;min-width:0;font:inherit;font-size:12px;color:#493966;border:1px solid #ded2ef;background:#fff;
+ border-radius:7px;outline-offset:1px;padding:4px 6px;user-select:text}
+.warm-edit-line input:focus{outline:2px solid #b89ae8}
+.warm-edit-line button,.warm-edit-reset{background:#f2edfb}
+.warm-edit-line button:disabled{opacity:.35}
+.warm-colors{display:flex;align-items:center;gap:4px;margin:4px 0 0 26px;flex-wrap:wrap}
+.warm-colors .warm-swatch{width:22px;height:21px;border-radius:6px;display:grid;place-items:center;padding:0}
+.warm-swatch:before{content:"";width:13px;height:13px;display:block;background:var(--swatch);border-radius:50%}
+.warm-swatch[aria-pressed=true]{box-shadow:0 0 0 1px var(--swatch);background:#f4effc}
+.warm-swatch:first-child:before{background:linear-gradient(135deg,#8c6ace 50%,#3ea787 50%)}
+.warm-board .warm-edit-save{color:white;background:var(--accent);padding-inline:11px}
+.warm-board .warm-edit-save:hover:not(:disabled){background:#583b9e;color:white}
+.warm-board .warm-period[aria-pressed=true]{color:#5c349d;background:#eee6ff}
+.warm-stats-cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin:6px 0}
+.warm-stats-cards>div{padding:7px 3px;text-align:center;background:#f5f1fc;border-radius:9px;color:#74608f;font-size:11px;
+ overflow-wrap:anywhere}
+.warm-stats-cards b{display:block;color:#483068;font-weight:700;font-size:14px;margin-top:2px}
+.warm-stats-table{font-size:11px;display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;gap:7px 9px;
+ text-align:right;align-items:center;margin:9px 0}
+.warm-stats-table>span:nth-child(4n+1){text-align:left;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.warm-stats-table>span:nth-child(-n+4){color:#79698f}
+.warm-stat-name:before{content:"";display:inline-block;border-radius:50%;width:6px;height:6px;margin-right:4px;background:var(--mark,#9472d3)}
+.warm-stats-note,.warm-edit-help,.warm-wait{font-size:11px;color:#74658a;line-height:1.55;margin:6px 0 0;overflow-wrap:anywhere}
+.warm-wait{background:#fff5de;color:#885315;padding:6px 8px;border-radius:8px}
+@container settings-body (max-width:275px){
+ .warm-stats-table{gap:6px 4px;font-size:10.5px}.warm-stats-cards b{font-size:12px}
+ .warm-colors{margin-left:0}.warm-board-nav{width:100%;justify-content:space-around}}
 .warm-mode{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:12px;line-height:1.45;
  border-top:1px solid #ded3f3;padding:9px 1px 3px;color:#56416e;text-align:left}
 .warm-mode button{flex:none;font-weight:600;padding:5px 10px;background:#ece4fb;color:#644590;border-radius:9px}
@@ -585,18 +617,52 @@ function xiSettingPages(parent,btn,version,done,history,restartAction,preheatAct
   return ui;
 }
 const xiWarmReasons={
-  cancelled:'等待重置期间计划或时间发生变化，未发送',
+  cancelled:'计划或绑定已变化，已停止补跑',waiting:'等待连接恢复',expired:'补跑时限已过',
   active:'周期已激活',exhausted:'额度已用完',unknown:'缺少额度快照',
   completed:'成功',limited:'额度受限',rejected:'服务拒绝',invalid:'回复不完整',transport:'已提交，结果未知',
   disconnected:'未连接 CC Switch',binding:'绑定已变更',offline:'网络离线',unsent:'连接失败，未发送',
   pending:'预热中',interrupted:'结果未确认',cooldown:'冷却跳过',busy:'预热进行中',storage:'无法安全保存预热记录'
 };
-function xiWarmBoard(ctx,ui,card,btn,refresh){
+const xiMarkColors=['','#7550b8','#266fc2','#188572','#b55277','#aa6819','#526485'];
+const xiMarkNames=['自动','紫罗兰','湖蓝','青绿','玫瑰','琥珀','雾蓝'];
+function xiWarmProfiles(ctx){
+  let key='',rows=[];
+  const valid=v=>Array.isArray(v)&&v.length===4&&[1,2,3,4].every(n=>v.some(r=>r?.slot===n&&
+    typeof r.name==='string'&&r.name.length<=16&&xiMarkColors.includes(r.color)));
+  function use(audit){
+    const id=audit?.profile;
+    const k=/^[0-9a-f]{32}$/.test(id)?'warm-labels-v1-'+id:'';
+    if(k===key)return;
+    key=k;rows=[];
+    if(k)try{const stored=ctx.storage.get(k);if(valid(stored))rows=stored}catch{}
+  }
+  function save(next){
+    if(!key||!ctx.storage||next.length&&!valid(next))return false;
+    try{
+      ctx.storage.set(key,next);rows=next;
+      api.changed?.();return true;
+    }catch{return false}
+  }
+  const api={use,save,key:()=>key,get:slot=>rows.find(r=>r.slot===slot),
+    order(accounts,defaults=false){
+      const sorted=[...accounts].sort((a,b)=>Number(!!b.current)-Number(!!a.current)||a.slot-b.slot);
+      return defaults||!rows.length?sorted:rows.map(r=>sorted.find(a=>a.slot===r.slot)).filter(Boolean);
+    },
+    name(slot){const alias=api.get(slot)?.name;return alias?alias+' · '+slot:'账号 '+slot},
+    mark(node,slot){
+      const color=api.get(slot)?.color;
+      node.toggleAttribute('data-color',!!color);node.style.setProperty('--mark',color||'');
+    }};
+  return api;
+}
+function xiWarmBoard(ctx,ui,card,btn,refresh,profiles){
   const board=el('div','warm-board','',card);
   board.hidden=true;
   const top=el('div','warm-board-top','',board),nav=el('div','warm-board-nav','',top);
-  const status=btn(nav,'warm-status','账号状态',()=>switchView(false));
-  const history=btn(nav,'warm-history','预热历史',()=>switchView(true));
+  const status=btn(nav,'warm-status','账号状态',()=>switchView('status'));
+  const history=btn(nav,'warm-history','预热历史',()=>switchView('history'));
+  const stats=btn(nav,'warm-statistics','统计',()=>switchView('stats'));
+  const edit=btn(nav,'warm-edit','备注',()=>switchView('edit'));
   const check=btn(top,'warm-check','检查状态',()=>checkNow());
   check.title='只核对本机路由和连接，不发送预热请求';
   const live=el('div','warm-live','',board),list=el('div','warm-account-list','',live);
@@ -607,8 +673,18 @@ function xiWarmBoard(ctx,ui,card,btn,refresh){
   const exportBtn=btn(tools,'warm-export','导出脱敏记录',e=>exportRows(e));
   const records=el('div','warm-entries','',past);
   const more=btn(past,'warm-more','更早记录',()=>readHistory(cursor));
+  const summary=el('div','warm-stats','',board),periods=el('div','warm-board-foot','',summary);
+  const range=el('div','','',periods);
+  const ranges=[7,30].map(days=>btn(range,'warm-period','近 '+days+' 天',()=>{period=days;showStats()}));
+  btn(periods,'warm-recount','刷新统计',()=>readStats());
+  const report=el('div','warm-stats-report','',summary);
+  const editor=el('div','warm-editor','',board);
+  el('div','warm-edit-help','最多 16 字，留空用默认名。排序不改变绑定。',editor);
+  const fields=el('div','warm-fields','',editor),editorFoot=el('div','warm-board-foot','',editor);
+  btn(editorFoot,'warm-edit-reset','恢复默认',()=>startEdit(true));
+  const submit=btn(editorFoot,'warm-edit-save','保存备注',e=>saveMarks(e));
   const info=el('div','warm-board-info','',board);info.setAttribute('role','status');
-  let plan=null,archive=false,working=0,checking=false,exporting=false,alive=false,dead=false,
+  let plan=null,view='status',period=7,totals=null,draft=null,working=0,checking=false,exporting=false,alive=false,dead=false,
     generation=0,cursor=0,timer=0,due=0,queued=0,recheck=0;
   let rendered=[];
   const rpc=(action,data={},timeout=15000)=>ctx.backend.call('startupUpdate',{action,...data},{timeout});
@@ -626,13 +702,111 @@ function xiWarmBoard(ctx,ui,card,btn,refresh){
     return [xiWarmReasons[item.state]||'未确认',duration(item.ms),retried].filter(Boolean).join(' · ');
   }
   function setTab(){
-    status.setAttribute('aria-pressed',String(!archive));history.setAttribute('aria-pressed',String(archive));
-    live.hidden=archive;past.hidden=!archive;check.hidden=archive;
+    for(const [key,button,page] of [['status',status,live],['history',history,past],['stats',stats,summary],['edit',edit,editor]]){
+      button.setAttribute('aria-pressed',String(view===key));page.hidden=view!==key;
+    }
+    check.hidden=view!=='status';
   }
   function switchView(value){
-    if(value===archive)return;
-    archive=value;generation++;setTab();note('');
-    if(value)readHistory();
+    if(value===view)return;
+    view=value;generation++;setTab();note('');
+    if(value==='history')readHistory();
+    if(value==='stats')readStats();
+    if(value==='edit')startEdit();
+  }
+  function startEdit(reset=false){
+    const accounts=plan?.audit?.accounts||[];
+    submit.disabled=accounts.length!==4||!profiles.key();
+    fields.replaceChildren();draft=null;
+    if(submit.disabled){note('请先核对 CC Switch 连接和账号绑定。',true);return}
+    const ordered=profiles.order(accounts,reset);
+    draft={key:profiles.key(),reset,rows:ordered.map(({slot})=>{
+      const saved=!reset&&profiles.get(slot);
+      return {slot,name:saved?.name||'',color:saved?.color||''};
+    })};
+    drawEditor();note(reset?'保存后恢复默认名称、颜色和顺序。':'备注仅保存在本机，不写入历史导出。');
+  }
+  function drawEditor(){
+    fields.replaceChildren();
+    draft.rows.forEach((entry,index)=>{
+      const {slot}=entry;
+      const row=el('div','warm-edit-row','',fields);row.dataset.slot=String(slot);
+      const line=el('div','warm-edit-line','',row);
+      const number=el('span','warm-number',String(slot).padStart(2,'0'),line);
+      const input=el('input','warm-alias','',line);
+      input.type='text';input.maxLength=16;input.autocomplete='off';input.spellcheck=false;
+      input.setAttribute('aria-label','账号 '+slot+' 备注');input.placeholder='账号 '+slot;
+      input.value=entry.name;input.oninput=()=>{entry.name=input.value;draft.reset=false};
+      for(const step of [-1,1]){
+        const target=index+step,up=step<0;
+        const move=btn(line,up?'warm-up':'warm-down',up?'↑':'↓',()=>{
+          if(!draft.rows[target])return;
+          const rows=draft.rows;[rows[index],rows[target]]=[rows[target],rows[index]];
+          draft.reset=false;drawEditor();
+          const node=fields.children[target];
+          node.querySelector('button:not(:disabled)').focus({preventScroll:true});
+        });
+        move.disabled=!draft.rows[target];
+        move.title=(up?'上移':'下移')+'账号 '+slot;move.setAttribute('aria-label',move.title);
+      }
+      const colors=el('div','warm-colors','',row);
+      const paint=()=>{
+        number.toggleAttribute('data-color',!!entry.color);number.style.setProperty('--mark',entry.color);
+        [...colors.children].forEach((b,i)=>b.setAttribute('aria-pressed',String(xiMarkColors[i]===entry.color)));
+      };
+      xiMarkColors.forEach((color,i)=>{
+        const chip=btn(colors,'warm-swatch','',()=>{entry.color=color;draft.reset=false;paint()});
+        chip.title=xiMarkNames[i];chip.setAttribute('aria-label','账号 '+slot+' · '+chip.title);
+        chip.style.setProperty('--swatch',color||'#9071c4');
+      });
+      paint();
+    });
+  }
+  function saveMarks(e){
+    if(!allowed(e)||!draft)return;
+    if(draft.key!==profiles.key()){note('绑定已改变，请重新打开备注。',true);return}
+    const rows=draft.rows.map(r=>({...r,name:r.name.trim()}));
+    if(!profiles.save(draft.reset?[]:rows)){note('未能保存，请重新检查账号。',true);return}
+    records.replaceChildren();report.replaceChildren();totals=null;
+    draw(plan);note(draft.reset?'已恢复默认显示。':'已保存，账号中心已同步。');
+  }
+  async function readStats(){
+    const id=++generation;
+    if(!totals)report.textContent='正在汇总本机记录…';
+    let r;
+    try{r=await rpc('warmStats')}catch{}
+    if(id!==generation||dead||!alive||view!=='stats')return;
+    totals=r?.state==='ready'?r.periods:null;
+    showStats();
+  }
+  function showStats(){
+    ranges.forEach((b,i)=>b.setAttribute('aria-pressed',String(period===[7,30][i])));
+    const data=totals?.find(d=>d.days===period);
+    if(!data){report.textContent='暂时无法读取记录，请刷新统计。';return}
+    const total=data.total;
+    report.replaceChildren();
+    const fraction=g=>g.sent?g.success+'/'+g.sent:'—';
+    const time=g=>duration(g.meanMs)||'—';
+    const amount=g=>g.unknown?(g.tokens?exact(g.tokens)+'*':'未知'):exact(g.tokens);
+    const cards=el('div','warm-stats-cards','',report);
+    const rate=total.sent?Number((total.success*100/total.sent).toFixed(1))+'%':'—';
+    for(const [name,text] of [['成功率',rate],['平均耗时',time(total)],['Token',amount(total)]]){
+      el('b','',text,el('div','',name,cards));
+    }
+    const grid=el('div','warm-stats-table','',report);
+    for(const text of ['账号','成功/提交','耗时','Token'])el('span','',text,grid);
+    for(const account of profiles.order(plan?.audit?.accounts||data.accounts)){
+      const g=data.accounts.find(a=>a.slot===account.slot);
+      if(!g)continue;
+      const name=el('span','warm-stat-name',profiles.name(g.slot),grid);
+      name.title=name.textContent;profiles.mark(name,g.slot);
+      for(const value of [fraction(g),time(g),amount(g)])el('span','',value,grid);
+    }
+    const detail=['成功 '+total.success+' / '+total.sent,'跳过 '+total.skipped,'未提交 '+total.unsent];
+    if(total.pending)detail.push('进行中 '+total.pending);
+    el('div','warm-stats-note',detail.join(' · '),report);
+    el('div','warm-stats-note','按账号每次提交计算成功率，排除进行中。平均耗时只计有记录的成功请求。'+
+      (total.unknown?' * 有 '+total.unknown+' 次 Token 未知，仅显示已记录用量。':''),report);
   }
   function tick(){
     if(!alive||dead||!plan||board.hidden||document.hidden)return;
@@ -665,14 +839,15 @@ function xiWarmBoard(ctx,ui,card,btn,refresh){
     const previous=plan;
     plan=p;board.hidden=!p?.stack;clearInterval(timer);timer=0;
     if(board.hidden||dead||!alive)return;
-    setTab();
+    profiles.use(p.audit);setTab();
     list.replaceChildren();rendered=[];
-    for(const account of p.audit?.accounts||[]){
+    for(const account of profiles.order(p.audit?.accounts||[])){
       const row=el('div','warm-account','',list);
-      el('span','warm-number',String(account.slot).padStart(2,'0'),row);
+      row.dataset.slot=String(account.slot);
+      profiles.mark(el('span','warm-number',String(account.slot).padStart(2,'0'),row),account.slot);
       const column=el('div','','',row);
-      const label=el('strong','',account.label||'账号 '+account.slot,column);
-      label.title=label.textContent;
+      const label=el('strong','',profiles.get(account.slot)?.name||account.label||'账号 '+account.slot,column);
+      label.title=account.label||label.textContent;
       const sub=el('span','warm-result','',column);
       const button=btn(row,'warm-one','预热',e=>send(e,account.slot));
       button.setAttribute('aria-label','预热账号 '+account.slot);
@@ -683,11 +858,14 @@ function xiWarmBoard(ctx,ui,card,btn,refresh){
     const now=Date.now();
     if(!p.enabled||p.needsSync||p.revision!==previous?.revision||p.last?.at>=due)due=0;
     const running=p.audit?.state==='busy'||p.last?.state==='running';
-    if(running)queued=now+3000;
+    if(p.last?.state==='waiting')queued=now+15000;
+    else if(running)queued=now+3000;
     else if(due&&now-due<=3600000&&recheck<5)queued=now+[2500,5000,10000,20000,30000][recheck++];
     else queued=0;
     tick();timer=setInterval(tick,1000);
-    if(archive)readHistory();
+    if(view==='history')readHistory();
+    if(view==='stats')readStats();
+    if(view==='edit'&&draft?.key!==profiles.key())startEdit();
   }
   async function checkNow(quiet=false){
     if(checking||working||!alive||dead)return;
@@ -727,7 +905,7 @@ function xiWarmBoard(ctx,ui,card,btn,refresh){
     const elapsed=row.ms==null?(items.some(r=>r.state==='pending')?'执行中':'耗时未记录'):(row.imported?'约 ':'')+duration(row.ms);
     el('div','warm-entry-body',[elapsed,amount,
       recovered?'恢复 '+recovered+' 个':'',skip?'跳过 '+skip+' 个':''].filter(Boolean).join(' · '),summary);
-    for(const item of items)el('div','warm-entry-body','账号 '+item.slot+'　'+describe(item)+
+    for(const item of profiles.order(items))el('div','warm-entry-body',profiles.name(item.slot)+'　'+describe(item)+
       (Number.isFinite(item.tokens)?' · '+item.tokens+' Token':'')+
       (item.retries&&item.reason?'（'+({unsent:'本机连接失败',offline:'网络离线',disconnected:'CC Switch 断开'}[item.reason]||'重连')+'）':''),group);
   }
@@ -755,13 +933,15 @@ function xiWarmBoard(ctx,ui,card,btn,refresh){
     let r;
     try{r=await rpc('warmExport')}catch{}
     exporting=exportBtn.disabled=false;
-    if(!dead&&alive&&archive)note(r?.state==='ready'?'已导出 '+r.count+' 批记录到 '+r.path:'导出失败，请检查本机保存目录。',r?.state!=='ready');
+    if(!dead&&alive&&view==='history')note(r?.state==='ready'?'已导出 '+r.count+' 批记录到 '+r.path:'导出失败，请检查本机保存目录。',r?.state!=='ready');
   }
   function stop(){alive=false;clearInterval(timer);timer=0;generation++}
-  return {draw,checkNow,stop,start(){alive=true;setTab()},history(){switchView(true);ui.pages.tasks.scrollTop=0},
-    close(){stop();archive=false;note('')},dispose(){dead=true;stop()}};
+  return {draw,checkNow,stop,start(){alive=true;setTab()},history(){switchView('history');ui.pages.tasks.scrollTop=0},
+    close(){stop();view='status';draft=null;totals=null;records.replaceChildren();report.replaceChildren();note('')},dispose(){dead=true;stop()}};
 }
 function xiWarmSummary(row){
+  if(row?.state==='waiting')return '等待连接恢复 · '+row.pending?.length+' 个账号未提交';
+  if(row?.state==='expired')return '已过补跑时限，未提交的账号已停止等待';
   if(row?.stack&&['disconnected','binding','offline','storage','interrupted'].includes(row.state))return xiWarmReasons[row.state];
   if(!Number.isSafeInteger(row?.total)||row.total<=0)return '';
   if(row.stack&&row.state==='skipped'&&row.cooldown===row.total)return '10 分钟冷却中，本次未重复发送';
@@ -779,7 +959,7 @@ function xiWarmSummary(row){
   return text.join(' · ');
 }
 // The scheduler lives outside the page. Only read it when the user visits Tasks.
-function xiWarmPlan(ctx,ui,btn){
+function xiWarmPlan(ctx,ui,btn,profiles){
   const card=el('section','warm-plan','',ui.pages.tasks);
   card.setAttribute('aria-label','定时预热');
   const head=el('div','warm-plan-head','',card);
@@ -789,7 +969,8 @@ function xiWarmPlan(ctx,ui,btn){
   const scope=el('div','warm-plan-info warm-plan-scope','',card);
   const next=el('div','warm-plan-info','',card);
   const last=el('div','warm-plan-hint','',card);
-  const board=xiWarmBoard(ctx,ui,card,btn,()=>load(true));
+  const wait=el('div','warm-wait','',card);wait.hidden=true;
+  const board=xiWarmBoard(ctx,ui,card,btn,()=>load(true),profiles);
   const mode=el('div','warm-mode','',card);
   mode.hidden=true;
   const modeText=el('div','','智能定时预热',mode);
@@ -864,9 +1045,11 @@ function xiWarmPlan(ctx,ui,btn){
     const fmt=ms=>new Date(ms).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
     next.textContent=p.enabled&&!p.needsSync&&p.available&&p.next?'下次 '+fmt(p.next)+' · 每天':'每天 · 本机时间';
     last.textContent=p.last?.at?'上次 '+fmt(p.last.at)+' · '+(xiWarmSummary(p.last)||results[p.last.state]||'未确认结果'):'';
+    wait.hidden=p.last?.state!=='waiting';
+    wait.textContent=wait.hidden?'':'账号 '+p.last.pending.join('、')+' 等待重连，将在 '+fmt(p.last.expires)+' 前复查。已提交的请求不会重发。';
     const why=p.stack?(audit?.state==='disconnected'?'请启动原版 CC Switch，确认聚合已开启，再点「检查状态」。':
       audit?.state==='binding'?'账号或路由与原绑定不一致，请先核对，已暂停提交。':
-      audit?.state==='storage'?'无法读取冷却记录，为避免重复已暂停提交。':'请保持原版 CC Switch 在后台运行。仅在发送前自动重连，结果不明时不重发。'):
+      audit?.state==='storage'?'无法读取冷却记录，为避免重复已暂停提交。':'请保持原版 CC Switch 在后台运行。断网后 1 小时内只补未提交的定时请求，结果不明时不重发。'):
       p.managed?'预热由 CC Switch 适配版执行，请保持它在后台运行。':
       all&&audit?.login?audit.login+' 个账号缺少可用于预热的本地会话。CC Switch 中的托管授权仍可能有效。':'';
     hint.textContent=why+(p.stack?'每个账号独立冷却 10 分钟。':all?'手动和定时预热均包含当前账号与使用中的账号，10 分钟内不重复发送。':'当前工具仅预热空闲的非当前账号。')+
@@ -1069,7 +1252,8 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=
     xiRestart(ctx,dock,btn,save):null;
   const preheat=ctx.canRestartCodex===true&&ctx.backend?.call?xiPreheat(ctx,dock,btn):null;
   const ui=xiSettingPages(settingsRoot,btn,version,()=>{close();size.focus?.({preventScroll:true})},from=>openHistory(own,from),restart?.button,preheat?.button);
-  const plan=preheat?xiWarmPlan(ctx,ui,btn):null;
+  const profiles=xiWarmProfiles(ctx);
+  const plan=preheat?xiWarmPlan(ctx,ui,btn,profiles):null;
   preheat?.after(()=>plan?.updated());
   const fields=ui.pages.updates;
   const scale=el('div','size-settings','',ui.pages.look);
@@ -1518,7 +1702,7 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=
       if(!pane.hidden){pending=bill;return}
       display(bill,false);
     },
-    close,settings,ui,warmHistory(){settings('tasks');plan?.history()},
+    close,settings,ui,profiles,warmHistory(){settings('tasks');plan?.history()},
     dispose(){
       closing=true;restart?.dispose();preheat?.dispose();plan?.dispose();online.dispose();stability?.dispose();clearTimeout(timer);dock.removeEventListener('keydown',escape,true);
       if(claim)startup('cancel',{ticket:claim}).catch(()=>{});
