@@ -372,7 +372,7 @@ function xiCompanion(ctx,container,refresh){
   host.setAttribute('data-codex-plus-ext','xining-dragon');
   host.style.setProperty('pointer-events','none','important');host.hidden=true;
   const root=host.attachShadow({mode:'open'});
-  el('style','',xiCompanionCSS+xiDragonCss+xiControlsCss+xiAssistCss+xiPresetCss+xiRimCss,root);
+  el('style','',xiCompanionCSS+xiDragonCss+xiControlsCss+xiAssistCss+xiPresetCss+xiRimCss+xiShortcutCss,root);
   const dock=el('div','dock','',root);
   const button=(name,label)=>{
     const b=el('button',name,'',dock);b.type='button';b.setAttribute('aria-label',label);return b;
@@ -484,17 +484,30 @@ function xiCompanion(ctx,container,refresh){
   let bounds=null,nextProbe=0,editorPlacement=null;
   let nextRimProbe=0,dropTimer=0,scrollTimer=0,waitingForUser=false,detailsOpen=false;
   let settling=0,wasHome=null;
-  function writing(){rim.input();pal.quiet()}
+  let composing=false,draggingFile=false;
+  const shortcuts=xiShortcuts(ctx,dock,face,bubble,controls,{
+    accounts:()=>center.enabled(),
+    today:()=>{try{return !!ctx.get?.('xiningUsageDetailsV1')?.openToday}catch{return false}},
+    openToday:()=>daily.onclick(),
+    busy:()=>disposed||!showing||!!drag||composing||draggingFile||waitingForUser||blocked()||assist.visible(),
+    obstacles:()=>[anchor?.closest('[data-codex-composer-root]')?.getBoundingClientRect(),anchor?.getBoundingClientRect(),dashboard()]
+  });
+  function writing(e){
+    if(e.type==='compositionstart')composing=true;
+    if(e.type==='compositionend')composing=false;
+    shortcuts.hide();rim.input();pal.quiet();
+  }
   function watchEditor(node,watch){
     if(!node)return;
     const method=watch?'addEventListener':'removeEventListener';
-    for(const type of ['input','compositionstart'])node[method](type,writing,true);
+    for(const type of ['input','compositionstart','compositionend'])node[method](type,writing,true);
   }
   function dragOver(e){
     clearTimeout(dropTimer);
     if(e.type==='dragstart'||e.type==='dragover'){
-      rim.drag(true);dropTimer=setTimeout(()=>rim.drag(false),650);
-    }else rim.drag(false);
+      shortcuts.hide();draggingFile=true;rim.drag(true);
+      dropTimer=setTimeout(()=>{draggingFile=false;rim.drag(false)},650);
+    }else {draggingFile=false;rim.drag(false)}
   }
   function scroll(e){
     if(!showing||document.hidden||!rim.enabled()&&!pal.active()||e.target===host||e.target===anchor)return;
@@ -516,7 +529,7 @@ function xiCompanion(ctx,container,refresh){
     const rect=anchor?.getBoundingClientRect?.();
     if(!rect||rect.width<=0||rect.height<=0||!anchor?.isConnected||w<192||h<155){
       if(!quota.hidden)hideQuota(false);
-      showing=false;host.hidden=true;motion.show(false);rim.suspend(true);return;
+      shortcuts.hide();showing=false;host.hidden=true;motion.show(false);rim.suspend(true);return;
     }
     const left=options.side==='left',margin=12;
     const gap=left?rect.left:w-rect.right;
@@ -602,6 +615,7 @@ function xiCompanion(ctx,container,refresh){
     nextRimProbe=Date.now()+2000;
     check();
     controls.checkUpdate();
+    shortcuts.reflow();
   }
   function later(){
     if(disposed||frame||settling)return;
@@ -663,6 +677,7 @@ function xiCompanion(ctx,container,refresh){
     }
     resize?.disconnect();
     watchEditor(anchor,false);
+    composing=false;shortcuts.hide();
     anchor=node;
     if(!quota.hidden)hideQuota(false);
     if(!node){clearTimeout(settling);settling=0;showing=false;host.hidden=true;motion.show(false);rim.suspend(true);drag=null;dock.classList.remove('dragging');return}
@@ -676,7 +691,7 @@ function xiCompanion(ctx,container,refresh){
   function change(patch){
     Object.assign(options,patch);save();layout();
   }
-  const reset=()=>{hideQuota(false);assist.unpin();controls.close();change({side:'right',size:110,collapsed:false,y:1})};
+  const reset=()=>{shortcuts.hide();hideQuota(false);assist.unpin();controls.close();change({side:'right',size:110,collapsed:false,y:1})};
   face.oncontextmenu=e=>{e.preventDefault();reset()};
   face.onclick=e=>{
     if(clickAfterDrag&&e.detail){clickAfterDrag=false;return}
@@ -712,7 +727,7 @@ function xiCompanion(ctx,container,refresh){
     if(!clickAfterDrag&&Math.hypot(dx,dy)<5)return;
     const {min,max,w,pet}=bounds;
     if(!clickAfterDrag&&assist.prefs.interact)motion.react?.('carry');
-    if(!clickAfterDrag){pal.suspend();rim.suspend(true)}
+    if(!clickAfterDrag){shortcuts.hide();pal.suspend();rim.suspend(true)}
     clickAfterDrag=true;
     dock.classList.add('dragging');
     dock.style.right='auto';
@@ -794,9 +809,10 @@ function xiCompanion(ctx,container,refresh){
   const dragEvents=['dragstart','dragover','drop','dragend'];
   for(const type of dragEvents)window.addEventListener(type,dragOver,true);
   window.addEventListener('scroll',scroll,{capture:true,passive:true});
-  const wake=()=>{if(document.hidden)stopClock();else{center.wake();render();later();startClock()}};
+  const wake=()=>{if(document.hidden){shortcuts.hide();stopClock()}else{center.wake();render();later();startClock()}};
   document.addEventListener('visibilitychange',wake);
   return {host,follow,update,inherit,assist,track(id,data,waiting){
+    if(waiting||quotaThread!==id)shortcuts.hide();
     if(!quota.hidden&&quotaThread!==id){hideQuota(false);layout()}
     quotaThread=id;
     const previous=dock.getAttribute('data-pose');
@@ -809,7 +825,7 @@ function xiCompanion(ctx,container,refresh){
     if(transition==='complete')motion.burst?.();
     controls.sync(id,data,transition);assist.track(id,data,waiting,transition);
   },dispose(){
-    disposed=true;stopClock();center.dispose();resize?.disconnect();rim.dispose();pal.dispose();assist.dispose();motion.dispose();controls.dispose();
+    disposed=true;shortcuts.dispose();stopClock();center.dispose();resize?.disconnect();rim.dispose();pal.dispose();assist.dispose();motion.dispose();controls.dispose();
     watchEditor(anchor,false);clearTimeout(dropTimer);clearTimeout(scrollTimer);clearTimeout(settling);
     for(const type of dragEvents)window.removeEventListener(type,dragOver,true);
     window.removeEventListener('scroll',scroll,true);

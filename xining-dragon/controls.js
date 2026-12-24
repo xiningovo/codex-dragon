@@ -605,7 +605,7 @@ function xiSettingPages(parent,btn,version,done,history,restartAction,preheatAct
     // Chromium ignores scrollTop writes while a panel has display:none.
     // Reset only the first time each page is revealed after reopening.
     if(resetScroll.delete(id))pages[id].scrollTop=0;
-    if(id==='look')ui.onLook?.();
+    if(id==='look'){ui.onLook?.();ui.onShortcuts?.()}
     if(id==='actions')ui.onActions?.();
     if(id==='updates')ui.onUpdates?.();
     if(focus)tabs.get(id).focus?.({preventScroll:true});
@@ -935,6 +935,7 @@ function xiWarmBoard(ctx,ui,card,btn,refresh,profiles){
       (Number.isFinite(item.tokens)?' · '+item.tokens+' Token':'')+
       (item.retries&&item.reason&&!/^http50[234]$/.test(item.reason)?'（'+({unsent:'本机连接失败',offline:'网络离线',disconnected:'CC Switch 断开'}[item.reason]||'重连')+'）':''),group);
   }
+  let revealFirst=false;
   async function readHistory(before=0){
     const id=++generation;
     if(!before&&!records.childElementCount)more.hidden=true;
@@ -951,6 +952,11 @@ function xiWarmBoard(ctx,ui,card,btn,refresh,profiles){
       record(row);
       if(open.has(String(row.id)))records.lastElementChild.open=true;
     }
+    if(revealFirst&&!before){
+      const first=records.querySelector('details');
+      if(first)first.open=true;
+      revealFirst=false;
+    }
     cursor=r.rows.at(-1)?.id||0;more.hidden=!r.more;
   }
   async function exportRows(e){
@@ -963,7 +969,12 @@ function xiWarmBoard(ctx,ui,card,btn,refresh,profiles){
   }
   function stop(){alive=false;clearInterval(timer);timer=0;generation++}
   return {draw,checkNow,stop,start(){alive=true;setTab()},history(){switchView('history');ui.pages.tasks.scrollTop=0},
-    close(){stop();view='status';draft=null;totals=null;records.replaceChildren();report.replaceChildren();note('')},dispose(){dead=true;stop()}};
+    jump(key){
+      revealFirst=key==='history';
+      switchView(key);
+      return key==='history'?history:status;
+    },
+    close(){stop();view='status';revealFirst=false;draft=null;totals=null;records.replaceChildren();report.replaceChildren();note('')},dispose(){dead=true;stop()}};
 }
 function xiWarmSummary(row){
   if(row?.state==='waiting')return '等待连接恢复 · '+row.pending?.length+' 个账号未提交';
@@ -1139,7 +1150,7 @@ function xiWarmPlan(ctx,ui,btn,profiles){
       (plan?.stack?toggle:inputs()[0])?.focus({preventScroll:true});
   }
   controls();retry.hidden=true;
-  return {load,pause:board.stop,updated:()=>board.checkNow(true),history:board.history,
+  return {load,pause:board.stop,updated:()=>board.checkNow(true),history:board.history,jump:board.jump,
     close(){board.close();if(!busy){editing=false;seq++}},dispose(){board.dispose();disposed=true;seq++}};
 }
 function xiPreheat(ctx,dock,btn,signal){
@@ -1309,8 +1320,9 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=
     el('span','',label,row);return el('b','','',row);
   });
   const hint=el('div','note','',notice);
-  let timer,last=null,thread,closing=false,reported='',pending=null;
+  let timer,last=null,thread,closing=false,reported='',pending=null,returnFocus=null,taskLoad=null;
   function close(){
+    returnFocus=null;
     const bill=pending;
     plan?.close();
     ui.leaveLook?.();
@@ -1664,7 +1676,7 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=
   const seenPages=new Set();
   let sizeQueued=false,lastSize='';
   ui.onShow=()=>{
-    if(settingsRoot.dataset.active==='tasks'&&!pane.hidden)plan?.load();
+    if(settingsRoot.dataset.active==='tasks'&&!pane.hidden)taskLoad=plan?.load();
     else plan?.pause();
     report('size',pane);
   };
@@ -1713,12 +1725,44 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=
   }
   size.setAttribute('aria-expanded','false');
   size.onclick=settings;
+  function shortcut(key,restore){
+    if(!pane.hidden||!notice.hidden||restart?.open())return;
+    returnFocus=restore;
+    if(key==='recent'){
+      if(last){display(last,true);dismiss.focus({preventScroll:true})}
+      return;
+    }
+    const tab=({styles:'look',partner:'actions',log:'updates'})[key]||'tasks';
+    settings(tab);
+    function reveal(target){
+      const page=ui.pages[tab];
+      if(!target||page.hidden||pane.hidden||closing)return;
+      if(target.tabIndex<0)target.tabIndex=-1;
+      page.scrollTop+=target.getBoundingClientRect().top-page.getBoundingClientRect().top-9;
+      target.focus({preventScroll:true});
+    }
+    if(key==='log'){openHistory(own,versionLink);return}
+    if(key==='styles'){reveal(ui.openStyles());return}
+    if(key==='partner'){reveal(ui.partnerTarget());return}
+    if(key==='tasks')reveal(ui.taskTarget);
+    // Do not steal focus back after the user moves to another page or control.
+    const load=taskLoad,root=dock.getRootNode(),focus=root.activeElement;
+    load?.then(p=>{
+      if(closing||load!==taskLoad||pane.hidden||ui.pages.tasks.hidden||root.activeElement!==focus)return;
+      if(key==='tasks')reveal(ui.taskTarget);
+      else if(p?.stack)reveal(plan.jump(key));
+    });
+  }
   function escape(e){
     if(e.isComposing||restart?.open())return;
     if(e.key==='Escape'&&(!pane.hidden||!notice.hidden)){
       e.stopPropagation();e.preventDefault();
       if(!history.hidden)leaveHistory(true);
-      else {close();size.focus?.({preventScroll:true})}
+      else {
+        const restore=returnFocus;
+        close();
+        if(restore)restore();else size.focus?.({preventScroll:true});
+      }
     }
   }
   dock.addEventListener('keydown',escape,true);
@@ -1739,7 +1783,7 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=
       if(!pane.hidden){pending=bill;return}
       display(bill,false);
     },
-    close,settings,ui,profiles,warmHistory(){settings('tasks');plan?.history()},
+    close,settings,ui,profiles,shortcut,hasRecent:()=>!!last,warmHistory(){settings('tasks');plan?.history()},
     dispose(){
       closing=true;restart?.dispose();preheat?.dispose();plan?.dispose();online.dispose();stability?.dispose();clearTimeout(timer);dock.removeEventListener('keydown',escape,true);
       if(claim)startup('cancel',{ticket:claim}).catch(()=>{});

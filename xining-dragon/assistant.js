@@ -261,6 +261,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal){
  const lowBeforeReset=[null,null];
  const events=pages.tasks;
  const head=el('h4','setting-caption','任务动态',events);
+ controls.ui.taskTarget=head;
  const list=el('div','tasks','',events),tip=el('small','','',events);
  const badge=el('button','size task-count','',dock);
  badge.type='button';badge.hidden=true;badge.title='查看其他对话的任务';
@@ -327,6 +328,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal){
  const allTab=action(tools,'all-looks','全部',()=>wardrobe('all'));
  const favTab=action(tools,'fav-looks','收藏',()=>wardrobe('fav'));
  const styleTab=action(tools,'style-open','穿搭预设',()=>wardrobe(showShelf?'all':'styles'));
+ controls.ui.openStyles=()=>{wardrobe('styles');return styleTab};
  const shuffle=action(tools,'shuffle','随机换装',()=>wear(randomLook()));
  const looks=el('div','look-grid','',atelier);
  looks.setAttribute('role','group');looks.setAttribute('aria-label','服装预览');
@@ -433,6 +435,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal){
    };
  });
  const partnerHint=el('small','daily-hint','在「外观 → 穿搭预设」可选小狐狸、小黑猫、小白兔或小黄鸭。',theater);
+ controls.ui.partnerTarget=()=>theater.querySelector('.fox-choice:not([hidden])')||partnerHint;
  rimPanel.walkControls();
  const pairBox=el('section','duet-preview','',theater);
  pairBox.hidden=true;
