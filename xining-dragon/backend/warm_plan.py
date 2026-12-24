@@ -20,6 +20,9 @@ HELPER = HOME / "CC-Warmup.exe"
 DIGEST = "bfadb21b26c4bdffea3c082736f287c9684eeb4784a425664e8481d6870b57d0"
 ALL_DIGEST = "a563050c9dd04eae7180a7712647eb671d1bf40330fc33675a7c848fb0bdcb45"
 COUNTERS = ("completed", "login", "limited", "cooldown", "failed", "ready")
+GATEWAY_ERRORS = {502: "http502", 503: "http503", 504: "http504"}
+GATEWAY_DELAYS = (2, 5)
+GATEWAY_BUDGET = 110  # Leave room for the manual bridge's 123 s timeout.
 MANAGED_MARKER = b"XiningDragon-CCSwitch-1"
 SCRIPT = HOME / "warm_plan.py"
 CONFIG = HOME / "schedule.json"
@@ -295,7 +298,7 @@ def public_item(slot, state, cost, tokens, retries, reason, at):
         state = "interrupted"
     return dict(slot=slot, state=state, ms=cost if type(cost) is int else None,
                 tokens=tokens if type(tokens) is int else None,
-                reason=reason if reason in ("offline", "disconnected", "unsent") else None,
+                reason=reason if reason in (*RETRYABLE, *GATEWAY_ERRORS.values()) else None,
                 retries=retries if type(retries) is int else 0)
 
 
@@ -577,16 +580,36 @@ def stack_connect(port):
         return None
 
 
+def gateway_hint(response, raw):
+    # Never retry broken sockets, partial successes or unclassified errors.
+    reason = GATEWAY_ERRORS.get(response.status)
+    if not reason or len(raw) > 1048576 or response_tokens(raw) or stack_result(200, raw) == "completed":
+        return None
+    header = response.getheader("Retry-After") if hasattr(response, "getheader") else None
+    wait = 0
+    if header:
+        from email.utils import parsedate_to_datetime
+        try:
+            value = header.strip()
+            wait = int(value) if value.isdecimal() else max(0, parsedate_to_datetime(value).timestamp()-time.time())
+        except (ValueError, TypeError, OSError, OverflowError):
+            # Report the gateway error, but don't guess when it is safe to retry.
+            wait = GATEWAY_BUDGET
+        wait = min(wait, GATEWAY_BUDGET)
+    return reason, wait
+
+
 def stack_post(conn, model, gate):
-    # This is the point of no return. No retry path may call this twice.
     # In aggregate mode CC Switch preserves the upstream quota headers.
     payload = json.dumps(dict(model=model, max_tokens=64, stream=False,
                               messages=[dict(role="user", content="Reply with OK only.")],
                               output_config={"effort": "low"}))
-    gate.wait(timeout=6)
+    if gate is not None:
+        gate.wait(timeout=6)
     start = time.perf_counter_ns()
     tokens = None
     quotas = []
+    hint = None
     try:
         conn.request("POST", "/v1/messages", payload, {
             "Content-Type": "application/json", "Accept": "application/json",
@@ -597,9 +620,11 @@ def stack_post(conn, model, gate):
         if result == "completed":
             tokens = response_tokens(raw)
             quotas = read_windows(response)
+        elif result == "transport" and not getattr(response, "length", 0):
+            hint = gateway_hint(response, raw)
     except (OSError, http.client.HTTPException):
         result = "transport"
-    return start, time.perf_counter_ns(), result, tokens, quotas
+    return start, time.perf_counter_ns(), result, tokens, quotas, hint
 
 
 def check_stack():
@@ -668,6 +693,10 @@ def finish_batch(db, at, started, origin, resumed, items, ident, results, smart=
     counts["issues"] = [[i, r["state"]] for i,r in items.items() if
                         r["state"] not in ("completed","active","cooldown","unknown","exhausted")]
     counts["recovered"] = sum(r["state"] == "completed" and r["retries"] > 0 for r in items.values())
+    counts["gatewayFailed"] = sum(r["state"] == "transport" and r.get("reason") in GATEWAY_ERRORS.values()
+                                  for r in items.values())
+    counts["gatewayRecovered"] = sum(r["state"] == "completed" and r.get("reason") in GATEWAY_ERRORS.values()
+                                     for r in items.values())
     if len(results) > 1:
         starts = [r[0] for r in results.values()]
         counts["overlap"] = max(starts) < min(r[1] for r in results.values())
@@ -706,10 +735,85 @@ def check_job(job):
         raise PlanError("cancelled")
 
 
+def save_reply(db, ident, slot, item, scope, reply):
+    hint, quotas = None, []
+    if reply is None:
+        item.update(state="interrupted", ms=None, tokens=None)
+    else:
+        a, b, state, tokens = reply[:4]
+        quotas = reply[4] if len(reply) > 4 else []
+        if state == "transport":
+            hint = reply[5] if len(reply) > 5 else None
+            if hint:
+                item["reason"] = hint[0]
+            elif item.get("reason") in GATEWAY_ERRORS.values():
+                # The newest attempt is ambiguous. Do not replay the previous error.
+                state = "interrupted"
+        item.update(state=state, ms=(b-a)//1000000, tokens=tokens)
+    with db:
+        db.execute("UPDATE items SET state=?,ms=?,tokens=?,reason=? WHERE batch=? AND slot=?",
+                   (item["state"], item["ms"], item["tokens"], item.get("reason"), ident, slot))
+        db.executemany("INSERT OR REPLACE INTO windows(slot,minutes,used,reset,at,scope) VALUES(?,?,?,?,?,?)",
+                       [(slot, *row, scope) for row in quotas])
+    return hint
+
+
+def retry_gateways(db, ident, items, scope, routes, hints, job, deadline):
+    # Only explicit responses from this invocation can authorize a retry.
+    # Never reconstruct this queue from history on scheduled resume.
+    port, models, _ = routes
+    now = time.monotonic()
+    queue = [(now + max(GATEWAY_DELAYS[0], wait), i, 1) for i, (_, wait) in hints.items()]
+    while queue:
+        queue.sort(reverse=True)
+        due, i, attempt = queue.pop()
+        if due >= deadline or time.monotonic() >= deadline:
+            break
+        delay = max(0, due-time.monotonic())
+        if job and millis() + delay*1000 >= job["expires"]:
+            break
+        time.sleep(delay)
+        check_job(job)
+        if not connected() or inspect_stack() != routes:
+            break
+        conn = stack_connect(port)
+        if not conn:
+            continue
+        item = items[i]
+        with closing(conn):
+            with (locked(wait=5) if job else nullcontext()), db:
+                check_job(job)
+                if check_stack() != routes or quota_scope() != scope:
+                    break
+                remaining = deadline-time.monotonic()
+                if remaining < 1:
+                    break
+                if getattr(conn, "sock", None):
+                    conn.sock.settimeout(min(20, remaining))
+                stamp = millis()
+                # Reserve the exact failure before POST. A crash or a changed
+                # row must not create another opportunity to send this request.
+                changed = db.execute("""UPDATE items SET state='pending',submitted=?,retries=retries+1
+                    WHERE batch=? AND slot=? AND state='transport' AND submitted=? AND reason=?""",
+                    (stamp, ident, i, item["submitted"], item["reason"]))
+                if changed.rowcount != 1:
+                    raise PlanError("cancelled")
+                item.update(state="pending", submitted=stamp, retries=item["retries"]+1)
+            replace(HOME/"cc-stack-v1/last-submit-ms", str(stamp).encode("ascii"))
+            try:
+                reply = stack_post(conn, models[i-1], None)
+            except Exception:
+                reply = None
+        hint = save_reply(db, ident, i, item, scope, reply)
+        if hint and attempt < len(GATEWAY_DELAYS):
+            queue.append((time.monotonic()+max(GATEWAY_DELAYS[attempt], hint[1]), i, attempt+1))
+
+
 def stack_batch(db, slots, origin, resumed, smart=False, job=None):
     import threading
     from concurrent.futures import ThreadPoolExecutor, as_completed
     at, started = millis(), time.perf_counter_ns()
+    deadline = time.monotonic() + GATEWAY_BUDGET
     ends = cooldowns(db)
     items = {i: dict(state="cooldown" if ends[i] > at else "unsent", retries=0) for i in slots}
     ident = job.get("batch") if job else None
@@ -815,31 +919,29 @@ def stack_batch(db, slots, origin, resumed, smart=False, job=None):
                                     raise PlanError("cancelled")
                     replace(HOME/"cc-stack-v1/last-submit-ms", str(submitted).encode("ascii"))
                     gate = threading.Barrier(len(conns))
+                    hints = {}
                     jobs = {pool.submit(stack_post, conn, models[i-1], gate): i for i, conn in conns.items()}
                     for future in as_completed(jobs):
                         i = jobs[future]
-                        quotas = []
                         try:
                             reply = future.result()
-                            a, b, state, tokens = reply[:4]
-                            quotas = reply[4] if len(reply)>4 else []
-                            results[i] = a, b, state, tokens
-                            items[i].update(state=state, ms=(b-a)//1000000, tokens=tokens)
+                            results[i] = reply[:4]
                         except Exception:
-                            # A sent request might have reached the service.
-                            # Keep its reservation and continue with the others.
-                            items[i].update(state="interrupted", ms=None, tokens=None)
-                        with db:
-                            db.execute("UPDATE items SET state=?,ms=?,tokens=? WHERE batch=? AND slot=?",
-                                       (items[i]["state"], items[i]["ms"], items[i]["tokens"], ident, i))
-                            db.executemany("INSERT OR REPLACE INTO windows(slot,minutes,used,reset,at,scope) VALUES(?,?,?,?,?,?)",
-                                           [(i, *row, scope) for row in quotas])
-                    missing = [i for i in conns if items[i]["state"] == "completed" and items[i]["tokens"] is None]
+                            reply = None
+                        hint = save_reply(db, ident, i, items[i], scope, reply)
+                        if hint:
+                            hints[i] = hint
+                    if hints:
+                        for conn in conns.values():
+                            conn.close()
+                        conns.clear()
+                        retry_gateways(db, ident, items, scope, routes, hints, job, deadline)
+                    missing = [i for i in jobs.values() if items[i]["state"] == "completed" and items[i]["tokens"] is None]
                     if missing:
                         try:
                             logs = list(proxy_counts(models, submitted-1500, millis()+1000))
                             for i in missing:
-                                match = [n for slot, t, _, n in logs if slot == i and abs(t-submitted) <= 2000]
+                                match = [n for slot, t, _, n in logs if slot == i and abs(t-items[i]["submitted"]) <= 2000]
                                 if len(match) == 1:
                                     items[i]["tokens"] = match[0]
                         except (OSError, sqlite3.Error):

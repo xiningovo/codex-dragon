@@ -715,6 +715,11 @@ function xiWarmBoard(ctx,ui,card,btn,refresh,profiles){
   function note(text,error=false){info.textContent=text;info.dataset.error=String(error)}
   function describe(item){
     if(!item)return '尚无预热记录';
+    if(/^http50[234]$/.test(item.reason)){
+      const code='HTTP '+item.reason.slice(4);
+      const state=item.state==='transport'?'网关失败':xiWarmReasons[item.state]||'未确认';
+      return [state,code,item.retries>0?'累计重试 '+item.retries+' 次':'',duration(item.ms)].filter(Boolean).join(' · ');
+    }
     const retried=item.retries>0?(item.state==='completed'?'重连恢复':'重连 '+item.retries+' 次'):'';
     return [xiWarmReasons[item.state]||'未确认',duration(item.ms),retried].filter(Boolean).join(' · ');
   }
@@ -845,7 +850,7 @@ function xiWarmBoard(ctx,ui,card,btn,refresh,profiles){
     }
     all.disabled=!!working||checking||!ready||!eligible;
     all.textContent=working===-1?'预热中…':!eligible&&rendered.length?'全部冷却中':eligible>0&&eligible<4?'预热其余 '+eligible+' 个':'全部预热';
-    all.title='每个可用账号会发送一条短请求，跳过冷却中的账号';
+    all.title='并发预热可用账号，跳过冷却中的账号。网关错误只逐个重试失败账号';
     check.disabled=checking||!!working;check.textContent=checking?'检查中…':'检查状态';
     if(!checking&&!working&&queued&&now>=queued){queued=0;checkNow(true)}
     else if(!checking&&!working&&!queued&&next&&now>=next+1500&&due!==next){
@@ -926,7 +931,7 @@ function xiWarmBoard(ctx,ui,card,btn,refresh,profiles){
       recovered?'恢复 '+recovered+' 个':'',skip?'跳过 '+skip+' 个':''].filter(Boolean).join(' · '),summary);
     for(const item of profiles.order(items))el('div','warm-entry-body',profiles.name(item.slot)+'　'+describe(item)+
       (Number.isFinite(item.tokens)?' · '+item.tokens+' Token':'')+
-      (item.retries&&item.reason?'（'+({unsent:'本机连接失败',offline:'网络离线',disconnected:'CC Switch 断开'}[item.reason]||'重连')+'）':''),group);
+      (item.retries&&item.reason&&!/^http50[234]$/.test(item.reason)?'（'+({unsent:'本机连接失败',offline:'网络离线',disconnected:'CC Switch 断开'}[item.reason]||'重连')+'）':''),group);
   }
   async function readHistory(before=0){
     const id=++generation;
@@ -968,12 +973,14 @@ function xiWarmSummary(row){
   for(const [key,label] of [['active','周期有效'],['exhausted','额度用完'],['unknown','无快照']]){
     if(row[key]>0)text.push(label+' '+row[key]);
   }
-  if(row.recovered>0)text.push('重连恢复 '+row.recovered);
+  if(row.recovered>0)text.push((row.gatewayRecovered?'重试成功 ':'重连恢复 ')+row.recovered);
+  if(row.gatewayFailed>0)text.push('网关失败 '+row.gatewayFailed);
   const reasons=row.stack?[['rejected','服务拒绝'],['transport','已提交，结果未知'],['interrupted','结果未确认'],['invalid','回复不完整'],['unsent','连接失败，未发送']]:
     row.managed&&row.failed>0&&row.failed===row.model+row.rejected+row.transport+row.invalid?
     [['model','模型不可用'],['rejected','服务拒绝'],['transport','连接异常'],['invalid','验证未通过']]:[['failed','请求失败']];
   for(const [key,label] of [['login',row.managed?'托管授权不可用':'本地会话不可用'],['limited','额度受限'],['cooldown',row.managed?'冷却中':'近期已预热'],...reasons]){
-    if(row[key]>0)text.push(label+' '+row[key]);
+    const count=row[key]-(key==='transport'?(row.gatewayFailed||0):0);
+    if(count>0)text.push(label+' '+count);
   }
   return text.join(' · ');
 }
@@ -1065,10 +1072,10 @@ function xiWarmPlan(ctx,ui,btn,profiles){
     next.textContent=p.enabled&&!p.needsSync&&p.available&&p.next?'下次 '+fmt(p.next)+' · 每天':'每天 · 本机时间';
     last.textContent=p.last?.at?'上次 '+fmt(p.last.at)+' · '+(xiWarmSummary(p.last)||results[p.last.state]||'未确认结果'):'';
     wait.hidden=p.last?.state!=='waiting';
-    wait.textContent=wait.hidden?'':'账号 '+p.last.pending.join('、')+' 等待重连，将在 '+fmt(p.last.expires)+' 前复查。已提交的请求不会重发。';
+    wait.textContent=wait.hidden?'':'账号 '+p.last.pending.join('、')+' 等待重连，将在 '+fmt(p.last.expires)+' 前复查。只补未提交的账号。';
     const why=p.stack?(audit?.state==='disconnected'?'请启动原版 CC Switch，确认聚合已开启，再点「检查状态」。':
       audit?.state==='binding'?'账号或路由与原绑定不一致，请先核对，已暂停提交。':
-      audit?.state==='storage'?'无法读取冷却记录，为避免重复已暂停提交。':'请保持原版 CC Switch 在后台运行。断网后 1 小时内只补未提交的定时请求，结果不明时不重发。'):
+      audit?.state==='storage'?'无法读取冷却记录，为避免重复已暂停提交。':'请保持原版 CC Switch 在后台运行。HTTP 502、503、504 仅逐个重试失败账号，每个最多 2 次。成功或结果不明时不重发。断网后 1 小时内只补未提交的定时请求。'):
       p.managed?'预热由 CC Switch 适配版执行，请保持它在后台运行。':
       all&&audit?.login?audit.login+' 个账号缺少可用于预热的本地会话。CC Switch 中的托管授权仍可能有效。':'';
     hint.textContent=why+(p.stack?'每个账号独立冷却 10 分钟。':all?'手动和定时预热均包含当前账号与使用中的账号，10 分钟内不重复发送。':'当前工具仅预热空闲的非当前账号。')+
