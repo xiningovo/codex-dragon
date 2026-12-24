@@ -881,8 +881,10 @@ function xiWarmBoard(ctx,ui,card,btn,refresh,profiles){
   async function send(e,slot){
     if(!allowed(e)||working||checking)return;
     working=slot||-1;tick();note('正在检查网络和 CC Switch…');
+    ui.warmCue?.({state:'running'},'board');
     let result;
     try{result=await rpc(slot?'warmSlot':'warmup',slot?{slot}:{},125000)}catch{}
+    ui.warmCue?.(result||{state:'error'},'board');
     working=0;
     if(!alive||dead)return;
     const message=xiWarmSummary(result)||xiWarmReasons[result?.state]||'结果未确认，请查看历史，未自动重发。';
@@ -1114,7 +1116,7 @@ function xiWarmPlan(ctx,ui,btn,profiles){
   return {load,pause:board.stop,updated:()=>board.checkNow(true),history:board.history,
     close(){board.close();if(!busy){editing=false;seq++}},dispose(){board.dispose();disposed=true;seq++}};
 }
-function xiPreheat(ctx,dock,btn){
+function xiPreheat(ctx,dock,btn,signal){
   let disposed=false,busy=false,reset=null;
   const nodes=[];
   const labels={idle:'预热',working:'预热中…',ready:'已预热',partial:'部分完成',error:'预热失败',skipped:'已跳过',busy:'进行中',disconnected:'未连接',binding:'检查路由'};
@@ -1132,6 +1134,7 @@ function xiPreheat(ctx,dock,btn){
   async function run(event){
     if(!event?.isTrusted||disposed||busy||document.hidden||document.hasFocus?.()===false)return;
     busy=true;clearTimeout(reset);set('working');
+    signal?.({state:'running'},'quick');
     try{
       const tasks=[ctx.backend.call('startupUpdate',{action:'preheat'},{timeout:12000}),
         ctx.backend.call('startupUpdate',{action:'warmup'},{timeout:125000})];
@@ -1143,7 +1146,8 @@ function xiPreheat(ctx,dock,btn){
       const result=account?.state==='ready'?(cached?'ready':'partial'):
         ['partial','busy','skipped','disconnected','binding'].includes(account?.state)?account.state:'error';
       set(result,account);
-    }catch{set('error')}
+      signal?.({...account,state:result},'quick');
+    }catch{set('error');signal?.({state:'error'},'quick')}
     busy=false;
     if(!disposed)onComplete?.();
     reset=setTimeout(()=>{if(!disposed&&!busy)set('idle')},5000);
@@ -1250,7 +1254,7 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=
   const version=ctx.manifest?.version||xiReleases[0].version;
   const restart=ctx.canRestartCodex===true&&typeof document.createElement('dialog').showModal==='function'?
     xiRestart(ctx,dock,btn,save):null;
-  const preheat=ctx.canRestartCodex===true&&ctx.backend?.call?xiPreheat(ctx,dock,btn):null;
+  const preheat=ctx.canRestartCodex===true&&ctx.backend?.call?xiPreheat(ctx,dock,btn,(...args)=>ui.warmCue?.(...args)):null;
   const ui=xiSettingPages(settingsRoot,btn,version,()=>{close();size.focus?.({preventScroll:true})},from=>openHistory(own,from),restart?.button,preheat?.button);
   const profiles=xiWarmProfiles(ctx);
   const plan=preheat?xiWarmPlan(ctx,ui,btn,profiles):null;

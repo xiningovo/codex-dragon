@@ -27,7 +27,26 @@ const xiAssistCss=`
 .atelier .pref-label{font-size:13px;font-weight:650}
 .story-grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:6px}
 .look-grid{--spacing:6px;display:flex;flex-wrap:wrap;justify-content:center;gap:var(--spacing)}
-.look-grid button{flex:0 0 calc((100% - 3 * var(--spacing))/4)}
+.look-entry{position:relative;min-width:0;flex:0 0 calc((100% - 3 * var(--spacing))/4)}
+.look-entry [data-look]{width:100%}
+.look-entry button.look-star{position:absolute;z-index:1;left:1px;top:1px;width:21px;height:21px;padding:0;
+ border:0;border-radius:50%;color:#8974ad;background:#fff9;line-height:21px;font-size:15px}
+.look-entry button.look-star[aria-pressed=true]{background:#fff4d6;color:#ba6419;box-shadow:none}
+.look-entry button.look-star[aria-pressed=true]:after{content:none}
+.wardrobe-tools{display:flex;gap:7px;align-items:center;flex-wrap:wrap;margin:1px 0 8px}
+.wardrobe-tools button,.day-acts button{padding:5px 9px;color:#63418f;background:#f3eefc;border-radius:9px;font-size:11.5px;line-height:1.45}
+.wardrobe-tools button[aria-pressed=true],.day-acts button[aria-pressed=true]{background:var(--accent);color:white}
+.wardrobe-tools button:hover,.day-acts button:hover{box-shadow:0 0 0 1px #ad97da}
+.wardrobe-tools .shuffle{margin-left:auto}
+.change-plan{border-top:1px solid var(--line)}
+.change-plan .pref-row{min-height:34px}
+.look-slot{display:grid;grid-template-columns:minmax(86px,1fr) minmax(100px,1.4fr);gap:8px;margin-bottom:6px}
+.look-slot :is(input,select){box-sizing:border-box;font:12px "Segoe UI","Microsoft YaHei UI",sans-serif;color:#563d7e;
+ border:1px solid #dbcfec;background:white;color-scheme:light;height:29px;min-width:0;width:100%;padding:3px 5px;border-radius:8px;cursor:pointer}
+.day-acts{display:flex;flex-wrap:wrap;gap:4px;margin:7px 0}
+.day-acts button{flex:1;min-width:max-content;padding:5px 7px}
+.day-acts button:last-child{color:#8b4f20;background:#fff0d8}
+.day-acts button:last-child[aria-pressed=true]{color:white;background:#a65b1d}
 .look-grid button,.story-grid button,.try-actions button{position:relative;min-width:0;border:1px solid #e7def6;
  border-radius:12px;text-align:center;background:#f7f4fe;color:#563f82;font-size:11.5px;line-height:1.4}
 .look-grid button{padding:2px 1px 4px;font-size:11px;font-weight:550;border-radius:10px}
@@ -68,7 +87,8 @@ const xiAssistCss=`
 .frame-controls{display:grid;grid-template-columns:25px minmax(0,1fr) 34px 24px;align-items:center;gap:7px;margin-top:5px}
 .frame-controls button{border:0;background:transparent;color:#6d4aac;cursor:pointer;padding:0;min-width:0}
 .frame-play,.frame-stop{height:24px;border-radius:50%;display:grid;place-items:center}
-.frame-play{background:#7855b8;color:#fff!important;box-shadow:0 2px 5px #5a3c8a2a}
+.frame-controls .frame-play{background:#7855b8;color:#fff;box-shadow:0 2px 5px #5a3c8a2a}
+.frame-controls .frame-play:hover{background:#5f3d9f}
 .frame-play:before{content:"";width:0;height:0;border-top:6px solid transparent;border-bottom:6px solid transparent;border-left:8px solid currentColor;margin-left:2px}
 .frame-play[data-state=pause]:before{width:8px;height:10px;border:0;border-left:3px solid currentColor;border-right:3px solid currentColor;margin-left:0}
 .frame-play[data-state=end]:before{width:9px;height:9px;border:1px solid currentColor;border-radius:2px;margin-left:0}
@@ -137,7 +157,7 @@ const xiAssistCss=`
 @media(max-width:340px){
  .settings-avatar{display:none}
  .look-toggles{display:block}
- .look-grid button{flex-basis:calc((100% - 2 * var(--spacing))/3)}
+ .look-entry{flex-basis:calc((100% - 2 * var(--spacing))/3)}
  .size-settings .widgetrow{display:flex;grid-area:1/1/2/4}
  .size-settings .size-choices{grid-area:3/1/4/4}
  .update-heading small{display:none}
@@ -150,7 +170,7 @@ const xiAssistCss=`
 @media(max-width:260px){
  .settings-version{display:none}
  .settings-nav button,.size-choices button{font-size:11px}
- .look-grid button{flex-basis:calc((100% - var(--spacing))/2)}
+ .look-entry{flex-basis:calc((100% - var(--spacing))/2)}
  .story-grid button,.story-grid button.costume-act{grid-column:span 3}
  .story-grid button:last-child{grid-column:span 6}
  .pref-row select,.pref-row input[type=text]{padding:3px 2px}
@@ -191,17 +211,33 @@ function xiAllowance(rows,seen,now){
  });
  return alerts;
 }
+function xiDressPeriod(plan,when){
+ const now=when.getHours()*60+when.getMinutes();
+ const ordered=plan.map(([time,key])=>({time,key,at:Number(time.slice(0,2))*60+Number(time.slice(3))})).sort((a,b)=>a.at-b.at);
+ const active=ordered.filter(s=>s.at<=now).at(-1);
+ const slot=active||ordered.at(-1);
+ const date=new Date(+when);
+ if(!active)date.setDate(date.getDate()-1);
+ return {...slot,id:day(date)+'/'+slot.time,next:(ordered.find(s=>s.at>now)||ordered[0]).time};
+}
 function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
  const {pages,show,flag}=controls.ui;
  const memory=new Map();
  const load=(k,f)=>{try{return ctx.storage?.get(k)??memory.get(k)??f}catch{return memory.get(k)??f}};
  const save=(k,v)=>{memory.set(k,v);try{ctx.storage?.set(k,v)}catch{}};
  const prefs={low:true,tasks:true,warmResult:true,interact:true,outfit:'classic',cycle:false,voice:false,
+   idleMoves:true,gaze:true,daySky:true,warmMotion:true,dressClock:false,
    scene:'auto',updates:true,stories:true,loop:false,rest:'0',festival:true,birthday:'',edge:false,report:false,...load('assistant-v1',{})};
  // Resolve retired costumes on read. The next ordinary edit persists the new
  // id, keeping a rollback possible without changing any unrelated preference.
  const chosen=xiRetiredLooks.get(prefs.outfit)??prefs.outfit;
  prefs.outfit=xiLookBook.some(([id])=>id===chosen)?chosen:'classic';
+ const looksAll=xiLookBook.map(([key])=>key);
+ prefs.favorites=looksAll.filter(k=>Array.isArray(prefs.favorites)&&prefs.favorites.includes(k));
+ const plan=prefs.outfitPlan;
+ if(!Array.isArray(plan)||plan.length!==3||!plan.every(r=>Array.isArray(r)&&r.length===2&&
+   typeof r[0]==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(r[0])&&(looksAll.includes(r[1])||r[1]==='shuffle'))||
+   new Set(plan.map(r=>r[0])).size!==3)prefs.outfitPlan=[['07:00','classic'],['12:00','shuffle'],['22:00','sleepwear']];
  let limits=[],visibleId='',start=Date.now(),lastTick=0,lastSpeak=0,probeAt=0,probing=false,active=null,disposed=false,dirty=true;
  let activeStory='',currentCostume=prefs.outfit,held=false,reduced=false;
  const tasks=new Map(),requests=new Map(),queue=[],stops=[];
@@ -242,15 +278,40 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
    input.dataset.option=k;
    input.onchange=()=>{prefs[k]=choices?input.value:input.checked;
      if(k==='rest')start=Date.now();
+     if(k==='outfit')return wear(input.value);
+     if(['dressClock','cycle','festival'].includes(k))prefs.manualSpan='';
      changed();if(k==='voice'&&prefs.voice)say('hello')};
    return input;
  }
  const atelier=el('section','atelier','',pages.look);
  const outfit=option('outfit','服装 · '+xiLookBook.length+' 套',xiLookBook,atelier);
+ const tools=el('div','wardrobe-tools','',atelier);
+ let onlyFav=false;
+ function action(parent,cls,label,fn){
+   const b=el('button',cls,label,parent);b.type='button';b.onclick=fn;return b;
+ }
+ function period(now){
+   if(prefs.dressClock)return xiDressPeriod(prefs.outfitPlan,now).id;
+   const h=now.getHours();
+   return day(now)+(prefs.cycle?(h>=22?'/late':h<7?'/early':'/day'):'');
+ }
+ function wear(key){
+   prefs.manualSpan=period(new Date());
+   prefs.outfit=outfit.value=key;changed();
+ }
+ const pool=()=>prefs.favorites.length?prefs.favorites:looksAll;
+ const randomLook=()=>{
+   const candidates=pool().filter(k=>k!==currentCostume);
+   return candidates.length?candidates[Math.floor(Math.random()*candidates.length)]:pool()[0];
+ };
+ const allTab=action(tools,'all-looks','全部',()=>{onlyFav=false;refreshLooks()});
+ const favTab=action(tools,'fav-looks','收藏',()=>{onlyFav=true;refreshLooks()});
+ const shuffle=action(tools,'shuffle','随机换装',()=>wear(randomLook()));
  const looks=el('div','look-grid','',atelier);
  looks.setAttribute('role','group');looks.setAttribute('aria-label','服装预览');
  const cards=xiLookBook.map(([key,name,sheet,cols,rows,index])=>{
-   const b=el('button','','',looks);b.type='button';b.dataset.look=key;
+   const entry=el('div','look-entry','',looks);
+   const b=el('button','','',entry);b.type='button';b.dataset.look=key;
    b.setAttribute('aria-label','换上'+name);b.title=[name,xiNewLooks[key].act,xiNewLooks[key].scene].join(' · ');
    const icon=el('span','mini-look','',b);
    icon.setAttribute('aria-hidden','true');
@@ -258,9 +319,29 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
    icon.style.setProperty('--column',-100*(index%cols)/cols+'%');
    icon.style.setProperty('--row',-100*Math.floor(index/cols)/rows+'%');
    el('span','look-name',name,b);
-   b.onclick=()=>{outfit.value=key;prefs.outfit=key;changed()};
-   return {b,icon,key,sheet};
+   b.onclick=()=>wear(key);
+   const star=action(entry,'look-star','☆',()=>{
+     prefs.favorites=prefs.favorites.includes(key)?prefs.favorites.filter(v=>v!==key):[...prefs.favorites,key];
+     changed();
+   });
+   star.dataset.favorite=key;
+   return {b,icon,key,sheet,entry,star,name};
  });
+ const emptyFav=el('small','fav-hint','还没有收藏，点服装左上角的星标即可收藏。',atelier);
+ function refreshLooks(){
+   allTab.setAttribute('aria-pressed',String(!onlyFav));favTab.setAttribute('aria-pressed',String(onlyFav));
+   favTab.textContent='收藏 '+prefs.favorites.length;
+   emptyFav.hidden=!onlyFav||!!prefs.favorites.length;
+   shuffle.textContent=prefs.favorites.length?'随机穿收藏':'随机换装';
+   shuffle.title=prefs.favorites.length?'从收藏中随机穿一套':'从全部服装中随机穿一套';
+   for(const {b,key,entry,star,name} of cards){
+     const yes=prefs.favorites.includes(key);
+     b.setAttribute('aria-pressed',String(key===currentCostume));
+     entry.hidden=onlyFav&&!yes;
+     star.textContent=yes?'★':'☆';star.setAttribute('aria-pressed',String(yes));
+     star.title=(yes?'取消收藏':'收藏')+name;star.setAttribute('aria-label',star.title);
+   }
+ }
  const lookNote=el('small','look-note','',atelier);
  controls.ui.onLook=()=>{
    if(disposed)return;
@@ -279,6 +360,25 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
  const cycle=option('cycle','昼夜换装与问候',null,toggles);
  cycle.title='22 点到次日 7 点自动换睡衣，按时段问候';
  option('edge','趴在输入框边缘',null,toggles);
+ const changePlan=el('section','change-plan','',pages.look);
+ option('dressClock','定时换装',null,changePlan);
+ const slots=el('div','look-slots','',changePlan);
+ const clockHelp=el('small','','',changePlan);
+ clockHelp.setAttribute('role','status');
+ for(const [i,r] of prefs.outfitPlan.entries()){
+   const row=el('div','look-slot','',slots);
+   const t=el('input','','',row);t.type='time';t.value=r[0];t.setAttribute('aria-label','换装时间 '+(i+1));
+   const s=el('select','','',row);s.setAttribute('aria-label','定时服装 '+(i+1));
+   for(const [id,label] of [['shuffle','随机 · 优先收藏'],...xiLookBook]){
+     const opt=el('option','',label,s);opt.value=id;opt.selected=id===r[1];
+   }
+   t.onchange=s.onchange=()=>{
+     if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(t.value)||prefs.outfitPlan.some((p,j)=>i!==j&&t.value===p[0])){
+       t.value=r[0];clockHelp.textContent='换装时间需完整且互不重复，已恢复原时间。';return;
+     }
+     r[0]=t.value;r[1]=s.value;prefs.manualSpan='';changed();
+   };
+ }
  const theater=el('section','theater','',pages.actions);
  const switches=el('div','play-options','',theater);
  option('stories','空闲时自动表演',null,switches);
@@ -301,11 +401,14 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
  stop.setAttribute('aria-label','停止试播');stop.title='停止试播，恢复当前穿搭';
  const storyNote=el('small','story-note','',player);
  storyNote.setAttribute('role','status');
+ const dayActs=el('div','day-acts','',theater);
+ dayActs.setAttribute('role','group');dayActs.setAttribute('aria-label','待机与预热动作试播');
+ el('small','daily-hint','提灯预热仅演示动作，不发送请求。',theater);
  const shows=el('div','story-grid','',theater);
  const acts=new Map();
  function unavailable(){storyNote.textContent='暂时无法播放，请先处理待确认任务。'}
- for(const [key,[label]] of Object.entries(xiStories)){
-   const b=el('button',xiNewLooks[key]?'costume-act':'','',shows);b.type='button';b.dataset.act=key;
+ for(const [key,[label]] of Object.entries(xiActs)){
+   const b=el('button',xiNewLooks[key]?'costume-act':'','',xiDayActs[key]?dayActs:shows);b.type='button';b.dataset.act=key;
    el('span','act-name',label,b);
    acts.set(key,b);b.setAttribute('aria-pressed','false');
    const look=xiNewLooks[key];
@@ -317,17 +420,19 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
    b.title=(look?look.name+' · '+look.scene+' · ':'')+'预览'+label+'，再点一次停止';
    b.onclick=()=>{if(!motion.playStory?.(key))unavailable()};
  }
- const scenes=[...Object.values(xiNewLooks).map(look=>[look.sky,look.scene]),
+ const scenes=[['sunrise','晨曦微光'],['meadow','午后花野'],['firefly','夜萤流光'],...Object.values(xiNewLooks).map(look=>[look.sky,look.scene]),
    ['stars','流星'],['rain','阵雨'],['petals','落樱'],['breeze','纸翼'],['sugar','糖霜'],['leaves','绿叶']];
  const sceneNames=new Map(scenes);
  function updatePlayer(index=Number(range.value)-1){
    const key=activeStory||currentCostume,look=xiNewLooks[currentCostume]||{name:'默认穿搭',scene:'星光'};
-   const label=xiStories[key]?.[0]||'小白龙待机',autoScene=(xiNewLooks[key]||look).scene;
-   const scene=prefs.scene==='off'?'关闭':sceneNames.get(prefs.scene)||autoScene;
+   const label=xiActs[key]?.[0]||'小白龙待机',autoScene=(xiNewLooks[key]||look).scene;
+   const sky=sceneNames.get(xiDaylight(new Date().getHours()));
+   const scene=prefs.scene==='off'?'关闭':key==='lantern'?'金箔迎春':
+      prefs.scene==='daylight'||prefs.scene==='auto'&&prefs.daySky&&xiDayActs[key]?sky:sceneNames.get(prefs.scene)||autoScene;
    const frame=index+1,playing=!!activeStory&&!held;
    const action=reduced?(playing?'结束预览':'查看静态姿势'):playing?'暂停试播':held?'继续试播':'开始试播';
    storyMeta.textContent=label;
-   costumeTag.textContent='穿搭 · '+look.name;
+   costumeTag.textContent=xiDayActs[key]?'白龙小剧场':'穿搭 · '+look.name;
    const hint=reduced?'静态预览':held?'已暂停':playing?'播放中':'拖动进度逐帧查看';
    const note='场景 · '+scene+'　'+hint;
    if(storyNote.textContent!==note)storyNote.textContent=note;
@@ -370,7 +475,12 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
  option('rest','休息提醒',[['0','关闭'],['30','30 分钟'],['45','45 分钟'],['60','60 分钟'],['90','90 分钟']]);
  option('voice','本机中文语音');
  option('interact','摸头、戳脸与拖拽',null,pages.actions);
- option('scene','互动场景',[['auto','跟随服装'],...scenes,['off','关闭']],pages.actions);
+ option('gaze','空闲时视线跟随鼠标',null,pages.actions);
+ option('idleMoves','待机时伸展、打盹',null,pages.actions);
+ option('warmMotion','预热提灯与庆祝',null,pages.actions);
+ option('daySky','日常互动跟随时段',null,pages.actions);
+ const skyHint=el('small','day-sky-hint','',pages.actions);
+ option('scene','互动场景',[['auto','跟随服装'],['daylight','跟随时段'],...scenes,['off','关闭']],pages.actions);
  option('updates','更新互动动画',null,pages.actions);
  const previews=el('div','try-actions','',pages.actions);
  const sceneDemo=el('button','scene-preview','试试场景',previews);
@@ -393,22 +503,36 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
    // https://www.labour.gov.hk/chs/news/latest_holidays2027.htm
    if(now.getFullYear()===2027)spring=md==='02-06';
    const party=prefs.festival&&(md===prefs.birthday?'birthday':spring?'spring':['12-24','12-25'].includes(md)?'xmas':'');
-   const costume=['spring','xmas'].includes(party)?party:prefs.cycle&&night?'sleepwear':prefs.outfit;
+   const manual=prefs.manualSpan===period(now);
+   const slot=prefs.dressClock?xiDressPeriod(prefs.outfitPlan,now):null;
+   const festival=['spring','xmas'].includes(party);
+   const costume=manual?prefs.outfit:slot?(slot.key==='shuffle'?scheduledLook(slot):slot.key):
+     festival?party:prefs.cycle&&night?'sleepwear':prefs.outfit;
    currentCostume=costume;
    const line=({birthday:'生日快乐！今天的第一颗星星送给你。',spring:'新年快乐，龙运满满！',xmas:'圣诞快乐，送你一片小雪花。'})[party]||
      (prefs.cycle?(night?'夜深啦，别忘了休息。':hour<12?'早安，今天也一起加油！':hour<18?'下午好，喝杯茶吧。':'晚上好，辛苦啦！'):'');
    greeting.textContent=line;
-   for(const {b,key} of cards)b.setAttribute('aria-pressed',String(key===prefs.outfit));
+   refreshLooks();
+   slots.hidden=!slot;
+   clockHelp.textContent=slot?'每天按本机时间换装 · 下次 '+slot.next+'。手选穿搭保留到下一时段。':'开启后可指定每天三个换装时间，优先于节日和昼夜换装。';
+   skyHint.textContent='当前 · '+sceneNames.get(xiDaylight(hour))+'　06:00 晨曦 / 11:00 花野 / 18:00 夜萤';
+   skyHint.hidden=prefs.scene!=='daylight'&&!(prefs.scene==='auto'&&prefs.daySky);
    for(const [key,node] of acts)node.setAttribute('aria-current',String(key===costume));
    updatePlayer();
-   lookNote.textContent=costume===prefs.outfit?'':(party==='spring'||party==='xmas'?'节日':'夜间')+'换装中，结束后将恢复所选服装。';
+   lookNote.textContent=costume===prefs.outfit?'':'正在穿 '+xiNewLooks[costume].name+' · '+(slot?'定时':festival?'节日':'夜间')+'换装';
    motion.automatic?.(prefs.stories);
+   motion.dailyOptions?.(prefs.idleMoves,prefs.daySky,prefs.gaze,prefs.warmMotion);
    motion.loop?.(prefs.loop);
-   motion.dress?.(costume,night&&prefs.cycle,party);
+   motion.dress?.(costume,night&&prefs.cycle&&!manual&&!slot,party);
    motion.scenery?.(prefs.scene);
    sceneDemo.disabled=prefs.scene==='off';
    if(!prefs.updates)motion.updateAction?.('');
    if(line)enqueue(party?'festival':'cycle',party?'小白龙的祝福':'小白龙',line,null,day(now)+(party||Math.floor(hour/6)));
+ }
+ function scheduledLook(slot){
+   const key='outfit-draw-v1',prev=load(key,null);
+   if(prev?.id===slot.id&&pool().includes(prev.key))return prev.key;
+   const pick=randomLook();save(key,{id:slot.id,key:pick});return pick;
  }
  let nextTime=0;
  function say(key){
@@ -445,7 +569,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
  function tick(){
    if(disposed)return;
    const now=Date.now();
-   if(now>=nextTime){nextTime=now+60000;applyTime()}
+   if(now>=nextTime||nextTime-now>60000){nextTime=now-now%60000+60000;applyTime()}
    if(dirty)draw();
    if(!front()){start=now;return}
    if(lastTick&&now-lastTick>60000)start=now;

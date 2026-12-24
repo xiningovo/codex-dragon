@@ -148,6 +148,7 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
   const toggle=new Map(),cells=new Map();
   let disposed=false,reading=false,writing=false,watching=false,revision='',probeAt=0,
       tickAt=0,health='',clearTimer=0,refreshAgain=false,compact=false,reported='',disconnected=0,localPeriod=0;
+  let nextRun=0,nearRunUntil=0;
   const rpc=(action,timeout=15000)=>ctx.backend.call('startupUpdate',{action},{timeout});
   const set=(node,text)=>{if(node.textContent!==text)node.textContent=text};
   const profiles=controls.profiles;
@@ -277,6 +278,8 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
       if(disposed)return;
       if(p?.state!=='ready')throw Error();
       if(!p.stack){visible(false);return}
+      nextRun=p.enabled&&Number.isFinite(p.next)&&p.next>Date.now()?p.next:0;
+      if(p.last)controls.ui?.warmCue?.(p.last,'clock');
       const audit=p.audit;
       health=audit?.state||'error';
       const accounts=audit?.accounts;
@@ -303,17 +306,22 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
   async function send(e){
     if(!e.isTrusted||writing||reading||disposed||health!=='ready'||document.hidden||document.hasFocus?.()===false)return;
     writing=true;busy();note('正在核对周期和冷却状态…');
+    controls.ui?.warmCue?.({state:'running'},'smart');
     let r;
     try{r=await rpc('warmSmart',125000)}catch{}
     writing=false;if(disposed)return;
+    controls.ui?.warmCue?.(r||{state:'error'},'smart');
     note(xiWarmSummary(r)||xiWarmReasons[r?.state]||'结果未确认，请查看历史。',!['ready','skipped'].includes(r?.state));
     busy();await inspect();
   }
   function tick(now){
     if(disposed||document.hidden||!ctx.canRestartCodex||!ctx.backend?.call)return;
     if(now>=tickAt&&!bubble.hidden&&!root.hidden)paint(now);
+    if(nextRun&&now>=nextRun){
+      nearRunUntil=nextRun+18000;probeAt=0;nextRun=0;
+    }
     if(now<probeAt||watching||writing||reading)return;
-    probeAt=now+10000;watching=true;
+    probeAt=now+(now<nearRunUntil?950:10000);watching=true;
     Promise.resolve().then(()=>rpc('warmWatch')).then(r=>{
       if(disposed)return;
       if(r?.state==='disabled'){visible(false);revision='';probeAt=Date.now()+60000;return}
@@ -409,6 +417,7 @@ function xiCompanion(ctx,container,refresh){
   const controls=xiControls(ctx,dock,size,options,layout,save,blocked,
     key=>{if(assist.prefs.updates)motion.updateAction?.(key)});
   const assist=xiAssistant(ctx,dock,motion,controls,layout,blocked);
+  controls.ui.warmCue=(row,source)=>motion.warm?.(row,source);
   const center=xiAccountCenter(ctx,bubble,reload,daily,controls,assist,later,refresh,
     now=>xiQuotaRows(limits,now),(slot,i,node)=>showQuota(i,slot,node));
   let limits=[],todayTokens=null,date='',received=0,source=null,anchor=null,drag=null,nextCheck=0,
@@ -721,7 +730,7 @@ function xiCompanion(ctx,container,refresh){
     if(center.enabled()){lastRequest=Date.now();center.inspect(true);return}
     lastRequest=Date.now();render();refresh();
   };
-  // No document-wide pointer listeners, cursor tracking, or independent polling.
+  // Only the optional gaze effect samples page motion. No coordinates are saved.
   bubble.onmouseenter=render;
   photo.onload=check;
   photo.onerror=()=>{photo.hidden=true;el('span','','✦',face)};
