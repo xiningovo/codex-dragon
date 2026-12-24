@@ -1,10 +1,10 @@
 // The fox is drawn at its display scale from jointed shapes. Allocate the paths
 // only when a visible companion is requested, without another sprite download.
-function xiFoxPainter(canvas){
+function xiPalBrush(canvas,ink){
   const c=canvas.getContext('2d',{alpha:true});
   if(!c)return null;
   canvas.width=320;canvas.height=265;
-  const paths=new Map(),ink='#23788e',deep='#164469',cream='#f7ffff',aqua='#50dfdf';
+  const paths=new Map();
   const group=(x,y,angle,sx,sy,paint)=>{
     c.save();c.translate(x,y);c.rotate(angle);c.scale(sx,sy);paint();c.restore();
   };
@@ -22,6 +22,13 @@ function xiFoxPainter(canvas){
     c.beginPath();c.ellipse(x,y,w,h,0,0,2*Math.PI);c.fillStyle=fill;c.fill();
     if(stroke){c.lineWidth=line;c.strokeStyle=stroke;c.stroke()}
   }
+  return {c,group,fade,path,dot};
+}
+function xiFoxPainter(canvas){
+  const ink='#23788e',deep='#164469',cream='#f7ffff',aqua='#50dfdf';
+  const brush=xiPalBrush(canvas,ink);
+  if(!brush)return null;
+  const {c,group,fade,path,dot}=brush;
   const tuft='M-28 1 Q-35 -16 -30 -39 Q-26 -45 -6 -20 L-10 -4Z';
   const gleam='M0 -8 Q1 -1 6 0 Q1 1 0 8 Q-1 1 -6 0 Q-1 -1 0 -8Z';
   function paw(x,y,r,pads){
@@ -136,13 +143,13 @@ function xiFoxPainter(canvas){
 
 // Use the existing overlay. The fox is a sibling of the dock, never a child
 // of the editor, so its pixels can't change the editor's size or focus.
-function xiFoxPal(ctx,root,dock,relayout){
+function xiPartner(ctx,root,dock,relayout){
   const media=window.matchMedia?.('(prefers-reduced-motion: reduce)');
   const reports=new Set();
-  const duration={join:840,roll:1320,five:980,comfort:1350};
-  let on=false,disposed=false,hidden=false,story='',mode='idle',route;
+  const duration={join:840,roll:1320,pounce:1580,chase:1770,splash:1540,five:980,comfort:1350};
+  let on='',disposed=false,hidden=false,story='',mode='idle',route;
   let button,paint,timer=0,spot=null,action='',start=0,since=0,arrive=false,dragEnd=0;
-  const active=()=>on&&!disposed;
+  const active=()=>!!on&&!disposed;
   function stop(){
     clearTimeout(timer);timer=0;action='';
     if(button)button.hidden=true;
@@ -152,33 +159,36 @@ function xiFoxPal(ctx,root,dock,relayout){
   }
   function create(){
     if(button)return !!paint;
-    button=el('button','fox-pal','',root);button.type='button';button.hidden=true;
-    button.title='小狐狸 · 点一下翻肚皮';button.setAttribute('aria-label',button.title);
+    const pet=xiPartners[on];
+    button=el('button','look-pal'+(on==='fox'?' fox-pal':''),'',root);button.type='button';button.hidden=true;
+    button.dataset.partner=pet.id;
+    button.title=pet.name+' · 点一下'+pet.trick;button.setAttribute('aria-label',button.title);
     button.setAttribute('draggable','false');
     button.onmousedown=e=>e.preventDefault();
     button.onclick=e=>{
       e.stopPropagation();
-      if(!button.hidden&&!action)play('roll');
+      if(!button.hidden&&!action)play(pet.action);
     };
     const canvas=el('canvas','','',button);canvas.setAttribute('aria-hidden','true');
-    paint=xiFoxPainter(canvas);
+    paint=xiPalPainter(canvas,on);
     return !!paint;
   }
   function witness(part){
-    if(reports.has(part)||!ctx.backend?.call||typeof requestAnimationFrame!=='function')return;
-    reports.add(part);
+    const current=button,view=current.dataset.partner+'-'+part;
+    if(reports.has(view)||!ctx.backend?.call||typeof requestAnimationFrame!=='function')return;
+    reports.add(view);
     requestAnimationFrame(()=>requestAnimationFrame(()=>{
-      if(!active()||document.hidden||!button?.isConnected||button.hidden||button.dataset.pose!==part){
-        reports.delete(part);return;
+      if(!active()||current!==button||document.hidden||!button?.isConnected||button.hidden||button.dataset.pose!==part){
+        reports.delete(view);return;
       }
       const r=button.getBoundingClientRect();
-      if(r.left<0||r.top<0||r.right>innerWidth||r.bottom>innerHeight){reports.delete(part);return}
-      ctx.backend.call('rendered',{view:'fox-'+part,width:Math.round(r.width),height:Math.round(r.height)}).catch(()=>{});
+      if(r.left<0||r.top<0||r.right>innerWidth||r.bottom>innerHeight){reports.delete(view);return}
+      ctx.backend.call('rendered',{view,width:Math.round(r.width),height:Math.round(r.height)}).catch(()=>{});
     }));
   }
   function frame(){
     clearTimeout(timer);timer=0;
-    if(!active()||!spot||hidden||story==='fox'||document.hidden||!create()){stop();return}
+    if(!active()||!spot||hidden||story===on||document.hidden||!create()){stop();return}
     const now=performance.now(),still=!!media?.matches;
     if(action&&(now-start>=duration[action]||still)){action='';since=now}
     const {x,y,w,h,handX,handY,homeX,homeY,left}=spot;
@@ -201,20 +211,32 @@ function xiFoxPal(ctx,root,dock,relayout){
     button.style.transform='translate3d('+dx.toFixed(2)+'px,'+dy.toFixed(2)+'px,0) scale('+
       (left?-scale:scale)+','+scale+')';
     button.dataset.pose=pose;
-    button.toggleAttribute('data-flying',!!action&&action!=='roll');
+    button.toggleAttribute('data-flying',['join','five','comfort'].includes(action));
     paint(mode,still?2:(now-since)/1000,action,t);
     button.hidden=false;
     witness(pose);
     if(!still)timer=setTimeout(frame,action?32:mode==='working'?55:mode==='sleep'?220:110);
   }
   function play(key){
-    if(!spot||!active()||hidden||document.hidden||story==='fox')return;
+    if(!spot||!active()||hidden||document.hidden||story===on)return;
     if(media?.matches)return;
     action=key;start=performance.now();frame();
   }
   function place(rect,card,pet,left){
     if(!active())return;
-    const w=Math.round(Math.min(100,Math.max(52,pet*.56))),h=Math.round(w*106/128);
+    let w=Math.round(Math.min(100,Math.max(52,pet*.56)));
+    // The home card can leave only a slim ledge beside its calendar. Use
+    // this space before hiding a large companion or overlapping a heat cell.
+    if(card&&card.bottom>rect.top-w*106/128-10){
+      const room=Math.floor(left?card.left-rect.left:rect.right-card.right);
+      const side=room-29;
+      if(side>=52)w=Math.min(w,side);
+      else{
+        const below=Math.floor((rect.top-card.bottom-11)*128/106);
+        if(below>=52)w=Math.min(w,below);
+      }
+    }
+    const h=Math.round(w*106/128);
     const y=Math.floor(rect.top-h-2),base=dock.getBoundingClientRect();
     if(rect.width<Math.max(280,w*3)||innerWidth<420||y<12||rect.top>innerHeight||!base.width){
       reset();return;
@@ -241,7 +263,7 @@ function xiFoxPal(ctx,root,dock,relayout){
     refresh();
   }
   function refresh(){
-    if(!spot||!active()||story==='fox'||hidden||document.hidden){stop();return}
+    if(!spot||!active()||story===on||hidden||document.hidden){stop();return}
     if(arrive){arrive=false;if(!media?.matches){play('join');return}}
     frame();
   }
@@ -264,8 +286,11 @@ function xiFoxPal(ctx,root,dock,relayout){
     active,place,
     enable(value){
       if(disposed||on===value)return;
-      on=value;listen(on);
-      if(!on){reset();button?.remove();button=paint=null;return}
+      if(on)listen(false);
+      reset();button?.remove();button=paint=null;
+      on=value;
+      if(!on)return;
+      listen(true);
       since=performance.now();arrive=true;
       queueMicrotask(()=>{if(active())relayout()});
     },
@@ -274,8 +299,8 @@ function xiFoxPal(ctx,root,dock,relayout){
     story(id,finished){
       const from=story;story=id||'';
       if(!active())return;
-      if(story==='fox'){arrive=false;stop();return}
-      if(from==='fox'&&finished)arrive=true;
+      if(story===on){arrive=false;stop();return}
+      if(from===on&&finished)arrive=true;
       refresh();
     },
     sync(id,next,transition){

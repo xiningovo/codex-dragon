@@ -523,7 +523,7 @@ function xiDragon(ctx,dock,face,photo,button,onSurface,pal){
     if(now<idleDue)return;
     idleDue=now+28000;
     const key=outfit==='classic'?['classic','letter','heart','bubbles'][rotation++%4]:outfit;
-    if(key==='fox'&&pal?.active())return;
+    if(pal?.active())return;
     if(key)playStory(key,false);
   }
   function paintExtra(key,slot){
@@ -748,7 +748,10 @@ function xiDragon(ctx,dock,face,photo,button,onSurface,pal){
       const frames=xiCostumeFrames[pose]||xiCostumeFrames.idle;
       const [slot,duration]=frames[media?.matches?0:step%frames.length];
       const reactionSlot={pat:9,poke:pal?.active()?9:3,carry:8,spark:pal?.active()?8:3,happy:8,worried:10}[reaction];
-      if(paintExtra(outfit,reactionSlot??slot)){
+      // The ordinary idle cells for these two outfits already hold the animal.
+      // After it has left her arms, use the matching moon / greeting pose.
+      const solo=pal?.active()&&pose==='idle'?(outfit==='luna'?1:outfit==='raincoat'?9:slot):slot;
+      if(paintExtra(outfit,reactionSlot??solo)){
         if(!media?.matches&&frames.length>1&&!reaction){
           step=(step+1)%frames.length;timer=setTimeout(tick,duration);
         }
@@ -820,7 +823,8 @@ function xiDragon(ctx,dock,face,photo,button,onSurface,pal){
     if(reaction)dock.dataset.reaction=reaction;else delete dock.dataset.reaction;
     charm.textContent=glowing?'':xiDelivery[effect]?.[1]||reactions[reaction]?.[1]||({birthday:'🎂',xmas:'❄',spring:'福'})[party]||(row>=0&&mode==='sleep'?'Zz':'');
     if(story){markStory(story.id);tellFrame()}
-    const poseTitle=mode==='idle'&&xiNewLooks[outfit]?xiNewLooks[outfit].idle:xiDragonTitles[mode];
+    const companionTitle=pal?.active()&&({luna:'托起月牙',raincoat:'和小鸭打招呼'})[outfit];
+    const poseTitle=mode==='idle'&&xiNewLooks[outfit]?companionTitle||xiNewLooks[outfit].idle:xiDragonTitles[mode];
     label.textContent=glowing?(glowing==='done'?'预热成功':'提灯预热'):story?story.title:sample?'预览 · '+xiDelivery[sample][0]:xiDelivery[effect]?.[0]||reactions[reaction]?.[0]||(previewing?'预览 · ':'')+poseTitle;
     face.setAttribute('aria-label','小白龙 · '+label.textContent+'，展开或收起用量气泡');
     tick();
@@ -876,7 +880,14 @@ function xiDragon(ctx,dock,face,photo,button,onSurface,pal){
       configure();
     },
     onStory(fn){storyListener=fn},
-    partner(flag){pal?.enable(flag===true&&outfit==='fox')},
+    partner(flag){
+      if(!pal)return;
+      const before=pal.active();
+      pal.enable(flag===true&&Object.hasOwn(xiPartners,outfit)?outfit:'');
+      if(before!==pal.active()&&mode==='idle'&&!story){
+        resetEyes();mode='';configure();
+      }
+    },
     onFrame(fn){frameListener=fn;tellFrame()},
     loop(flag){loopPreview=!!flag},
     seekStory,togglePlayback,

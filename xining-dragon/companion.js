@@ -8,11 +8,14 @@ const xiCompanionCSS=`
 button{appearance:none;font:inherit;text-align:inherit;cursor:pointer;color:inherit;padding:0;border:none;background:none;
  pointer-events:auto;-webkit-app-region:no-drag;outline-offset:3px}
 button:focus-visible{outline:2px solid #a491f0}
-.fox-pal{position:absolute;z-index:1;transform-origin:50% 56%;border-radius:46%;touch-action:manipulation;
+.look-pal{position:absolute;z-index:1;transform-origin:50% 56%;border-radius:46%;touch-action:manipulation;
  user-select:none;filter:drop-shadow(0 2px 2px #122d4944) drop-shadow(0 0 4px #44efef24)}
-.fox-pal canvas{display:block;width:100%;height:100%;pointer-events:none}
-.fox-pal:is([data-flying],.fox-pass){pointer-events:none}
-.fox-pal:hover{filter:drop-shadow(0 1px 3px #18587955) drop-shadow(0 0 5px #61fff8a6)}
+.look-pal[data-partner=cat]{--glow:#ec658e}
+.look-pal[data-partner=bunny]{--glow:#ffca6a}
+.look-pal[data-partner=duck]{--glow:#5ed6fc}
+.look-pal canvas{display:block;width:100%;height:100%;pointer-events:none}
+.look-pal:is([data-flying],.fox-pass){pointer-events:none}
+.look-pal:hover{filter:drop-shadow(0 1px 3px #18587955) drop-shadow(0 0 5px var(--glow,#61fff8a6))}
 .portrait{position:absolute;inset:0;display:flex;align-items:end;justify-content:center;cursor:grab;touch-action:none;border-radius:43%}
 .portrait:active{cursor:grabbing}
 img{display:block;width:100%;height:100%;object-fit:contain;object-position:center bottom;pointer-events:none;
@@ -368,7 +371,7 @@ function xiCompanion(ctx,container,refresh){
   host.setAttribute('data-codex-plus-ext','xining-dragon');
   host.style.setProperty('pointer-events','none','important');host.hidden=true;
   const root=host.attachShadow({mode:'open'});
-  el('style','',xiCompanionCSS+xiDragonCss+xiControlsCss+xiAssistCss,root);
+  el('style','',xiCompanionCSS+xiDragonCss+xiControlsCss+xiAssistCss+xiPresetCss,root);
   const dock=el('div','dock','',root);
   const button=(name,label)=>{
     const b=el('button',name,'',dock);b.type='button';b.setAttribute('aria-label',label);return b;
@@ -399,7 +402,7 @@ function xiCompanion(ctx,container,refresh){
   el('span','',' Token  ›',daily);
   const size=button('size','小白龙设置、用量和更新日志');
   size.textContent='⚙︎';size.title='小白龙设置、检查更新和更新日志';
-  const pal=xiFoxPal(ctx,root,dock,later);
+  const pal=xiPartner(ctx,root,dock,later);
   const motion=xiDragon(ctx,dock,face,photo,button,check,pal);
   const quota=el('section','quota-detail','',dock);
   quota.hidden=true;quota.setAttribute('aria-label','额度详情');
@@ -548,7 +551,7 @@ function xiCompanion(ctx,container,refresh){
     const reach=Math.max(pet,panelWidth);
     const fits=!card||(left?rect.left+10+reach<card.left-4:rect.right-10-reach>card.right+4);
     const edge=assist.prefs.edge&&!panel&&rect.top>pet+(overview?248:175)&&fits;
-    bounds={min,max,pet,w,margin,hadCard:!!card,placement:placement(rect,card)};
+    bounds={min,max,pet,w,margin,home:anchor.getAttribute?.('data-composer-placement')==='home',hadCard:!!card,placement:placement(rect,card)};
     const y=edge?Math.round(rect.top-pet+3):Math.round(min+options.y*(max-min));
     dock.style.setProperty('--pet',pet+'px');
     const panelEdge=beside?panelBottom:editing?Math.max(150,Math.min(reserve-10,panelBottom)):y-10;
@@ -611,7 +614,11 @@ function xiCompanion(ctx,container,refresh){
     if(node===anchor){
       if(showing&&!drag){
         controls.checkUpdate();assist.tick();
-        if(Date.now()>=nextProbe&&bounds&&(assist.prefs.edge||pal.active()||bounds.hadCard||anchor.getAttribute?.('data-composer-placement')==='home')){
+        const home=anchor.getAttribute?.('data-composer-placement')==='home';
+        // A reused composer can change route without a resize. Reflow the
+        // companion on the next frame, even during the normal probe cooldown.
+        if(bounds&&bounds.home!==home&&pal.active()){nextProbe=0;later()}
+        else if(Date.now()>=nextProbe&&bounds&&(assist.prefs.edge||pal.active()||bounds.hadCard||home)){
           nextProbe=Date.now()+140;
           if(placement(anchor.getBoundingClientRect(),dashboard())!==bounds.placement)later();
         }

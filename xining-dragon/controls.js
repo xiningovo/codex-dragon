@@ -1334,6 +1334,8 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=
   }
   // Keep measurements in the page. Persist counts and the maximum displacement
   // only, never the pointer position, selected options, or the event sequence.
+  ui.readSize=()=>options.size;
+  ui.applySize=n=>apply(n,true);
   let gesture=null,shift=0,dragFrames=0,framePending=false;
   function measure(g){
     if(!g||closing||pane.hidden||settingsRoot.hidden||ui.pages.look.hidden||
