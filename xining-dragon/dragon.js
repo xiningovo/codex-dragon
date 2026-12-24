@@ -237,7 +237,7 @@ const xiDragonCss=`
 @keyframes dragon-light{50%{box-shadow:0 0 0 4px #c2a8ff65,0 0 8px #9963ee}}
 @media(prefers-reduced-motion:reduce){.dock[data-pose] .heading:before{animation:none}}
 `;
-function xiDragon(ctx,dock,face,photo,button,onSurface){
+function xiDragon(ctx,dock,face,photo,button,onSurface,pal){
   const state=xiDragonState();
   const preview=button('size preview','预览小白龙动作');
   preview.title='预览动作 · 再点一次结束';preview.textContent='▶';
@@ -369,6 +369,7 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
     if(dock.dataset.story===id)return;
     if(id)dock.dataset.story=id;
     else {delete dock.dataset.story;delete dock.dataset.storyFrame;delete dock.dataset.storyPaused}
+    pal?.story(id,finished);
     storyListener?.(id,finished);
   }
   function tellFrame(){
@@ -522,6 +523,7 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
     if(now<idleDue)return;
     idleDue=now+28000;
     const key=outfit==='classic'?['classic','letter','heart','bubbles'][rotation++%4]:outfit;
+    if(key==='fox'&&pal?.active())return;
     if(key)playStory(key,false);
   }
   function paintExtra(key,slot){
@@ -745,7 +747,7 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
       const pose=activeDelivery==='transfer'?'working':activeDelivery==='success'?'complete':mode;
       const frames=xiCostumeFrames[pose]||xiCostumeFrames.idle;
       const [slot,duration]=frames[media?.matches?0:step%frames.length];
-      const reactionSlot={pat:9,poke:3,carry:8,spark:3,happy:8,worried:10}[reaction];
+      const reactionSlot={pat:9,poke:pal?.active()?9:3,carry:8,spark:pal?.active()?8:3,happy:8,worried:10}[reaction];
       if(paintExtra(outfit,reactionSlot??slot)){
         if(!media?.matches&&frames.length>1&&!reaction){
           step=(step+1)%frames.length;timer=setTimeout(tick,duration);
@@ -835,7 +837,7 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
   }
   preview.onclick=beginPreview;
   function wake(){state.wake(Date.now());slotSeen='';if(story?.daily&&!story.manual)stopStory();else configure()}
-  function visibility(){if(document.hidden)pause();else configure()}
+  function visibility(){pal?.show(!document.hidden&&showing);if(document.hidden)pause();else configure()}
   function reduce(){
     resetEyes();clearScene();endBlend();
     if(story&&!story.paused){stopStory();return}
@@ -863,15 +865,18 @@ function xiDragon(ctx,dock,face,photo,button,onSurface){
       if(story&&(route!==id||transition||request))stopStory();
       if(route!==id){idleDue=0;slotSeen=''}
       route=id;configure();considerStory();
+      pal?.sync(id,state.mode(Date.now(),waiting),transition);
       return transition;
     },
     show(flag){
       if(showing===flag)return;
       showing=flag;
+      pal?.show(flag);
       if(!flag){pause();return}
       configure();
     },
     onStory(fn){storyListener=fn},
+    partner(flag){pal?.enable(flag===true&&outfit==='fox')},
     onFrame(fn){frameListener=fn;tellFrame()},
     loop(flag){loopPreview=!!flag},
     seekStory,togglePlayback,

@@ -520,7 +520,8 @@ export default function localUsage({dataDir} = {}) {
     },
     async rendered({view,width,height,bubbleWidth,bubbleHeight,quotaRows,hasToday,shownVersion,historyId,releases,scrollable,
       tabs,shownTabs,previews,overflowPx,dragFrames,maxShiftPx,snapshotRows,visibleAccounts} = {}) {
-      if (!dataDir || !['layout','companion','size','history','recent','finish','quota-detail','account-center','warm-result'].includes(view)
+      if (!dataDir || !['layout','companion','size','history','recent','finish','quota-detail','account-center','warm-result',
+          'fox-join','fox-idle','fox-working','fox-waiting','fox-sleep','fox-roll','fox-five','fox-comfort','fox-interrupted','fox-complete'].includes(view)
           || ![width,height].every(x=>Number.isInteger(x)&&x>0&&x<=32768)) return false;
       const record = {version, at:new Date().toISOString(), view, width, height};
       if(view==='account-center'){

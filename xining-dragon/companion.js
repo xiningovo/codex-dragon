@@ -8,6 +8,11 @@ const xiCompanionCSS=`
 button{appearance:none;font:inherit;text-align:inherit;cursor:pointer;color:inherit;padding:0;border:none;background:none;
  pointer-events:auto;-webkit-app-region:no-drag;outline-offset:3px}
 button:focus-visible{outline:2px solid #a491f0}
+.fox-pal{position:absolute;z-index:1;transform-origin:50% 56%;border-radius:46%;touch-action:manipulation;
+ user-select:none;filter:drop-shadow(0 2px 2px #122d4944) drop-shadow(0 0 4px #44efef24)}
+.fox-pal canvas{display:block;width:100%;height:100%;pointer-events:none}
+.fox-pal:is([data-flying],.fox-pass){pointer-events:none}
+.fox-pal:hover{filter:drop-shadow(0 1px 3px #18587955) drop-shadow(0 0 5px #61fff8a6)}
 .portrait{position:absolute;inset:0;display:flex;align-items:end;justify-content:center;cursor:grab;touch-action:none;border-radius:43%}
 .portrait:active{cursor:grabbing}
 img{display:block;width:100%;height:100%;object-fit:contain;object-position:center bottom;pointer-events:none;
@@ -394,7 +399,8 @@ function xiCompanion(ctx,container,refresh){
   el('span','',' Token  ›',daily);
   const size=button('size','小白龙设置、用量和更新日志');
   size.textContent='⚙︎';size.title='小白龙设置、检查更新和更新日志';
-  const motion=xiDragon(ctx,dock,face,photo,button,check);
+  const pal=xiFoxPal(ctx,root,dock,later);
+  const motion=xiDragon(ctx,dock,face,photo,button,check,pal);
   const quota=el('section','quota-detail','',dock);
   quota.hidden=true;quota.setAttribute('aria-label','额度详情');
   const heading=el('div','widgetrow','',quota);
@@ -565,6 +571,7 @@ function xiCompanion(ctx,container,refresh){
     }
     face.setAttribute('aria-expanded',String(expanded));
     host.hidden=false;showing=true;motion.show(true);
+    pal.place(rect,card,pet,left);
     check();
     controls.checkUpdate();
   }
@@ -604,7 +611,7 @@ function xiCompanion(ctx,container,refresh){
     if(node===anchor){
       if(showing&&!drag){
         controls.checkUpdate();assist.tick();
-        if(Date.now()>=nextProbe&&bounds&&(assist.prefs.edge||bounds.hadCard||anchor.getAttribute?.('data-composer-placement')==='home')){
+        if(Date.now()>=nextProbe&&bounds&&(assist.prefs.edge||pal.active()||bounds.hadCard||anchor.getAttribute?.('data-composer-placement')==='home')){
           nextProbe=Date.now()+140;
           if(placement(anchor.getBoundingClientRect(),dashboard())!==bounds.placement)later();
         }
@@ -659,6 +666,7 @@ function xiCompanion(ctx,container,refresh){
     if(!clickAfterDrag&&Math.hypot(dx,dy)<5)return;
     const {min,max,w,pet}=bounds;
     if(!clickAfterDrag&&assist.prefs.interact)motion.react?.('carry');
+    if(!clickAfterDrag)pal.suspend();
     clickAfterDrag=true;
     dock.classList.add('dragging');
     dock.style.right='auto';
@@ -746,7 +754,7 @@ function xiCompanion(ctx,container,refresh){
     if(transition==='complete')motion.burst?.();
     controls.sync(id,data,transition);assist.track(id,data,waiting,transition);
   },dispose(){
-    disposed=true;stopClock();center.dispose();resize?.disconnect();assist.dispose();motion.dispose();controls.dispose();
+    disposed=true;stopClock();center.dispose();resize?.disconnect();pal.dispose();assist.dispose();motion.dispose();controls.dispose();
     if(frame&&typeof cancelAnimationFrame==='function')cancelAnimationFrame(frame);
     window.removeEventListener('resize',later);
     document.removeEventListener('visibilitychange',wake);

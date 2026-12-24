@@ -77,6 +77,13 @@ const xiAssistCss=`
 .settings-page[data-page=look] .atelier .pref-row{min-height:38px}
 .theater{border-bottom:1px solid var(--line);padding-bottom:8px}
 .theater .pref-label{font-weight:650}
+.theater .fox-choice{padding:6px 9px;margin-bottom:7px;border:1px solid #d3e9ee;border-radius:11px;
+ gap:7px;background:linear-gradient(105deg,#edfcfb,#faf9ff);color:#21576c}
+.fox-choice .pref-label{flex:1;min-width:0}
+.fox-choice .pref-detail{display:block;color:#52677b;line-height:1.35;font-weight:400;font-size:11px}
+.fox-choice canvas{width:39px;height:32px;flex:none;pointer-events:none}
+.fox-choice input[type=checkbox]:checked{background:#188897}
+@media(max-width:340px){.fox-choice canvas{display:none}}
 .play-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:6px}
 .play-options .pref-row{min-height:31px;padding:0 8px;border:1px solid #e8e0f5;border-radius:9px;background:#fbf9ff;font-size:11.5px}
 .play-options .pref-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -226,7 +233,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
  const load=(k,f)=>{try{return ctx.storage?.get(k)??memory.get(k)??f}catch{return memory.get(k)??f}};
  const save=(k,v)=>{memory.set(k,v);try{ctx.storage?.set(k,v)}catch{}};
  const prefs={low:true,tasks:true,warmResult:true,interact:true,outfit:'classic',cycle:false,voice:false,
-   idleMoves:true,gaze:true,daySky:true,warmMotion:true,dressClock:false,
+   idleMoves:true,gaze:true,daySky:true,warmMotion:true,dressClock:false,foxPal:false,
    scene:'auto',updates:true,stories:true,loop:false,rest:'0',festival:true,birthday:'',edge:false,report:false,...load('assistant-v1',{})};
  // Resolve retired costumes on read. The next ordinary edit persists the new
  // id, keeping a rollback possible without changing any unrelated preference.
@@ -384,6 +391,12 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
  option('stories','空闲时自动表演',null,switches);
  const loop=option('loop','循环试播',null,switches);
  loop.setAttribute('aria-label','动作循环预览');
+ const partner=option('foxPal','小狐狸留下来',null,theater);
+ partner.setAttribute('aria-label','小狐狸留下来');
+ const foxRow=partner.parentElement;
+ foxRow.classList.add('fox-choice');
+ const foxNote=el('small','pref-detail','',foxRow.firstElementChild);
+ let foxIcon;
  const player=el('section','story-player','',theater);
  player.setAttribute('aria-label','小剧场试播');
  const headline=el('div','story-head','',player);
@@ -524,6 +537,13 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
    motion.dailyOptions?.(prefs.idleMoves,prefs.daySky,prefs.gaze,prefs.warmMotion);
    motion.loop?.(prefs.loop);
    motion.dress?.(costume,night&&prefs.cycle&&!manual&&!slot,party);
+   motion.partner?.(prefs.foxPal);
+   foxNote.textContent=costume==='fox'?'蹲在输入框上沿，点它翻肚皮。':'在「外观」穿上绯铃白狐后生效。';
+   if(prefs.foxPal&&!foxIcon){
+     foxIcon=document.createElement('canvas');foxIcon.setAttribute('aria-hidden','true');
+     xiFoxPainter(foxIcon)?.('idle',0,'',0);foxRow.prepend(foxIcon);
+   }
+   if(foxIcon)foxIcon.hidden=!prefs.foxPal;
    motion.scenery?.(prefs.scene);
    sceneDemo.disabled=prefs.scene==='off';
    if(!prefs.updates)motion.updateAction?.('');
