@@ -120,22 +120,23 @@ function xiPalPainter(canvas,key){
       }
     });
   }
-  return function draw(mode,sec,action,t){
+  return function draw(mode,sec,action,t,walk){
     c.setTransform(2.5,0,0,2.5,0,0);c.clearRect(0,0,128,106);
     c.lineJoin=c.lineCap='round';
     const work=mode==='working',waiting=mode==='waiting',comfort=action==='comfort'||mode==='interrupted';
     const five=action==='five',trick=action===xiPartners[key].action;
-    const beat=sin(sec*(work?9:2.6)),breath=sin(sec*2.8);
+    const stride=walk?.step||0,rest=walk?.rest||0,bound=walk?.hop||0;
+    const beat=walk?stride:sin(sec*(work?9:2.6)),breath=sin(sec*2.8);
     const land=action==='join'?pulse(t,.67,.99):0;
     const sleep=!action&&(mode==='sleep'||mode==='idle'&&sec%10>5);
     const sag=sleep?1:comfort?.65:0;
     const jump=!trick?0:cat?pulse(t,.18,.61):bunny?pulse(t,.05,.42)+pulse(t,.49,.93):Math.abs(sin(t*3*pi));
     const beg=action==='beg',lamp=action==='lamp';
-    const lift=beg||lamp?.7+.2*sin(sec*9):five?pulse(t,.05,.62):waiting?.88+.08*beat:jump;
+    const lift=walk?rest:beg||lamp?.7+.2*sin(sec*9):five?pulse(t,.05,.62):waiting?.88+.08*beat:jump;
     const effort=trick?sin(t*2*pi):0;
     const dx=beg?(cat?5*sin(t*11):duck?3*sin(t*23):0):cat?7*jump-5*effort:bunny?-9*effort:4*effort;
     const water=duck&&trick,hop=(cat?6:bunny?6:9)*jump;
-    const scale=1+.012*breath-.07*land-.085*sag;
+    const scale=1+.012*breath-.07*land-.085*sag-(bunny?.036:.02)*bound;
     dot(63+dx,98,34-8*jump,4,'#291b4244');
     if(water){
       for(const lag of [0,.33,.66]){
@@ -151,7 +152,7 @@ function xiPalPainter(canvas,key){
         }
       }
     }
-    group(61+dx,98-hop,0,.935,scale*(bunny?.90:.925),()=>{
+    group(61+dx+stride*(duck?3:1),98-hop,duck?.085*stride:0,.935,scale*(bunny?.90:.925),()=>{
       if(cat){
         group(-14,-7,.085*beat,1,1,()=>{
           path('M0 0 C-30 4 -37 -7 -33 -23 C-31 -35 -45 -31 -39 -42 Q-32 -50 -25 -36 C-16 -25 -35 -10 -4 -12Z',fur(-42,44),ink,2);
@@ -160,8 +161,8 @@ function xiPalPainter(canvas,key){
       }else if(bunny)dot(-22,-15,12,11,fur(-27,22),ink);
       else path('M-16 -6 Q-36 -7 -40 -26 Q-33 -23 -27 -25 Q-18 -27 -13 -19',gold,ink);
       for(const dir of [-1,1]){
-        const step=water?dir*sin(t*6*pi):work?dir*beat*.3:0;
-        group(3+dir*16,-4-Math.max(0,step*8),dir*.23+step*.35,dir,1,()=>{
+        const step=walk?bunny?bound:dir*stride:water?dir*sin(t*6*pi):work?dir*beat*.3:0;
+        group(3+dir*16+step*4,-4-Math.max(0,step*8),dir*.23+step*.35,dir,1,()=>{
           if(duck)path('M-11 0 Q-9 -7 0 -6 Q14 -8 11 -2 Q18 1 12 4 L-7 5Z','#ff8d3b',ink,1.6);
           else dot(0,0,10,5,fur(-6,12),ink);
         });
@@ -173,10 +174,12 @@ function xiPalPainter(canvas,key){
       dot(3,-25,4.3,4.1,fade(-29,8,'#fffec1','#ffb634'),'#9b5839');
       const nod=(work?beat:breath)*.8;
       const faceY=(cat?-54:bunny?-40:-55)+sag*6+nod+(trick&&cat?pulse(t,.6,.96)*7:0);
-      head(faceY,comfort?-.15:waiting?-.11:.045*beat+.13*effort,
-        sleep||comfort||sec%3.9>3.75,five||beg&&!cat||trick&&t>.62,sag,beat,beg?.5+.45*beat:jump,waiting||trick||beg?1.3:0);
+      head(faceY+(cat?rest*4:0),comfort?-.15:waiting?-.11:.045*beat+.13*effort-.13*rest,
+        sleep||comfort||sec%3.9>3.75,five||beg&&!cat||trick&&t>.62||rest>.78&&!cat,sag,beat,
+        walk?.hop||(beg?.5+.45*beat:jump),walk?walk.look*1.6:waiting||trick||beg?1.3:0);
       for(const dir of [-1,1]){
-        const up=dir===1?lift:beg?1.3-lift:trick?jump*.7:0;
+        const up=walk?Math.max(0,dir===1?rest:duck?rest*.8:0,bunny?bound*.46:-dir*stride*(duck?.68:.34)):
+          dir===1?lift:beg?1.3-lift:trick?jump*.7:0;
         limb((duck?23:12)*dir+3+dir*(duck?9:21)*up,(duck?-16:-10)-up*(duck?15:22)+(work?dir*beat*2:0),
           dir*((duck?.3:.1)+up*.66),up>.28,dir);
       }

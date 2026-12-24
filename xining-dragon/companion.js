@@ -372,7 +372,7 @@ function xiCompanion(ctx,container,refresh){
   host.setAttribute('data-codex-plus-ext','xining-dragon');
   host.style.setProperty('pointer-events','none','important');host.hidden=true;
   const root=host.attachShadow({mode:'open'});
-  el('style','',xiCompanionCSS+xiDragonCss+xiControlsCss+xiAssistCss+xiPresetCss,root);
+  el('style','',xiCompanionCSS+xiDragonCss+xiControlsCss+xiAssistCss+xiPresetCss+xiRimCss,root);
   const dock=el('div','dock','',root);
   const button=(name,label)=>{
     const b=el('button',name,'',dock);b.type='button';b.setAttribute('aria-label',label);return b;
@@ -404,6 +404,7 @@ function xiCompanion(ctx,container,refresh){
   const size=button('size','小白龙设置、用量和更新日志');
   size.textContent='⚙︎';size.title='小白龙设置、检查更新和更新日志';
   const pal=xiPartner(ctx,root,dock,later);
+  const rim=xiLandscape(ctx,root,dock,later);
   const motion=xiDragon(ctx,dock,face,photo,button,check,pal);
   const quota=el('section','quota-detail','',dock);
   quota.hidden=true;quota.setAttribute('aria-label','额度详情');
@@ -426,7 +427,7 @@ function xiCompanion(ctx,container,refresh){
   }
   const controls=xiControls(ctx,dock,size,options,layout,save,blocked,
     key=>{if(assist.prefs.updates)motion.updateAction?.(key)});
-  const assist=xiAssistant(ctx,dock,motion,controls,layout,blocked);
+  const assist=xiAssistant(ctx,dock,motion,controls,layout,blocked,rim,pal);
   controls.ui.warmCue=(row,source)=>motion.warm?.(row,source);
   const center=xiAccountCenter(ctx,bubble,reload,daily,controls,assist,later,refresh,
     now=>xiQuotaRows(limits,now),(slot,i,node)=>showQuota(i,slot,node));
@@ -481,6 +482,24 @@ function xiCompanion(ctx,container,refresh){
   }
   // Layout once per changed anchor or resize. The whole overlay remains click-through.
   let bounds=null,nextProbe=0,editorPlacement=null;
+  let nextRimProbe=0,dropTimer=0,scrollTimer=0,waitingForUser=false,detailsOpen=false;
+  let settling=0,wasHome=null;
+  function writing(){rim.input();pal.quiet()}
+  function watchEditor(node,watch){
+    if(!node)return;
+    const method=watch?'addEventListener':'removeEventListener';
+    for(const type of ['input','compositionstart'])node[method](type,writing,true);
+  }
+  function dragOver(e){
+    clearTimeout(dropTimer);
+    if(e.type==='dragstart'||e.type==='dragover'){
+      rim.drag(true);dropTimer=setTimeout(()=>rim.drag(false),650);
+    }else rim.drag(false);
+  }
+  function scroll(e){
+    if(!showing||document.hidden||!rim.enabled()&&!pal.active()||e.target===host||e.target===anchor)return;
+    clearTimeout(scrollTimer);scrollTimer=setTimeout(later,110);
+  }
   function dashboard(){
     if(anchor?.getAttribute?.('data-composer-placement')!=='home')return null;
     const panels=document.querySelectorAll('.xining-usage[data-codex-plus-ext="xining-usage"]');
@@ -497,7 +516,7 @@ function xiCompanion(ctx,container,refresh){
     const rect=anchor?.getBoundingClientRect?.();
     if(!rect||rect.width<=0||rect.height<=0||!anchor?.isConnected||w<192||h<155){
       if(!quota.hidden)hideQuota(false);
-      showing=false;host.hidden=true;motion.show(false);return;
+      showing=false;host.hidden=true;motion.show(false);rim.suspend(true);return;
     }
     const left=options.side==='left',margin=12;
     const gap=left?rect.left:w-rect.right;
@@ -575,12 +594,17 @@ function xiCompanion(ctx,container,refresh){
     }
     face.setAttribute('aria-expanded',String(expanded));
     host.hidden=false;showing=true;motion.show(true);
-    pal.place(rect,card,pet,left);
+    detailsOpen=blocked();
+    const obstacles=pal.active()||rim.enabled()?xiRimObstacles(dock,rect,card,pal.active()):[];
+    pal.place(rect,card,pet,left,obstacles,!panel&&!detailsOpen&&!waitingForUser);
+    rim.suspend(false);
+    if(rim.enabled())rim.place(rect,obstacles,waitingForUser||detailsOpen||dock.getAttribute('data-pose')==='working');
+    nextRimProbe=Date.now()+2000;
     check();
     controls.checkUpdate();
   }
   function later(){
-    if(disposed||frame)return;
+    if(disposed||frame||settling)return;
     if(typeof requestAnimationFrame!=='function'){layout();return}
     frame=requestAnimationFrame(()=>{frame=0;layout()});
   }
@@ -612,24 +636,38 @@ function xiCompanion(ctx,container,refresh){
   function follow(node){
     if(node)center.tick(Date.now());
     if(node&&Date.now()>=nextCheck)render();
+    const home=node?.getAttribute?.('data-composer-placement')==='home';
+    if(node&&showing&&wasHome!=null&&wasHome!==home&&(rim.enabled()||pal.active())&&!drag){
+      // The dashboard mounts from cache in the first two frames. Probe its
+      // final position once, after those frames, even for a reused composer.
+      clearTimeout(settling);
+      if(frame&&typeof cancelAnimationFrame==='function'){cancelAnimationFrame(frame);frame=0}
+      settling=setTimeout(()=>{settling=0;later()},38);
+    }
+    wasHome=node?home:null;
     if(node===anchor){
       if(showing&&!drag){
         controls.checkUpdate();assist.tick();
-        const home=anchor.getAttribute?.('data-composer-placement')==='home';
+        if(settling)return;
         // A reused composer can change route without a resize. Reflow the
         // companion on the next frame, even during the normal probe cooldown.
-        if(bounds&&bounds.home!==home&&pal.active()){nextProbe=0;later()}
-        else if(Date.now()>=nextProbe&&bounds&&(assist.prefs.edge||pal.active()||bounds.hadCard||home)){
+        const ledge=pal.active()||rim.enabled();
+        if(bounds&&bounds.home!==home&&ledge){nextProbe=0;later()}
+        else if(Date.now()>=nextProbe&&bounds&&(assist.prefs.edge||ledge||bounds.hadCard||home)){
           nextProbe=Date.now()+140;
-          if(placement(anchor.getBoundingClientRect(),dashboard())!==bounds.placement)later();
+          if(placement(anchor.getBoundingClientRect(),dashboard())!==bounds.placement||
+             ledge&&(detailsOpen!==blocked()||Date.now()>=nextRimProbe&&document.hasFocus()))later();
         }
       }
       return
     }
     resize?.disconnect();
+    watchEditor(anchor,false);
     anchor=node;
     if(!quota.hidden)hideQuota(false);
-    if(!node){showing=false;host.hidden=true;motion.show(false);drag=null;dock.classList.remove('dragging');return}
+    if(!node){clearTimeout(settling);settling=0;showing=false;host.hidden=true;motion.show(false);rim.suspend(true);drag=null;dock.classList.remove('dragging');return}
+    watchEditor(node,true);
+    rim.update(assist.prefs,new Date());
     resize?.observe(node);
     const composer=node.closest('[data-codex-composer-root]');
     if(composer)resize?.observe(composer);
@@ -674,7 +712,7 @@ function xiCompanion(ctx,container,refresh){
     if(!clickAfterDrag&&Math.hypot(dx,dy)<5)return;
     const {min,max,w,pet}=bounds;
     if(!clickAfterDrag&&assist.prefs.interact)motion.react?.('carry');
-    if(!clickAfterDrag)pal.suspend();
+    if(!clickAfterDrag){pal.suspend();rim.suspend(true)}
     clickAfterDrag=true;
     dock.classList.add('dragging');
     dock.style.right='auto';
@@ -753,16 +791,28 @@ function xiCompanion(ctx,container,refresh){
   const url=ctx.asset?.('assets/companion.webp');
   if(url)photo.src=url;else photo.onerror();
   window.addEventListener('resize',later);
+  const dragEvents=['dragstart','dragover','drop','dragend'];
+  for(const type of dragEvents)window.addEventListener(type,dragOver,true);
+  window.addEventListener('scroll',scroll,{capture:true,passive:true});
   const wake=()=>{if(document.hidden)stopClock();else{center.wake();render();later();startClock()}};
   document.addEventListener('visibilitychange',wake);
   return {host,follow,update,inherit,assist,track(id,data,waiting){
     if(!quota.hidden&&quotaThread!==id){hideQuota(false);layout()}
     quotaThread=id;
+    const previous=dock.getAttribute('data-pose');
     const transition=motion.sync(id,data,waiting);
+    if(waitingForUser!==!!waiting||previous!==dock.getAttribute('data-pose')){
+      waitingForUser=!!waiting;
+      if(waitingForUser)pal.quiet();
+      if(rim.enabled()||pal.active())later();
+    }
     if(transition==='complete')motion.burst?.();
     controls.sync(id,data,transition);assist.track(id,data,waiting,transition);
   },dispose(){
-    disposed=true;stopClock();center.dispose();resize?.disconnect();pal.dispose();assist.dispose();motion.dispose();controls.dispose();
+    disposed=true;stopClock();center.dispose();resize?.disconnect();rim.dispose();pal.dispose();assist.dispose();motion.dispose();controls.dispose();
+    watchEditor(anchor,false);clearTimeout(dropTimer);clearTimeout(scrollTimer);clearTimeout(settling);
+    for(const type of dragEvents)window.removeEventListener(type,dragOver,true);
+    window.removeEventListener('scroll',scroll,true);
     if(frame&&typeof cancelAnimationFrame==='function')cancelAnimationFrame(frame);
     window.removeEventListener('resize',later);
     document.removeEventListener('visibilitychange',wake);

@@ -79,7 +79,7 @@ function xiFoxPainter(canvas){
       path('M-6 10 Q-3 13 0 8 Q3 13 6 10',null,deep,1.45);
     });
   }
-  return function draw(m,sec,action,t){
+  return function draw(m,sec,action,t,walk){
     c.setTransform(2.5,0,0,2.5,0,0);c.clearRect(0,0,128,106);
     c.lineJoin=c.lineCap='round';
     const wave=Math.sin,pi=Math.PI,breathe=wave(sec*2.65),waiting=m==='waiting';
@@ -92,11 +92,11 @@ function xiFoxPainter(canvas){
     const curl=sleepy?(m==='sleep'?1:Math.min(1,sec/1.35,Math.max(0,(Math.cos(sec*.68)+.93)*2.65))):0;
     const shy=!action&&m==='interrupted',work=!action&&m==='working';
     const shut=sec%4.05>3.9||curl>.58||shy||action==='comfort';
-    const beat=work?wave(sec*8.5):0;
-    const height=1-.055*flop+.012*breathe;
+    const beat=work?wave(sec*8.5):0,step=walk?.step||0,reach=walk?.rest||0;
+    const height=1-.055*flop+.012*breathe-.032*Math.abs(step);
     if(!jump&&!arrive)dot(64,100,43,4,'#133c644a');
     group(64,101,0,1,height,()=>{
-      tail(-15+curl*18+turn*43,-17,-.095+.115*wave(sec*3)+.16*beat+.22*turn,.95);
+      tail(-15+curl*18+turn*43,-17,-.095+.115*wave(sec*3)+.16*beat+.22*turn+.14*step+.16*reach,.95);
       group(-2+turn*18,-24,turn*1.24,1,1,()=>{
         dot(0,0,25,23,fade(-24,47,aqua,'#11b4cf'),ink,2);
         dot(4,2,16,19,cream);
@@ -106,24 +106,26 @@ function xiFoxPainter(canvas){
         paw(35,-11,1.25,true);
       }
       group(5-28*turn,-47+curl*15+turn*10+3*shy+beat*1.6,
-            -.035+nod-.1*clap-.15*waiting+.06*curl-1.36*turn,.99-.14*turn,.99-.14*turn,()=>{
+            -.035+nod-.1*clap-.15*waiting+.06*curl-1.36*turn+.055*step-.13*reach,.99-.14*turn,.99-.14*turn,()=>{
         path('M-19 19 Q0 33 20 18 L19 24 Q0 40 -18 26Z','#cf405a','#9c3654',1.25);
         dot(2,29,5.5,5.6,fade(24,10,'#fffbba','#ffbe42','#de7027'),'#aa5736',1.3);
         dot(.4,27,1.6,1.1,cream);
         path('M0 30 h4 M2 30 v4',null,'#88422d',1.15);
-        face(shut,turn>.5||jump||flop>.2||action==='beg',
-          .06+nod+.18*curl+.29*shy+.14*turn-(waiting?.16:0)+.04*breathe,
-          waiting?2.6:work?1.8:1,waiting?-1:shy?2:0);
+        face(shut,turn>.5||jump||flop>.2||action==='beg'||reach>.79,
+          .06+nod+.18*curl+.29*shy+.14*turn-(waiting?.16:0)+.04*breathe+.1*step+.19*reach,
+          walk?walk.look*3:waiting?2.6:work?1.8:1,waiting?-1:shy?2:-reach*2);
       });
       if(turn>.2){
         paw(5,-42,-.34,true);paw(6,-11,1.5,true);
       }else{
-        paw(-7,-8+beat*1.2,-.14,false);
-        const lift=action==='lamp'||action==='beg'?.72+.14*wave(sec*10):waiting?.88+.06*wave(sec*5):clap;
-        if(lift){
+        paw(-7+4*step,-8+beat*1.2-7*Math.max(0,step),-.14+.18*step,false);
+        const lift=action==='lamp'||action==='beg'?.72+.14*wave(sec*10):waiting?.88+.06*wave(sec*5):clap||reach;
+        if(walk){
+          paw(18-4*step+24*reach,-8-7*Math.max(0,-step)-20*reach,.1-.18*step+.7*reach,reach>.4);
+        }else if(lift){
           path('M14 -9 Q27 -4 42 -18 L38 -29 Q27 -18 17 -22Z',aqua,ink);
           paw(39+lift*6,-14-lift*15,.73,true);
-        }else paw(18,-8-beat*1.2,.1,false);
+        }else paw(18-4*step,-8-beat*1.2-7*Math.max(0,-step),.1-.18*step,false);
       }
       if(curl>.03){
         group(-26,-12,.065*breathe,curl,Math.sqrt(curl),()=>{
@@ -141,6 +143,26 @@ function xiFoxPainter(canvas){
   };
 }
 
+// The same gait drives the body, feet, props and position. Both legs start and
+// finish at rest. A rabbit advances during the airborne part of each bound.
+function xiWalkFrame(key,distance,ms){
+  const i=xiDuetLooks.indexOf(key),length=Math.abs(distance);
+  const trip=Math.min(2760,1060+length*[5.2,6.7,5,7.5][i]),pause=[1130,1520,1240,1260][i];
+  if(ms>=2*trip+pause)return null;
+  const limit=x=>Math.min(1,Math.max(0,x)),smooth=x=>x*x*(3-2*x);
+  const back=ms>trip+pause,progress=limit(back?(ms-trip-pause)/trip:ms/trip);
+  const turn=limit((ms-trip)/pause),rest=turn>0&&turn<1?Math.sin(Math.PI*turn)**2:0;
+  const cycles=Math.max(2,Math.round(length/[43,54,45,34][i]));
+  const phase=smooth(progress)*cycles*Math.PI*2;
+  const motion=Math.min(1,progress*9,(1-progress)*9);
+  const step=Math.sin(phase)*motion;
+  const hop=motion*(i===2?(1-Math.cos(phase))/2:Math.abs(step));
+  const covered=(phase-(i===2?Math.sin(phase):0))/(cycles*Math.PI*2);
+  const look=(back?1:-1)*motion+rest;
+  return {dx:distance*(back?1-covered:covered),lift:hop*[4.5,2,14,2.4][i],
+    step,hop,look,rest,turn,progress};
+}
+
 // Use the existing overlay. The fox is a sibling of the dock, never a child
 // of the editor, so its pixels can't change the editor's size or focus.
 function xiPartner(ctx,root,dock,relayout){
@@ -151,7 +173,28 @@ function xiPartner(ctx,root,dock,relayout){
   let button,paint,timer=0,spot=null,action='',start=0,since=0,arrive=false,dragEnd=0;
   let accents,duet,merged='',cue='',accent=4,run=0,origin=0,destination=0,started=0;
   let last=null,takeoff=null;
+  let stroll=null,afterWalk=null,walkListener=null,automatic=true,free=false,nextWalk=0,round=0;
   const active=()=>!!on&&!disposed;
+  const front=()=>!document.hidden&&document.hasFocus?.()!==false;
+  function defer(ms=12000){nextWalk=performance.now()+ms}
+  function exitWalk(soft=false,reason=''){
+    if(!stroll)return;
+    stroll=null;
+    if(soft&&last&&!media?.matches)afterWalk={...last,at:performance.now()};
+    else afterWalk=null;
+    defer(16000+3500*(round%3));walkListener?.(false,reason);
+  }
+  function beginWalk(manual){
+    if(media?.matches)return 'reduced';
+    if(!active()||hidden||!front()||story||cue||mode==='waiting'||action&&action!=='join'||button?.classList.contains('fox-pass'))return 'busy';
+    if(!spot?.distance)return 'space';
+    if(action==='join')action='';
+    afterWalk=null;round++;
+    stroll={distance:spot.distance,manual,at:null};
+    walkListener?.(true);
+    return true;
+  }
+  function quiet(){if(!active())return;exitWalk(true);defer()}
   function pair(next){
     if(merged===next)return;
     if(next&&!duet?.(next))return;
@@ -160,6 +203,7 @@ function xiPartner(ctx,root,dock,relayout){
     if(merged)witness(merged);
   }
   function stop(){
+    exitWalk();afterWalk=null;
     clearTimeout(timer);timer=0;action='';pair('');
     origin=destination=run=0;last=takeoff=null;
     if(button)button.hidden=true;
@@ -175,9 +219,10 @@ function xiPartner(ctx,root,dock,relayout){
     button.title=pet.name+' · 点一下'+pet.trick;button.setAttribute('aria-label',button.title);
     button.setAttribute('draggable','false');
     button.onmousedown=e=>e.preventDefault();
+    button.onmouseenter=button.onfocus=()=>defer();
     button.onclick=e=>{
       e.stopPropagation();
-      if(!button.hidden&&!action)play(pet.action);
+      if(!button.hidden&&!action&&!stroll)play(pet.action);
     };
     const canvas=el('canvas','','',button);canvas.setAttribute('aria-hidden','true');
     paint=xiPalPainter(canvas,on);
@@ -205,7 +250,12 @@ function xiPartner(ctx,root,dock,relayout){
     const {x,y,w,h,handX,handY,homeX,homeY,left,workX,workY}=spot;
     const t=action?(now-start)/duration[action]:0;
     const sec=still?2:(now-since)/1000;
-    const walking=mode==='working'&&!story&&!cue&&workX!==x&&!still&&action!=='join';
+    if(stroll&&(still||!front()||!stroll.manual&&(!automatic||!free)))exitWalk(!still&&front());
+    // Closing settings returns keyboard focus to the gear. That is unrelated
+    // to holding or navigating the animal itself and must not block a walk.
+    if(!stroll&&!afterWalk&&automatic&&free&&spot.distance&&now>=nextWalk&&mode==='idle'&&!action&&!story&&!cue&&
+       !still&&front()&&!button.matches(':hover,:focus-visible')&&!dock.matches(':hover'))beginWalk(false);
+    const walking=!stroll&&mode==='working'&&!story&&!cue&&workX!==x&&!still&&action!=='join';
     if(destination!==+walking){
       origin=run;destination=+walking;started=now;
     }
@@ -215,7 +265,21 @@ function xiPartner(ctx,root,dock,relayout){
     const along=Math.min(1,run/.68),down=Math.max(0,(run-.68)/.32);
     let dx=(workX-x)*along,dy=(workY-y)*down,scale=1;
     if(run!==destination)dy-=Math.abs(Math.sin(run*Math.PI*(on==='luna'?2:on==='raincoat'?5:3)))*Math.min(y-4,on==='luna'?17:6);
-    let paired='';
+    let paired='',walk=null;
+    if(stroll&&run===0){
+      stroll.at??=now;
+      walk=xiWalkFrame(on,stroll.distance,now-stroll.at);
+      if(!walk){exitWalk();since=now}
+      else{dx=walk.dx;dy=-walk.lift}
+    }
+    if(afterWalk){
+      const elapsed=now-afterWalk.at;
+      if(elapsed>=400||still)afterWalk=null;
+      else{
+        const k=(.5+.5*Math.cos(Math.PI*elapsed/400));
+        dx+=(afterWalk.x-x-dx)*k;dy+=(afterWalk.y-y-dy)*k;
+      }
+    }
     const arc=(u,toX,toY,lift)=>{
       dx=(toX-x)*u;
       dy=(toY-y)*u-4*lift*u*(1-u);
@@ -246,8 +310,8 @@ function xiPartner(ctx,root,dock,relayout){
       if(lamp)scale-=.18*m;
     }
     pair(paired);
-    const pose=action||(cue==='lamp'?'lamp':mode);
-    const moving=run!==destination||['join','five','comfort','beg','lamp','tuck'].includes(action);
+    const pose=walk?'roam':action||(cue==='lamp'?'lamp':mode);
+    const moving=!!walk||!!afterWalk||run!==destination||['join','five','comfort','beg','lamp','tuck'].includes(action);
     dy=Math.max(1-y,Math.min(innerHeight-h-y-1,dy));
     dx=Math.max(1-x,Math.min(innerWidth-w-x-1,dx));
     last={x:x+dx,y:y+dy,scale};
@@ -256,9 +320,9 @@ function xiPartner(ctx,root,dock,relayout){
     button.dataset.pose=pose;
     button.toggleAttribute('data-flying',moving);
     if(!merged){
-      const poseAction=action==='tuck'?'':action|| (cue==='lamp'?'lamp':'');
-      paint(poseAction?'idle':mode,sec,poseAction,t);
-      accents?.(pose,sec,action?t:1,accent);
+      const poseAction=walk?'roam':action==='tuck'?'':action|| (cue==='lamp'?'lamp':'');
+      paint(poseAction?'idle':mode,sec,poseAction,t,walk);
+      accents?.(pose,sec,action?t:1,accent,walk);
     }
     button.hidden=false;
     if(!merged)witness(pose);
@@ -267,14 +331,16 @@ function xiPartner(ctx,root,dock,relayout){
   function play(key){
     if(!spot||!active()||hidden||document.hidden||story===on)return;
     if(media?.matches)return;
-    takeoff=null;
+    exitWalk();afterWalk=null;defer();takeoff=null;
     if(['five','comfort','tuck','lamp','beg'].includes(key)){
       takeoff=last;origin=destination=run=0;
     }
     action=key;start=performance.now();frame();
   }
-  function place(rect,card,pet,left){
+  function place(rect,card,pet,left,avoid,allow=true){
     if(!active())return;
+    free=allow;
+    if(!free&&stroll&&!stroll.manual)quiet();
     let w=Math.round(Math.min(100,Math.max(52,pet*.56)));
     // The home card can leave only a slim ledge beside its calendar. Use
     // this space before hiding a large companion or overlapping a heat cell.
@@ -288,13 +354,9 @@ function xiPartner(ctx,root,dock,relayout){
       }
     }
     const h=Math.round(w*106/128);
-    const y=Math.floor(rect.top-h-2),base=dock.getBoundingClientRect();
+    const y=Math.floor(rect.top-h-2),base=avoid[1];
     if(rect.width<Math.max(280,w*3)||innerWidth<420||y<12||rect.top>innerHeight||!base.width){
       reset();return;
-    }
-    const avoid=[card,base];
-    for(const node of dock.querySelectorAll('.bubble,.tools,.quota-detail,.assist-alert,.task-count,.size,.restart-quick,.preheat-quick')){
-      if(!node.hidden&&node.offsetWidth)avoid.push(node.getBoundingClientRect());
     }
     let x;
     const span=Math.min(rect.width*.48,Math.max(300,pet+w+32));
@@ -311,11 +373,20 @@ function xiPartner(ctx,root,dock,relayout){
     const room=deskX>=5&&deskX+w<=innerWidth-5&&deskY>=10&&deskY+h<innerHeight&&
       (left?deskX+w<rect.left-10:deskX>rect.right+10)&&
       !avoid.some(b=>b&&b!==base&&b.width>0&&deskX<b.right+5&&deskX+w>b.left-5&&deskY<b.bottom+4&&deskY+h>b.top-4);
-    const next={x,y,w,h,left,sideX,workX:room?deskX:x,workY:room?deskY:y,
+    // Never cross a gap in the ledge. The rabbit needs 14 extra pixels
+    // above its head at the apex of a hop.
+    const lift=on==='luna'?14:5;
+    const lane=y>lift+3&&xiRimGaps(rect,avoid,y-lift,y+h,8).find(([a,z])=>a<=x&&x+w<=z);
+    const spanToCenter=lane?Math.min(left?lane[1]-w-x:x-lane[0],rect.width*.41,w*3.6,278):0;
+    const distance=spanToCenter>=Math.max(58,w*.9)?Math.floor(spanToCenter)*(left?1:-1):0;
+    const next={x,y,w,h,left,sideX,distance,workX:room?deskX:x,workY:room?deskY:y,
       flameX:target(.21,.78),flameY:base.top+pet*.63-h*.42,
       handX:target(.24,.86),handY:base.top+pet*.45-h*.67,
       homeX:target(.36,.54),homeY:base.top+pet*.55-h*.5};
     if(spot&&Object.keys(next).every(k=>next[k]===spot[k])&&!button.hidden&&!arrive)return;
+    if(spot&&(spot.left!==left||Math.abs(spot.x-x)>1||spot.w!==w||stroll&&Math.abs(distance)<Math.abs(stroll.distance))){
+      exitWalk(false,'space');afterWalk=null;
+    }
     spot=next;
     Object.assign(button.style,{left:x+'px',top:y+'px',width:w+'px',height:h+'px'});
     refresh();
@@ -325,11 +396,12 @@ function xiPartner(ctx,root,dock,relayout){
     if(arrive){arrive=false;if(!media?.matches){play('join');return}}
     frame();
   }
-  function changeMotion(){action='';refresh()}
+  function changeMotion(){action='';exitWalk(false,'reduced');afterWalk=null;defer();refresh()}
   function endDrag(){clearTimeout(dragEnd);button?.classList.remove('fox-pass')}
   function dragging(e){
     if(!active()||!button)return;
     if(e.type==='dragstart'||e.type==='dragover'){
+      quiet();
       button.classList.add('fox-pass');
       clearTimeout(dragEnd);dragEnd=setTimeout(endDrag,650);
     }else endDrag();
@@ -338,10 +410,20 @@ function xiPartner(ctx,root,dock,relayout){
     if(!enabled)endDrag();
     const fn=enabled?'addEventListener':'removeEventListener';
     media?.[fn]?.('change',changeMotion);
+    window[fn]('blur',quiet);
     for(const key of ['dragstart','dragover','drop','dragend'])window[fn](key,dragging,true);
   }
   return {
-    active,place,
+    active,place,quiet,
+    roaming(value){
+      if(automatic===value)return;
+      automatic=value;
+      if(!stroll?.manual)quiet();
+    },
+    strolling:()=>!!stroll,
+    onWalk(fn){walkListener=fn},
+    walk(){const ok=beginWalk(true);if(ok===true)frame();return ok},
+    recall(manualOnly){if(stroll&&(!manualOnly||stroll.manual))quiet()},
     hasRoom:()=>!!spot,
     onPair(fn){duet=fn},
     type(slot){accent=slot},
@@ -360,7 +442,7 @@ function xiPartner(ctx,root,dock,relayout){
       on=value;
       if(!on)return;
       listen(true);
-      since=performance.now();arrive=true;
+      since=performance.now();arrive=true;defer();
       queueMicrotask(()=>{if(active())relayout()});
     },
     show(flag){hidden=!flag;if(!flag){reset()}else if(active())refresh()},
@@ -369,6 +451,7 @@ function xiPartner(ctx,root,dock,relayout){
       const from=story;story=id||'';
       if(!active())return;
       if(story===on){arrive=false;stop();return}
+      if(story)quiet();
       if(story&&(action==='five'||action==='tuck'))action='';
       if(from===on&&finished)arrive=true;
       refresh();
@@ -377,14 +460,15 @@ function xiPartner(ctx,root,dock,relayout){
       const switched=route!==id;
       route=id;
       if(!active()){mode=next;return}
-      if(switched){action='';arrive=false;cue='';last=takeoff=null}
+      if(switched){action='';arrive=false;cue='';last=takeoff=null;exitWalk();afterWalk=null;defer()}
       if(next===mode&&!transition&&!switched)return;
+      if(next!==mode||transition)quiet();
       mode=next;since=performance.now();
       if(next==='waiting'||next==='working'||transition||action==='tuck'||action==='five'||action==='comfort')action='';
       if(!switched&&transition&&next===transition&&spot&&!hidden&&!media?.matches){
         play(transition==='complete'?'five':transition==='sleep'?'tuck':'comfort');
       }else refresh();
     },
-    dispose(){disposed=true;duet=null;reset();if(on)listen(false);button?.remove();button=paint=accents=null}
+    dispose(){disposed=true;duet=walkListener=null;reset();if(on)listen(false);button?.remove();button=paint=accents=null}
   };
 }

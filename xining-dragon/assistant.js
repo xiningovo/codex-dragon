@@ -235,7 +235,7 @@ function xiDressPeriod(plan,when){
  if(!active)date.setDate(date.getDate()-1);
  return {...slot,id:day(date)+'/'+slot.time,next:(ordered.find(s=>s.at>now)||ordered[0]).time};
 }
-function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
+function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal){
  const {pages,show,flag}=controls.ui;
  const memory=new Map();
  const load=(k,f)=>{try{return ctx.storage?.get(k)??memory.get(k)??f}catch{return memory.get(k)??f}};
@@ -243,6 +243,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
  const prefs={low:true,tasks:true,warmResult:true,interact:true,outfit:'classic',cycle:false,voice:false,
    idleMoves:true,gaze:true,daySky:true,warmMotion:true,dressClock:false,foxPal:false,catPal:false,bunnyPal:false,duckPal:false,
    scene:'auto',updates:true,stories:true,loop:false,rest:'0',festival:true,birthday:'',edge:false,report:false,...load('assistant-v1',{})};
+ xiRimDefaults(prefs);
  // Resolve retired costumes on read. The next ordinary edit persists the new
  // id, keeping a rollback possible without changing any unrelated preference.
  const chosen=xiRetiredLooks.get(prefs.outfit)??prefs.outfit;
@@ -409,6 +410,8 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
  option('stories','空闲时自动表演',null,switches);
  const loop=option('loop','循环试播',null,switches);
  loop.setAttribute('aria-label','动作循环预览');
+ const rimPanel=xiRimControls(prefs,theater,option,action,changed,pal,motion);
+ controls.ui.onActions=rimPanel.open;
  const partners=Object.entries(xiPartners).map(([key,p])=>{
    const title=p.name+'留下来',toggle=option(p.option,title,null,theater);
    toggle.setAttribute('aria-label',title);
@@ -429,6 +432,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
    };
  });
  const partnerHint=el('small','daily-hint','在「外观 → 穿搭预设」可选小狐狸、小黑猫、小白兔或小黄鸭。',theater);
+ rimPanel.walkControls();
  const pairBox=el('section','duet-preview','',theater);
  pairBox.hidden=true;
  el('b','','伙伴协同 · 试播',pairBox);
@@ -520,7 +524,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
      updatePlayer(0);unavailable();
    }
  };
- controls.ui.leaveActions=()=>motion.stopPreview?.();
+ controls.ui.leaveActions=()=>{motion.stopPreview?.();rimPanel.leave()};
  updatePlayer();
  motion.onStory?.(id=>{
    if(activeStory==='lantern'||id==='lantern')selectPair(id==='lantern'?id:'');
@@ -617,6 +621,8 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
    const buddy=xiPartners[costume];
    motion.partner?.(!!buddy&&prefs[buddy.option]===true);
    pairBox.hidden=!buddy||prefs[buddy.option]!==true;
+   rim?.update(prefs,now);
+   rimPanel.refresh(now,!pairBox.hidden);
    partnerHint.hidden=!!buddy;
    for(const update of partners)update(costume);
    motion.scenery?.(prefs.scene);
@@ -829,6 +835,6 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
        say(transition);
      }
    },
-   dispose(){disposed=true;controls.ui.leaveActions=null;motion.onStory?.(null);motion.onFrame?.(null);for(const fn of stops)fn()}
+   dispose(){disposed=true;controls.ui.leaveActions=controls.ui.onActions=null;rimPanel.dispose();motion.onStory?.(null);motion.onFrame?.(null);for(const fn of stops)fn()}
  };
 }

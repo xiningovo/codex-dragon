@@ -48,7 +48,42 @@ function xiDuetBrush(canvas,key){
       });
     }
   }
-  return function accents(pose,sec,t,accent){
+  function roadside(sec,walk){
+    const {rest:s,turn,hop}=walk;
+    if(n===3){
+      const u=hop+s*(.7+.3*sin(turn*pi*6));
+      if(u>.03){
+        for(const dir of [-1,1]){
+          group(64+dir*(37+u*14),92-22*u,dir*.42,dir*u,u,()=>{
+            path('M0 -10 Q-12 5 -1 6 Q10 6 0 -10Z',tint,pad,1.7);
+            dot(-2,1,1.8,2,'white');
+            dot(-8,-10,2.6,2.6,pad);
+          });
+        }
+      }
+    }else if(s>.01){
+      const y=56-36*s+4*sin(turn*pi*4),x=109+3*sin(turn*pi*2);
+      group(x,y,sin(turn*6)*.34,Math.sqrt(s),Math.sqrt(s),()=>{
+        if(n===0){
+          dot(0,0,12,12,'#2ddfc952');
+          path('M0 9 C-14 5 -4 -3 -6 -7 L-2 -4 L2 -14 C4 -5 16 2 0 9Z',fade(-10,18,pad,tint,'#2595cf'),pad,1.3);
+          gleam(0,3,.69);
+        }else if(n===1){
+          for(const dir of [-1,1])group(0,0,.09,dir*(.68+.27*sin(sec*23)),1,()=>{
+            path('M0 0 Q-19 -20 -12 -2 L-6 1 Q-13 8 -6 8 Q-1 8 0 0Z',fade(-9,17,'#ff98ce',tint),pad,1.4);
+            dot(-8,-4,2,2,'#fff8d5');
+          });
+          dot(0,1,1.7,6,'#ffc65a');
+        }else{
+          path('M3 -11 C-14 -11 -14 12 1 11 Q9 11 11 4 Q-3 9 3 -11Z',fade(-12,23,pad,tint),pad,1.5);
+          gleam(7,-4,.8);
+        }
+      });
+      gleam(108,41+19*turn,.65*s,turn);
+    }
+  }
+  return function accents(pose,sec,t,accent,walk){
+    if(walk){roadside(sec,walk);return}
     if(pose==='working')keyboard(sec,accent);
     if(pose==='sleep')blanket(sec);
     if(pose==='waiting'){

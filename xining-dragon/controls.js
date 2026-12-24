@@ -605,6 +605,7 @@ function xiSettingPages(parent,btn,version,done,history,restartAction,preheatAct
     // Reset only the first time each page is revealed after reopening.
     if(resetScroll.delete(id))pages[id].scrollTop=0;
     if(id==='look')ui.onLook?.();
+    if(id==='actions')ui.onActions?.();
     if(id==='updates')ui.onUpdates?.();
     if(focus)tabs.get(id).focus?.({preventScroll:true});
     ui.onShow?.();
