@@ -130,9 +130,10 @@ function xiPalPainter(canvas,key){
     const sleep=!action&&(mode==='sleep'||mode==='idle'&&sec%10>5);
     const sag=sleep?1:comfort?.65:0;
     const jump=!trick?0:cat?pulse(t,.18,.61):bunny?pulse(t,.05,.42)+pulse(t,.49,.93):Math.abs(sin(t*3*pi));
-    const lift=five?pulse(t,.17,.76):waiting?.88+.08*beat:jump;
+    const beg=action==='beg',lamp=action==='lamp';
+    const lift=beg||lamp?.7+.2*sin(sec*9):five?pulse(t,.05,.62):waiting?.88+.08*beat:jump;
     const effort=trick?sin(t*2*pi):0;
-    const dx=cat?7*jump-5*effort:bunny?-9*effort:4*effort;
+    const dx=beg?(cat?5*sin(t*11):duck?3*sin(t*23):0):cat?7*jump-5*effort:bunny?-9*effort:4*effort;
     const water=duck&&trick,hop=(cat?6:bunny?6:9)*jump;
     const scale=1+.012*breath-.07*land-.085*sag;
     dot(63+dx,98,34-8*jump,4,'#291b4244');
@@ -173,9 +174,9 @@ function xiPalPainter(canvas,key){
       const nod=(work?beat:breath)*.8;
       const faceY=(cat?-54:bunny?-40:-55)+sag*6+nod+(trick&&cat?pulse(t,.6,.96)*7:0);
       head(faceY,comfort?-.15:waiting?-.11:.045*beat+.13*effort,
-        sleep||comfort||sec%3.9>3.75,five||trick&&t>.62,sag,beat,jump,waiting||trick?1.3:0);
+        sleep||comfort||sec%3.9>3.75,five||beg&&!cat||trick&&t>.62,sag,beat,beg?.5+.45*beat:jump,waiting||trick||beg?1.3:0);
       for(const dir of [-1,1]){
-        const up=dir===1?lift:trick?jump*.7:0;
+        const up=dir===1?lift:beg?1.3-lift:trick?jump*.7:0;
         limb((duck?23:12)*dir+3+dir*(duck?9:21)*up,(duck?-16:-10)-up*(duck?15:22)+(work?dir*beat*2:0),
           dir*((duck?.3:.1)+up*.66),up>.28,dir);
       }

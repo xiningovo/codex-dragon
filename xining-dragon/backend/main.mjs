@@ -520,7 +520,7 @@ export default function localUsage({dataDir} = {}) {
     },
     async rendered({view,width,height,bubbleWidth,bubbleHeight,quotaRows,hasToday,shownVersion,historyId,releases,scrollable,
       tabs,shownTabs,previews,overflowPx,dragFrames,maxShiftPx,snapshotRows,visibleAccounts} = {}) {
-      const partner=typeof view==='string'&&/^(?:(?:fox|cat|bunny|duck)-(?:join|idle|working|waiting|sleep|five|comfort|interrupted|complete)|fox-roll|cat-pounce|bunny-chase|duck-splash)$/.test(view);
+      const partner=typeof view==='string'&&/^(?:(?:fox|cat|bunny|duck)-(?:join|idle|working|waiting|sleep|five|comfort|interrupted|complete|hug|tuck|quilt|beg|lamp)|fox-roll|cat-pounce|bunny-chase|duck-splash)$/.test(view);
       if (!dataDir || !partner&&!['layout','companion','size','history','recent','finish','quota-detail','account-center','warm-result'].includes(view)
           || ![width,height].every(x=>Number.isInteger(x)&&x>0&&x<=32768)) return false;
       const record = {version, at:new Date().toISOString(), view, width, height};

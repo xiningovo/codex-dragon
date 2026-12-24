@@ -15,6 +15,7 @@ button:focus-visible{outline:2px solid #a491f0}
 .look-pal[data-partner=duck]{--glow:#5ed6fc}
 .look-pal canvas{display:block;width:100%;height:100%;pointer-events:none}
 .look-pal:is([data-flying],.fox-pass){pointer-events:none}
+.look-pal[data-paired]{visibility:hidden;pointer-events:none}
 .look-pal:hover{filter:drop-shadow(0 1px 3px #18587955) drop-shadow(0 0 5px var(--glow,#61fff8a6))}
 .portrait{position:absolute;inset:0;display:flex;align-items:end;justify-content:center;cursor:grab;touch-action:none;border-radius:43%}
 .portrait:active{cursor:grabbing}

@@ -2,7 +2,7 @@
 
 小白龙会在 Codex 页面里陪你工作，气泡显示 5 小时和每周剩余额度，以及今天在本机使用的 Token。
 
-**v1.46.0** · [下载 xining-dragon-1.46.0.zip](https://github.com/xiningovo/codex-dragon/releases/download/v1.46.0/xining-dragon-1.46.0.zip) · [更新日志](./CHANGELOG.md) · [使用说明](./xining-dragon/README.md) · [SHA-256 校验值](./SHA256SUMS.txt)
+**v1.47.0** · [下载 xining-dragon-1.47.0.zip](https://github.com/xiningovo/codex-dragon/releases/download/v1.47.0/xining-dragon-1.47.0.zip) · [更新日志](./CHANGELOG.md) · [使用说明](./xining-dragon/README.md) · [SHA-256 校验值](./SHA256SUMS.txt)
 
 <img src="./xining-dragon/assets/companion.webp" width="130" alt="捧着茶杯的小白龙">
 
@@ -24,7 +24,7 @@
 
 适用于 Windows x64。需要 Codex++（`>=2.9.12 <3`）、可从命令行运行的 Node.js，以及安装在 `%LOCALAPPDATA%\Programs\Python\Python311\python.exe` 的 64 位 Python 3.11。
 
-1. 在 Releases 下载 `xining-dragon-1.46.0.zip`。安装包只包含这个插件，Codex++ 需单独安装。
+1. 在 Releases 下载 `xining-dragon-1.47.0.zip`。安装包只包含这个插件，Codex++ 需单独安装。
 2. 把 ZIP 内的全部文件直接解压到 `%APPDATA%\Codex++\user_scripts\xining-dragon\`。确认 `codexpp.json` 就在该目录下，避免多套一层文件夹。
 3. 打开 Codex++ 的「万物皆拓展 → 本地」，启用「小白龙 · 桌宠」，回到 Codex 查看。
 

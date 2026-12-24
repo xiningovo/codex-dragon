@@ -47,6 +47,13 @@ const xiAssistCss=`
 .day-acts button{flex:1;min-width:max-content;padding:5px 7px}
 .day-acts button:last-child{color:#8b4f20;background:#fff0d8}
 .day-acts button:last-child[aria-pressed=true]{color:white;background:#a65b1d}
+.duet-buttons{display:grid;grid-template-columns:repeat(auto-fit,minmax(65px,1fr));gap:4px;margin:5px 0}
+.duet-buttons button{font-size:11.5px;text-align:center;min-height:29px;background:#f1eafa;color:#624486;border-radius:8px}
+.duet-buttons button:hover{box-shadow:inset 0 0 0 1px #a892d5}
+.duet-buttons button[aria-pressed=true]{color:#fff;background:var(--accent)}
+.duet-preview{margin:5px 0 10px;padding:7px;border-radius:11px;background:#faf8ff;border:1px solid var(--line)}
+.duet-preview b{font-size:12px;color:#53367b}
+.duet-preview small{display:block;font-size:10.5px;color:#74628b;line-height:1.5}
 .look-grid button,.story-grid button,.try-actions button{position:relative;min-width:0;border:1px solid #e7def6;
  border-radius:12px;text-align:center;background:#f7f4fe;color:#563f82;font-size:11.5px;line-height:1.4}
 .look-grid button{padding:2px 1px 4px;font-size:11px;font-weight:550;border-radius:10px}
@@ -422,6 +429,24 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
    };
  });
  const partnerHint=el('small','daily-hint','在「外观 → 穿搭预设」可选小狐狸、小黑猫、小白兔或小黄鸭。',theater);
+ const pairBox=el('section','duet-preview','',theater);
+ pairBox.hidden=true;
+ el('b','','伙伴协同 · 试播',pairBox);
+ const pairButtons=el('div','duet-buttons','',pairBox);
+ const pairHint=el('small','','只演示动作，不启动任务或账号预热。',pairBox);
+ function selectPair(name){
+   for(const b of pairButtons.children)b.setAttribute('aria-pressed',String(name===b.dataset.duet));
+   pairHint.textContent=name?'正在试播「'+xiDuetNames[name]+'」，再点一次停止。':'只演示动作，不启动任务或账号预热。';
+ }
+ for(const [key,title] of Object.entries(xiDuetNames)){
+   const b=action(pairButtons,'',title,()=>{
+     const ok=motion.playPair?.(key);
+     if(ok==='space')pairHint.textContent='伙伴暂时放不下，请放宽窗口或缩小角色。';
+     else if(!ok)pairHint.textContent='请先处理待确认任务，再试播。';
+   });
+   b.dataset.duet=key;b.setAttribute('aria-pressed','false');
+ }
+ motion.onPairDemo?.(selectPair);
  const player=el('section','story-player','',theater);
  player.setAttribute('aria-label','小剧场试播');
  const headline=el('div','story-head','',player);
@@ -498,6 +523,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
  controls.ui.leaveActions=()=>motion.stopPreview?.();
  updatePlayer();
  motion.onStory?.(id=>{
+   if(activeStory==='lantern'||id==='lantern')selectPair(id==='lantern'?id:'');
    activeStory=id||'';
    for(const [key,node] of acts)node.setAttribute('aria-pressed',String(key===id));
  });
@@ -590,6 +616,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
    motion.dress?.(costume,night&&prefs.cycle&&!manual&&!slot,party);
    const buddy=xiPartners[costume];
    motion.partner?.(!!buddy&&prefs[buddy.option]===true);
+   pairBox.hidden=!buddy||prefs[buddy.option]!==true;
    partnerHint.hidden=!!buddy;
    for(const update of partners)update(costume);
    motion.scenery?.(prefs.scene);

@@ -111,6 +111,14 @@ function xiPaintIllustration(pen,sheet,id,index){
   // Per-frame registration at the 252 px drawing scale, aligned at the shoes and keyboard.
   const [dx,dy]=xiDayRegistration[id]?.(index)??[id==='letters'?-6:xiNewLooks[id]?.offset?.[index]||0,0];
   pen.clearRect(0,0,252,252);
+  if(id==='duet'){
+    // Measure the transparent gutters between costumes, including the cat's
+    // bow. Centre on the shoes, not the outstretched hand.
+    const col=index%4,line=Math.floor(index/4);
+    pen.drawImage(sheet,(col+[18,18,16,0][col]/362)*w,line*h,w,h,
+      col===3?0:6,[11,18,9][line],238,238);
+    return;
+  }
   pen.drawImage(sheet,(index%4)*w,Math.floor(index/4)*h,w,h,7+dx,10+dy,238,238);
 }
 // Register the feet and laptop against a common baseline so typing doesn't slide the whole body.
@@ -366,6 +374,46 @@ function xiDragon(ctx,dock,face,photo,button,onSurface,pal){
   const illustrations=new Map(),pendingSheets=new Set(),waitingSheets=new Map();
   let outfit='classic',story=null,autoStories=false,idleDue=0,rotation=0,route,storyListener,frameListener;
   let loopPreview=false,blendFrame=0;
+  let together='',pairDemo='',pairTimer=0,pairListener;
+  function endPairDemo(){
+    if(!pairDemo)return;
+    clearTimeout(pairTimer);pairDemo='';mode='';pairListener?.('');
+    delete dock.dataset.duetPreview;
+  }
+  // Use one illustration for the two characters only during contact. Keep
+  // the separate animal in place until the combined drawing is decoded.
+  pal?.onPair?.(kind=>{
+    if(kind){
+      const n=xiDuetLooks.indexOf(outfit);
+      if(n<0||story||glowing||reaction||activeDelivery||!showing||disposed||document.hidden||
+          mode!==(kind==='hug'?'complete':'sleep'))return false;
+      const image=sheetFor('duet');
+      if(!validSheet(image)||!image.complete)return false;
+      clearTimeout(timer);soften();together=kind;dock.dataset.pair=kind;
+      xiPaintIllustration(pen,image,'duet',n+(kind==='hug'?4:8));
+      previous=-1;canvas.hidden=false;photo.hidden=true;
+    }else{
+      together='';delete dock.dataset.pair;
+      if(!disposed&&mode&&showing&&!document.hidden){soften();tick()}
+    }
+    return true;
+  });
+  function playPair(key){
+    if(!pal?.active()||!Object.hasOwn(xiDuetNames,key)||!showing||waiting||disposed||document.hidden)return false;
+    if(pairDemo===key){endPairDemo();configure();return true}
+    if(!pal.hasRoom())return 'space';
+    endPairDemo();
+    if(key==='lantern')return playStory('lantern');
+    if(story)stopStory();
+    demoStart=previewStart=null;reaction='';clearScene();
+    pairDemo=key;pairListener?.(key);dock.dataset.duetPreview=key;
+    if(illustrations.get('duet')===null)illustrations.delete('duet');
+    mode='';configure();
+    pal.sync(route,mode,['complete','interrupted','sleep'].includes(key)?key:'');
+    if(key==='pat')pal.cue('beg');
+    pairTimer=setTimeout(()=>{endPairDemo();configure()},key==='pat'?1800:3300);
+    return true;
+  }
   function endBlend(){
     if(blendFrame)cancelAnimationFrame(blendFrame);
     blendFrame=0;canvas.classList.remove('xi-blending');
@@ -418,7 +466,8 @@ function xiDragon(ctx,dock,face,photo,button,onSurface,pal){
       }
       pumpSheets();
       if(disposed||!mode||!showing||document.hidden)return;
-      if((story?.sheet||outfit)===key&&(!story||!story.loaded)){previous=-1;step=0;tick()}
+      if(key==='duet'&&mode==='waiting'&&!story)tick();
+      else if((story?.sheet||outfit)===key&&(!story||!story.loaded)){previous=-1;step=0;tick()}
       else if(!story&&key===xiDaySheet(outfit,'lantern')&&(glowing||mode==='sleep'))tick();
     };
     image.onload=()=>finish(validSheet(image));
@@ -460,15 +509,20 @@ function xiDragon(ctx,dock,face,photo,button,onSurface,pal){
   }
   function stopStory(finished=false){
     clearTimeout(timer);
+    const bedtime=finished&&story?.id==='dreamtime'&&!story.manual;
     // Idle interludes share the quiet interval with the costume's own act.
     if(!story?.daily||story.manual)idleDue=Date.now()+28000;
     if(!finished||story?.sheet!==outfit)clearScene();
     if(story&&canvas&&!canvas.hidden)soften();
     story=null;markStory(undefined,finished);tellFrame();
     previous=-1;mode='';step=0;configure();
+    if(bedtime&&mode==='sleep'&&pal?.active()){
+      sheetFor('duet');pal.tuck();
+    }
   }
   function playStory(id,manual=true,seekTo){
     if(disposed||!showing||document.hidden||waiting||!Object.hasOwn(xiActs,id))return false;
+    endPairDemo();
     const seeking=Number.isInteger(seekTo);
     if(manual&&story?.id===id&&!seeking){stopStory();return true}
     const [title,standard,first,times,order]=xiActs[id];
@@ -520,7 +574,7 @@ function xiDragon(ctx,dock,face,photo,button,onSurface,pal){
   }
   function considerStory(){
     const now=Date.now();
-    if(story||!showing||!['idle','sleep'].includes(mode)||delivery||reaction||activeDelivery||heat||demoStart!=null||previewStart!=null||
+    if(story||pairDemo||!showing||!['idle','sleep'].includes(mode)||delivery||reaction||activeDelivery||heat||demoStart!=null||previewStart!=null||
        document.hidden||!autoStories||media?.matches||perched)return;
     if(dayActs){
       const quiet=state.quiet(now);
@@ -607,6 +661,7 @@ function xiDragon(ctx,dock,face,photo,button,onSurface,pal){
   let activeDelivery='',previewStart=null,glowing='';
   const previews=['check','ready','transfer','lost','retry','failed','success'];
   function previewUpdate(){
+    endPairDemo();
     if(story)stopStory();
     previewStart=previewStart===null?Date.now():null;
     if(previewStart!==null){atlas();demoStart=null;reaction=''}
@@ -640,7 +695,7 @@ function xiDragon(ctx,dock,face,photo,button,onSurface,pal){
   function dress(key,dark,holiday){
     if(!Object.hasOwn(xiNewLooks,key))key='classic';
     if(dock.dataset.outfit===key&&night===dark&&party===holiday)return;
-    if(outfit!==key){clearScene();reaction='';if(canvas&&!canvas.hidden)soften()}
+    if(outfit!==key){endPairDemo();clearScene();reaction='';if(canvas&&!canvas.hidden)soften()}
     outfit=key;dock.dataset.outfit=key;idleDue=0;
     dock.style.setProperty('--xi-breathe',(xiNewLooks[key]?.breath||3.4)+'s');
     seasonRow=xiSeasonal.findIndex(([id])=>id===key);
@@ -653,7 +708,7 @@ function xiDragon(ctx,dock,face,photo,button,onSurface,pal){
     previous=-1;mode='';configure();
   }
   function react(key){
-    if(!reactions[key]||waiting||glowing||demoStart!=null||Date.now()<reactionEnd&&key===reaction)return;
+    if(!reactions[key]||pairDemo||waiting||glowing||demoStart!=null||Date.now()<reactionEnd&&key===reaction)return;
     if(story&&!story.manual&&key==='pat')stopStory();
     if(story)return;
     if(key==='pat'){
@@ -673,7 +728,7 @@ function xiDragon(ctx,dock,face,photo,button,onSurface,pal){
   }
   function witness(cel,manualAct=false){
     const kind=manualAct||demoStart!=null?'preview':'live',pose=manualAct?'story':mode,key=kind+'-'+pose;
-    if(activeDelivery||glowing||reports.has(key)||drawn.has(cel))return;
+    if(activeDelivery||glowing||pairDemo||reports.has(key)||drawn.has(cel))return;
     drawn.add(cel);
     const min=media?.matches?1:manualAct?4:xiNewLooks[outfit]&&['idle','sleep'].includes(mode)?1:2;
     if(drawn.size<min||typeof requestAnimationFrame!=='function')return;
@@ -731,6 +786,7 @@ function xiDragon(ctx,dock,face,photo,button,onSurface,pal){
   function tick(){
     clearTimeout(timer);
     if(disposed||!showing||document.hidden)return;
+    if(together&&!story&&!glowing&&!reaction&&mode===(together==='hug'?'complete':'sleep'))return;
     const event=xiDelivery[activeDelivery];
     if(story){
       const current=story,index=current.index;
@@ -766,6 +822,8 @@ function xiDragon(ctx,dock,face,photo,button,onSurface,pal){
       const pose=activeDelivery==='transfer'?'working':activeDelivery==='success'?'complete':mode;
       const frames=xiCostumeFrames[pose]||xiCostumeFrames.idle;
       const [slot,duration]=frames[media?.matches?0:step%frames.length];
+      if(pal?.active()&&pose==='waiting'&&!activeDelivery&&paintExtra('duet',xiDuetLooks.indexOf(outfit)))return;
+      if(pal?.active()&&pose==='working')pal.type(slot);
       const reactionSlot={pat:9,poke:pal?.active()?9:3,carry:8,spark:pal?.active()?8:3,happy:8,worried:10}[reaction];
       // Stay on the final cloud pose after dozing off. Do not paint the old
       // animal-in-arms cel while the new sheet is decoding or unavailable.
@@ -779,7 +837,7 @@ function xiDragon(ctx,dock,face,photo,button,onSurface,pal){
       // The ordinary idle cells for these two outfits already hold the animal.
       // After it has left her arms, use the matching moon / greeting pose.
       const solo=pal?.active()&&(pose==='idle'||cloud)?(outfit==='luna'?1:outfit==='raincoat'?9:cloud&&outfit==='rose'?0:slot):slot;
-      if(paintExtra(outfit,reactionSlot??solo)){
+      if(paintExtra(outfit,pairDemo==='pat'?9:reactionSlot??solo)){
         if(!media?.matches&&frames.length>1&&!reaction){
           step=(step+1)%frames.length;timer=setTimeout(tick,duration);
         }
@@ -827,9 +885,10 @@ function xiDragon(ctx,dock,face,photo,button,onSurface,pal){
     if(now>=deliveryUntil)delivery='';
     const sample=previewStart!==null?previews[Math.floor((now-previewStart)/1550)]:'';
     if(!sample)previewStart=null;
-    const effect=sample||(demoStart==null&&!story&&!reaction&&['idle','sleep'].includes(next)?delivery:'');
+    if(pairDemo)next=pairDemo==='pat'?'idle':pairDemo;
+    const effect=sample||(!pairDemo&&demoStart==null&&!story&&!reaction&&['idle','sleep'].includes(next)?delivery:'');
     if(heat&&now>=heat.until)heat=null;
-    const glow=heat&&!waiting&&!story&&demoStart==null&&!effect&&!['complete','interrupted'].includes(next)?
+    const glow=heat&&!pairDemo&&!waiting&&!story&&demoStart==null&&!effect&&!['complete','interrupted'].includes(next)?
       (heat.done&&now>=heat.done?'done':'light'):'';
     if(next===mode&&effect===activeDelivery&&glowing===glow)return;
     resetEyes();
@@ -844,6 +903,11 @@ function xiDragon(ctx,dock,face,photo,button,onSurface,pal){
     dock.toggleAttribute('data-demo-update',!!sample);
     mode=next;step=0;token++;drawn.clear();
     dock.dataset.pose=next;
+    if(pal?.active()){
+      if(['complete','waiting','sleep'].includes(mode)&&!story)sheetFor('duet');
+      pal.sync(route,mode);
+      pal.cue(glow==='light'||story?.id==='lantern'?'lamp':reaction==='pat'||pairDemo==='pat'?'beg':'');
+    }
     const previewing=demoStart!=null;
     dock.toggleAttribute('data-preview',previewing);
     preview.textContent=previewing?'■':'▶';
@@ -854,15 +918,18 @@ function xiDragon(ctx,dock,face,photo,button,onSurface,pal){
     const companionTitle=pal?.active()&&({luna:'托起月牙',raincoat:'和小鸭打招呼'})[outfit];
     const poseTitle=mode==='idle'&&xiNewLooks[outfit]?companionTitle||xiNewLooks[outfit].idle:xiDragonTitles[mode];
     label.textContent=glowing?(glowing==='done'?'预热成功':'提灯预热'):story?story.title:sample?'预览 · '+xiDelivery[sample][0]:xiDelivery[effect]?.[0]||reactions[reaction]?.[0]||(previewing?'预览 · ':'')+poseTitle;
+    if(pairDemo)label.textContent='试播 · '+xiDuetNames[pairDemo];
     face.setAttribute('aria-label','小白龙 · '+label.textContent+'，展开或收起用量气泡');
     tick();
   }
   function pause(){
+    endPairDemo();
     resetEyes();clearTimeout(heartTimer);hearts.replaceChildren();
     clearTimeout(timer);clearScene();endBlend();token++;mode='';demoStart=previewStart=null;
     story=null;idleDue=0;markStory();tellFrame();
   }
   function beginPreview(){
+    endPairDemo();
     if(story)stopStory();
     previewStart=null;
     demoStart=demoStart==null?Date.now():null;mode='';configure();
@@ -894,10 +961,11 @@ function xiDragon(ctx,dock,face,photo,button,onSurface,pal){
     sync(id,data,request){
       const transition=state.observe(id,data?.phase,Date.now());
       waiting=request;
+      if(pairDemo&&(request||route!==id||transition))endPairDemo();
       if(story&&(route!==id||transition||request))stopStory();
       if(route!==id){idleDue=0;slotSeen=''}
       route=id;configure();considerStory();
-      pal?.sync(id,state.mode(Date.now(),waiting),transition);
+      if(!pairDemo&&demoStart==null)pal?.sync(id,mode||state.mode(Date.now(),waiting),transition);
       return transition;
     },
     show(flag){
@@ -908,18 +976,20 @@ function xiDragon(ctx,dock,face,photo,button,onSurface,pal){
       configure();
     },
     onStory(fn){storyListener=fn},
+    playPair,onPairDemo(fn){pairListener=fn},
     partner(flag){
       if(!pal)return;
       const before=pal.active();
+      if(!flag)endPairDemo();
       pal.enable(flag===true&&Object.hasOwn(xiPartners,outfit)?outfit:'');
-      if(before!==pal.active()&&mode==='idle'&&!story){
+      if(before!==pal.active()&&!story){
         resetEyes();mode='';configure();
       }
     },
     onFrame(fn){frameListener=fn;tellFrame()},
     loop(flag){loopPreview=!!flag},
     seekStory,togglePlayback,
-    stopPreview(){if(story?.manual)stopStory()},
+    stopPreview(){if(pairDemo){endPairDemo();configure()}if(story?.manual)stopStory()},
     dress,react,perch,previewUpdate,updateAction,scenery,playScene,playStory,automatic,burst,dailyOptions,warm,surface:()=>canvas.hidden?photo:canvas,
     dispose(){
       disposed=true;eyeTracking(false);clearTimeout(backupTimer);storyListener=frameListener=null;pause();if(seasons)seasons.onload=null;if(ward)ward.onload=null;if(play)play.onload=null;
