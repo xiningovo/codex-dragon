@@ -496,7 +496,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
    const action=reduced?(playing?'结束预览':'查看静态姿势'):playing?'暂停试播':held?'继续试播':'开始试播';
    storyMeta.textContent=label;
    costumeTag.textContent=xiDayActs[key]&&!xiDaySheet(currentCostume,key)?'白龙小剧场':'穿搭 · '+look.name;
-   const dailyText=(xiDaySheet(currentCostume,'stretch')?'伸懒腰、抱云入睡和提灯跟随穿搭。':'')+'提灯试播不会发起预热。';
+   const dailyText='五个日常动作都跟随穿搭。提灯试播不会发起预热。';
    if(dayHint.textContent!==dailyText)dayHint.textContent=dailyText;
    const hint=reduced?'静态预览':held?'已暂停':playing?'播放中':'拖动进度逐帧查看';
    const note='场景 · '+scene+'　'+hint;

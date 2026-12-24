@@ -79,9 +79,10 @@ const xiDayActs={
   lantern:['提灯预热','days',8,[590,680,1030,1310],[8,9,10,11]]
 };
 const xiActs={...xiStories,...xiDayActs};
-// One optional sheet per costume. Each row is an independent four-frame act.
-// The manual player, idle timer and warmup clock share the same selection.
-const xiDayRows={stretch:0,dreamtime:4,lantern:8};
+// Each row is an independent four-frame act. The original three-row sheets
+// keep their registration and load the two short acts separately.
+const xiDayRows={stretch:0,dreamtime:4,lantern:8,yawn:12,desk:16};
+const xiFullDays=new Set(['sakura','starlight','classic','sleepwear','maid','spring','xmas','tide']);
 const xiDayRegistration={
   'daily-fox':()=>[1,-1],
   'daily-rose':i=>[-1,i<8?1:0],
@@ -89,7 +90,14 @@ const xiDayRegistration={
   'daily-raincoat':i=>[[-2,0,1,4,-2,-1,1,4,-2,0,1,4][i],i===4||i===5?1:0]
 };
 function xiDaySheet(look,id){
-  return Object.hasOwn(xiDayRows,id)&&Object.hasOwn(xiDayRegistration,'daily-'+look)?'daily-'+look:'';
+  if(!Object.hasOwn(xiDayRows,id))return '';
+  if(xiFullDays.has(look))return 'daily-'+look;
+  if(!Object.hasOwn(xiDayRegistration,'daily-'+look))return '';
+  return (xiDayRows[id]>=12?'rest-':'daily-')+look;
+}
+function xiSheetRows(key){
+  if(key.startsWith('rest-'))return 2;
+  return key.startsWith('daily-')&&xiFullDays.has(key.slice(6))?5:3;
 }
 function xiDaylight(hour){
   return hour>=6&&hour<11?'sunrise':hour>=11&&hour<18?'meadow':'firefly';
@@ -107,10 +115,15 @@ const xiCostumeFrames={
   waiting:[[7,2500],[4,850]],idle:[[0,4000]],sleep:[[11,4000]]
 };
 function xiPaintIllustration(pen,sheet,id,index){
-  const w=sheet.naturalWidth/4,h=sheet.naturalHeight/3;
+  const w=sheet.naturalWidth/4,h=w;
   // Per-frame registration at the 252 px drawing scale, aligned at the shoes and keyboard.
   const [dx,dy]=xiDayRegistration[id]?.(index)??[id==='letters'?-6:xiNewLooks[id]?.offset?.[index]||0,0];
   pen.clearRect(0,0,252,252);
+  if(xiSheetRows(id)!==3){
+    // New cells are already aligned at the 252px drawing scale.
+    pen.drawImage(sheet,(index%4)*w,Math.floor(index/4)*h,w,h,0,0,252,252);
+    return;
+  }
   if(id==='duet'){
     // Measure the transparent gutters between costumes, including the cat's
     // bow. Centre on the shoes, not the outstretched hand.
@@ -436,8 +449,10 @@ function xiDragon(ctx,dock,face,photo,button,onSurface,pal){
     dock.toggleAttribute('data-story-paused',!!story?.paused);
     frameListener?.(story?.index??0,!!story?.paused,!!media?.matches);
   }
-  function validSheet(image){
-    return image?.naturalWidth>0&&image.naturalWidth*3===image.naturalHeight*4;
+  function validSheet(image,key){
+    if(!image?.naturalWidth)return false;
+    const rows=4*image.naturalHeight/image.naturalWidth;
+    return key?rows===xiSheetRows(key):rows===3||rows===5||rows===2;
   }
   function pumpSheets(){
     if(pendingSheets.size>=2)return;
@@ -451,7 +466,7 @@ function xiDragon(ctx,dock,face,photo,button,onSurface,pal){
   }
   function startSheet(key,url){
     const prepared=ctx.takeCostume?.(key);
-    const image=validSheet(prepared)&&prepared.complete?prepared:document.createElement('img');
+    const image=validSheet(prepared,key)&&prepared.complete?prepared:document.createElement('img');
     illustrations.set(key,image);pendingSheets.add(key);image.decoding='async';
     let settled=false;
     const finish=ok=>{
@@ -470,12 +485,12 @@ function xiDragon(ctx,dock,face,photo,button,onSurface,pal){
       else if((story?.sheet||outfit)===key&&(!story||!story.loaded)){previous=-1;step=0;tick()}
       else if(!story&&key===xiDaySheet(outfit,'lantern')&&(glowing||mode==='sleep'))tick();
     };
-    image.onload=()=>finish(validSheet(image));
+    image.onload=()=>finish(validSheet(image,key));
     image.onerror=()=>finish(false);
     if(image!==prepared)image.src=url;
     // The local test harness resolves images synchronously. Real browsers
     // reach this branch only for an already decoded cache entry.
-    if(image.complete&&validSheet(image))finish(true);
+    if(image.complete&&validSheet(image,key))finish(true);
     return image;
   }
   function freeSheetSlot(){
@@ -527,7 +542,7 @@ function xiDragon(ctx,dock,face,photo,button,onSurface,pal){
     if(manual&&story?.id===id&&!seeking){stopStory();return true}
     const [title,standard,first,times,order]=xiActs[id];
     const custom=xiDaySheet(outfit,id),sheet=custom||standard;
-    const base=custom?xiDayRows[id]:first,cels=custom?null:order;
+    const base=custom?xiDayRows[id]-(custom.startsWith('rest-')?12:0):first,cels=custom?null:order;
     if(manual&&illustrations.get(sheet)===null)illustrations.delete(sheet);
     if(!sheetFor(sheet))return false;
     clearScene();delete dock.dataset.storyFrame;
@@ -598,9 +613,12 @@ function xiDragon(ctx,dock,face,photo,button,onSurface,pal){
   }
   function paintExtra(key,slot){
     const img=sheetFor(key);
-    if(!validSheet(img)||!img.complete)return false;
+    if(!validSheet(img,key)||!img.complete)return false;
     const marker=key+'-'+slot;
     if(previous!==marker){
+      // The lowered tassel extends 13 px below the usual shoe baseline.
+      // Keep the extra room inside the sprite without moving the hit area.
+      canvas.style.translate=key==='daily-sakura'&&slot===8?'0 5.16%':'';
       xiPaintIllustration(pen,img,key,slot);previous=marker;
     }
     canvas.hidden=false;photo.hidden=true;
@@ -702,8 +720,10 @@ function xiDragon(ctx,dock,face,photo,button,onSurface,pal){
     row=xiWardrobe.findIndex(([id])=>id===key);night=dark;party=holiday;
     if(story)stopStory();
     if(illustrations.get(key)===null)illustrations.delete(key);
-    const day=xiDaySheet(key,'dreamtime');
-    if(day&&illustrations.get(day)===null)illustrations.delete(day);
+    for(const act of ['dreamtime','desk']){
+      const day=xiDaySheet(key,act);
+      if(day&&illustrations.get(day)===null)illustrations.delete(day);
+    }
     if(!sheetFor(key))fallbackAtlas();
     previous=-1;mode='';configure();
   }
@@ -756,6 +776,7 @@ function xiDragon(ctx,dock,face,photo,button,onSurface,pal){
     const sheet=illustrated||seasonal?seasons:special?play:dressed?ward:sheets[cel>=9?1:0],cell=cel%9;
     if(!sheet?.naturalWidth||!sheet.complete){hideCanvas();return}
     if(previous!==cel){
+      canvas.style.translate='';
       const w=sheet.naturalWidth/3,h=sheet.naturalHeight/3;
       const [x,y]=xiDragonOffsets[cel];
       pen.clearRect(0,0,252,252);
