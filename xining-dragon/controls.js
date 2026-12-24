@@ -594,6 +594,7 @@ function xiSettingPages(parent,btn,version,done,history,restartAction,preheatAct
   }
   function show(id,focus=false){
     if(!tabs.has(id))id='look';
+    if(parent.dataset.active==='look'&&id!=='look')ui.leaveLook?.();
     if(parent.dataset.active==='actions'&&id!=='actions')ui.leaveActions?.();
     for(const [key,tab] of tabs){
       const current=key===id;
@@ -1312,6 +1313,7 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=
   function close(){
     const bill=pending;
     plan?.close();
+    ui.leaveLook?.();
     ui.leaveActions?.();
     releaseSlider();
     leaveUpdate();
@@ -1322,7 +1324,7 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=
     if(!closing)layout();
     if(bill&&!closing)display(bill,false);
   }
-  function apply(n,write){
+  function apply(n,write,relayout=true){
     if(!Number.isFinite(n))return;
     options.size=Math.min(240,Math.max(56,Math.round(n)));
     slider.value=String(options.size);
@@ -1331,12 +1333,13 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=
     slider.style.setProperty('--progress',(options.size-56)/184*100+'%');
     for(const [n,button] of presets)button.setAttribute('aria-pressed',String(n===options.size));
     if(write)save();
-    layout();
+    if(relayout)layout();
   }
+  ui.readSize=()=>options.size;
+  // The wardrobe commits the new outfit and scenery in the same layout pass.
+  ui.applyStyleSize=n=>apply(n,true,false);
   // Keep measurements in the page. Persist counts and the maximum displacement
   // only, never the pointer position, selected options, or the event sequence.
-  ui.readSize=()=>options.size;
-  ui.applySize=n=>apply(n,true);
   let gesture=null,shift=0,dragFrames=0,framePending=false;
   function measure(g){
     if(!g||closing||pane.hidden||settingsRoot.hidden||ui.pages.look.hidden||
@@ -1611,6 +1614,7 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=
   const activeLink=()=>selected.id===statsId?statsLink:versionLink;
   let historyTrigger=null;
   function openHistory(item,from){
+    ui.leaveLook?.();
     ui.leaveActions?.();
     selected=item;
     if(!from)ui.show('updates');
@@ -1629,6 +1633,7 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=
     historyTrigger?.setAttribute('aria-expanded','false');
     if(restore){
       dock.setAttribute('data-panel','size');layout();
+      if(settingsRoot.dataset.active==='look')ui.onLook?.();
       online.refresh();
       historyTrigger?.focus?.({preventScroll:true});
     }
@@ -1709,7 +1714,7 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=
   size.setAttribute('aria-expanded','false');
   size.onclick=settings;
   function escape(e){
-    if(restart?.open())return;
+    if(e.isComposing||restart?.open())return;
     if(e.key==='Escape'&&(!pane.hidden||!notice.hidden)){
       e.stopPropagation();e.preventDefault();
       if(!history.hidden)leaveHistory(true);

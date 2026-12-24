@@ -368,6 +368,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal){
  const lookNote=el('small','look-note','',atelier);
  controls.ui.onLook=()=>{
    if(disposed)return;
+   if(showShelf)shelf.show(true);
    const sources=new Map();
    for(const {icon,sheet} of cards){
      if(icon.firstChild||!ctx.asset)continue;
@@ -551,30 +552,33 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal){
  option('daySky','日常互动跟随时段',null,pages.actions);
  const skyHint=el('small','day-sky-hint','',pages.actions);
  const sceneSelect=option('scene','互动场景',[['auto','跟随服装'],['daylight','跟随时段'],...scenes,['off','关闭']],pages.actions);
- function currentStyle(){
+ function currentStyle(withRim=false){
    const buddy=xiPartners[currentCostume];
    return {outfit:currentCostume,pal:!!buddy&&prefs[buddy.option]===true,
-     scene:prefs.scene,size:controls.ui.readSize()};
+     scene:prefs.scene,size:controls.ui.readSize(),...(withRim?xiStyleRim(prefs):{})};
+ }
+ function setStyle({fields,size}){
+   Object.assign(prefs,fields);
+   outfit.value=prefs.outfit;
+   sceneSelect.value=prefs.scene;
+   if(size!==undefined)controls.ui.applyStyleSize(size);
+   changed();
  }
  function useStyle(s){
-   const buddy=xiPartners[s.outfit];
-   const previous={outfit:prefs.outfit,manualSpan:prefs.manualSpan,scene:prefs.scene,
-     size:controls.ui.readSize(),option:buddy?.option,enabled:buddy&&prefs[buddy.option]===true};
-   if(buddy)prefs[buddy.option]=s.pal;
-   prefs.scene=sceneSelect.value=s.scene;
-   wear(s.outfit);
-   controls.ui.applySize(s.size);
+   const buddy=xiPartners[s.outfit],size=controls.ui.readSize();
+   const fields={outfit:s.outfit,scene:s.scene,manualSpan:period(new Date()),...xiStyleRim(s)};
+   if(buddy)fields[buddy.option]=s.pal;
+   // Only undo fields this application actually changed. In particular a
+   // clothing-only preset must never roll back later edits to the scenery.
+   const previous={fields:{}};
+   for(const k of Object.keys(fields))if(prefs[k]!==fields[k])previous.fields[k]=prefs[k];
+   if(size!==s.size)previous.size=size;
+   if(size===s.size&&!Object.keys(previous.fields).length)return null;
+   setStyle({fields,size:size!==s.size?s.size:undefined});
    return previous;
  }
- const shelf=xiStyleShelf({parent:atelier,action,load,save,cards,scenes,readCurrent:currentStyle,apply:useStyle,
-   undo(previous){
-     if(previous.option)prefs[previous.option]=previous.enabled;
-     prefs.outfit=outfit.value=previous.outfit;
-     prefs.manualSpan=previous.manualSpan;
-     prefs.scene=sceneSelect.value=previous.scene;
-     changed();controls.ui.applySize(previous.size);
-   }
- });
+ const shelf=xiStyleShelf({parent:atelier,action,load,save,cards,scenes,readCurrent:currentStyle,apply:useStyle,undo:setStyle});
+ controls.ui.leaveLook=()=>{if(showShelf)shelf.show(false)};
  option('updates','更新互动动画',null,pages.actions);
  const previews=el('div','try-actions','',pages.actions);
  const sceneDemo=el('button','scene-preview','试试场景',previews);
@@ -623,6 +627,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal){
    pairBox.hidden=!buddy||prefs[buddy.option]!==true;
    rim?.update(prefs,now);
    rimPanel.refresh(now,!pairBox.hidden);
+   if(showShelf)shelf.refresh(now);
    partnerHint.hidden=!!buddy;
    for(const update of partners)update(costume);
    motion.scenery?.(prefs.scene);
@@ -835,6 +840,6 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal){
        say(transition);
      }
    },
-   dispose(){disposed=true;controls.ui.leaveActions=controls.ui.onActions=null;rimPanel.dispose();motion.onStory?.(null);motion.onFrame?.(null);for(const fn of stops)fn()}
+   dispose(){disposed=true;controls.ui.leaveLook=controls.ui.onLook=controls.ui.leaveActions=controls.ui.onActions=null;rimPanel.dispose();motion.onStory?.(null);motion.onFrame?.(null);for(const fn of stops)fn()}
  };
 }

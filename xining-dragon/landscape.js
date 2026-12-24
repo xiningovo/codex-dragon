@@ -80,7 +80,7 @@ function xiRimControls(prefs,theater,option,action,changed,pal,motion){
   }
   const help=el('small','rim-tip','',body);
   const labels={space:'上沿空间不足，放宽窗口或缩小角色后再试。',busy:'等伙伴当前的动作或待确认任务结束后再试。',reduced:'系统已开启减少动态效果，散步已暂停。'};
-  let roamRow,walk,info,theme,current='',opened=false;
+  let roamRow,roam,walk,info,theme,current='',opened=false;
   function draw(){
     if(!opened||!theme||body.hidden||typeof window.Path2D!=='function')return;
     const key=Object.values(theme).join('-');
@@ -98,7 +98,7 @@ function xiRimControls(prefs,theater,option,action,changed,pal,motion){
   function walkControls(){
     roamRow=el('section','rim-walk','',theater);roamRow.hidden=true;
     const line=el('div','rim-walk-row','',roamRow);
-    option('roam','伙伴自动散步',null,line);
+    roam=option('roam','伙伴自动散步',null,line);
     walk=action(line,'rim-walk-btn','走一圈',()=>{
       if(pal?.strolling()){pal.recall();return}
       motion.stopPreview?.();
@@ -114,6 +114,7 @@ function xiRimControls(prefs,theater,option,action,changed,pal,motion){
     refresh(now,hasPal){
       theme=xiRimTheme(prefs,now);
       power.checked=prefs.landscape;
+      roam.checked=prefs.roam;
       title.textContent=xiRimSeasons[theme.season]+' · '+xiRimLights[theme.light];
       toggle.setAttribute('aria-label','风景设置，'+title.textContent);
       for(const chip of chips)chip();
@@ -131,7 +132,7 @@ function xiRimDefaults(prefs){
   if(typeof prefs.landscape!=='boolean')prefs.landscape=prefs.scene!=='off';
   if(typeof prefs.roam!=='boolean')prefs.roam=true;
   for(const [field,list,fallback] of [['rimSeason',xiRimSeasons,'auto'],['rimLight',xiRimLights,'auto'],['rimLevel',xiRimLevels,'normal']]){
-    if(!Object.hasOwn(list,prefs[field]))prefs[field]=fallback;
+    if(typeof prefs[field]!=='string'||!Object.hasOwn(list,prefs[field]))prefs[field]=fallback;
   }
 }
 function xiRimPainter(canvas,width,height,{season,light,density},ratio=2){
