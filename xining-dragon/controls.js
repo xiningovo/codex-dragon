@@ -194,7 +194,9 @@ const xiControlsCss=`
 .stability-row[data-state=warn] .stability-dot{background:#c58a2c;box-shadow:0 0 0 2px #f8e8c8}
 .stability-row[data-state=bad] .stability-dot{background:#c44b61;box-shadow:0 0 0 2px #f5d8df}
 .stability-row[data-state=idle] .stability-dot{background:#a095b5;box-shadow:0 0 0 2px #ece8f1}
-.stability-actions{display:flex;align-items:center;gap:5px;margin-top:7px}
+.stability-compat{font-size:11px;color:#685383;line-height:1.5;margin:6px 0 0}
+.stability-compat[data-warn]{color:#944716}
+.stability-actions{display:flex;align-items:center;flex-wrap:wrap;gap:5px;margin-top:7px}
 .stability-actions button{padding:4px 8px;border-radius:8px;color:#604294;background:#ebe3fc;font-size:11.5px;font-weight:600}
 .stability-actions button:hover{color:#fff;background:#7052b4}
 .stability-actions button:disabled{opacity:.6;cursor:wait}
@@ -336,8 +338,9 @@ function xiStability(ctx,fields,btn){
     el('i','stability-dot','',row).setAttribute('aria-hidden','true');
     el('b','',label,row);const detail=el('small','','检查中…',row);return {row,detail};
   });
+  const compatibility=el('div','stability-compat','',card);
   const actions=el('div','stability-actions','',card);
-  const inspect=btn(actions,'','立即自检',()=>inspectNow());inspect.title='立即检查槽位并记录宿主恢复状态';
+  const inspect=btn(actions,'','立即自检',()=>inspectNow());inspect.title='只检查当前页面，不重复挂载正常组件';
   const fix=btn(actions,'','修复组件',()=>repair(false));fix.title='自动重新挂载缺失组件，不重启 Codex';
   const exportButton=btn(actions,'','导出诊断',()=>exportReport());exportButton.title='导出不含聊天正文和凭据的本地诊断报告';
   const note=el('span','stability-note','',actions);note.setAttribute('role','status');
@@ -345,7 +348,14 @@ function xiStability(ctx,fields,btn){
   const historySummary=el('summary','','恢复记录（0）',historyBox);
   const historyList=el('div','stability-history-list','',historyBox);
   let disposed=false,busy=false,lastRepair=0,timer=null,hostNoteTimer=null;
-  let host=ctx.hostStability?.()||{state:'ok',at:0,repairs:0,reason:'',duration:0,repairs:0,missing:[],duplicates:[],history:[]};
+  let host=ctx.hostStability?.()||{state:'ok',at:0,repairs:0,reason:'',duration:0,missing:[],duplicates:[],history:[]};
+  let messageUntil=0;
+  function message(text){note.textContent=text;messageUntil=Date.now()+3500}
+  function merge(rows){
+    const all=new Map();
+    for(const row of [...(host.history||[]),...rows])all.set([row.at,row.reason,row.repairs].join('/'),row);
+    return [...all.values()].sort((a,b)=>a.at-b.at).slice(-10);
+  }
   function renderHistory(){
     const rows=Array.isArray(host.history)?host.history.slice(-10):[];
     historySummary.textContent='恢复记录（'+rows.length+'）';
@@ -357,32 +367,32 @@ function xiStability(ctx,fields,btn){
       el('div','stability-history-row',at+' · '+state+' · '+reason+' · '+(row.duration||0)+' ms',historyList);
     }
   }
-  ctx.on?.('host/stability',state=>{
+  const off=ctx.on?.('host/stability',state=>{
     if(disposed||!state)return;
-    host={...state};
-    renderHistory();
+    host={...state,history:merge(state.history||[])};
+    messageUntil=0;
     ctx.backend?.call?.('stabilityEvent',{event:state},{timeout:3000}).catch?.(()=>{});
-    draw();
+    if(!card.closest('[hidden]'))draw();
     clearTimeout(hostNoteTimer);
-    hostNoteTimer=ctx.setTimeout?.(()=>{if(!disposed){host={...host,state:'ok'};draw()}},4200);
+    hostNoteTimer=ctx.setTimeout?.(()=>{if(!disposed){host={...host,state:'ok'};if(!card.closest('[hidden]'))draw()}},4200);
   });
   Promise.resolve(ctx.backend?.call?.('stabilityHistory',{})).then(rows=>{
     if(disposed||!Array.isArray(rows)||!rows.length)return;
-    const seen=new Set((host.history||[]).map(row=>JSON.stringify(row)));
-    host={...host,history:[...(host.history||[]),...rows.filter(row=>!seen.has(JSON.stringify(row)))].slice(-10)};
-    renderHistory();draw();
+    host={...host,history:merge(rows)};
+    if(!card.closest('[hidden]'))draw();
   }).catch(()=>{});
   const service=name=>{try{return ctx.get?.(name)}catch{return null}};
   const current=()=>{
-    const home=!!document.querySelector('[data-codex-composer-root][data-composer-placement="home"]');
+    const page=ctx.hostInspect?.();
+    const home=page?.home??((ctx.currentComposer?.()||document.querySelector('[data-codex-composer-root]'))?.dataset?.composerPlacement==='home');
     const dragon=service('xiningDragonStabilityV1')?.status?.()||{};
     const usage=service('xiningUsageStabilityV1')?.status?.()||{};
-    return {home,dragon,usage};
+    return {home,dragon,usage,page,enabled:!!ctx.pluginVersions?.usage||!!service('xiningUsageStabilityV1')};
   };
   const status=(value,expected=true)=>value?{state:'ok',text:'正常'}:expected?{state:'bad',text:'缺失'}:{state:'idle',text:'待进入'};
   function draw(){
     if(disposed)return {needs:false};
-    const s=current(),bar=status(s.usage.bar,!s.home),dashboard=status(s.usage.home,s.home);
+    const s=current(),bar=status(s.usage.bar,s.enabled),dashboard=status(s.usage.home,s.enabled&&s.home);
     const values=[
       {state:'ok',text:'v'+(ctx.hostVersion||'—')},
       {state:'ok',text:'v'+(ctx.manifest?.version||'—')},
@@ -390,12 +400,18 @@ function xiStability(ctx,fields,btn){
       status(s.dragon.visible),bar,dashboard
     ];
     values.forEach((value,i)=>{entries[i].row.dataset.state=value.state;entries[i].detail.textContent=value.text});
-    const needs=!s.dragon.visible||(!s.home&&!s.usage.bar)||(s.home&&!s.usage.home);
+    const faults=(s.page?.missing?.length||0)+(s.page?.duplicates?.length||0);
+    const needs=s.page?.composer!==false&&(!s.dragon.visible||s.enabled&&(!s.usage.bar||s.home&&!s.usage.home)||faults>0);
+    compatibility.hidden=typeof s.page?.composer!=='boolean';
+    compatibility.textContent=!s.page?.composer?'页面适配 · 等待输入框':needs?'页面适配 · 组件异常':
+      '页面适配 · '+(s.home?'新对话':'当前对话')+'正常';
+    compatibility.toggleAttribute('data-warn',needs);
     const at=Math.max(s.dragon.at||0,s.usage.at||0,host.at||0);
     time.textContent=at?'最近 '+new Date(at).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',second:'2-digit'}):'尚未加载';
     inspect.disabled=busy;inspect.textContent=busy?'检查中…':'立即自检';
     fix.disabled=busy;fix.textContent=busy?'修复中…':'修复组件';
     renderHistory();
+    if(messageUntil>Date.now()&&!needs)return {needs,s};
     if(!busy&&!needs&&host.state==='recovered')note.textContent='宿主已恢复组件 · '+host.repairs+' 次';
     else if(!busy&&!needs&&host.state==='degraded')note.textContent='宿主仍有组件缺失';
     else if(!busy&&!needs)note.textContent='全部组件正常';
@@ -405,30 +421,28 @@ function xiStability(ctx,fields,btn){
   async function repair(auto){
     if(disposed||busy)return;
     busy=true;lastRepair=Date.now();draw();
-    const tasks=[];
-    const dragon=service('xiningDragonStabilityV1'),usage=service('xiningUsageStabilityV1');
-    if(typeof dragon?.repair==='function')tasks.push(dragon.repair());
-    if(typeof usage?.repair==='function')tasks.push(usage.repair());
-    if(typeof ctx.hostRepair==='function')tasks.push(Promise.resolve(ctx.hostRepair()));
-    await Promise.allSettled(tasks);
-    busy=false;draw();note.textContent=tasks.length?'已尝试页内修复':'等待插件服务';
-    if(auto)setTimeout(()=>{if(!disposed)draw()},260);
+    try{
+      if(typeof ctx.hostRepair==='function')await ctx.hostRepair();
+      if(disposed)return;
+      const s=current(),tasks=[];
+      if(!s.dragon.visible)tasks.push(service('xiningDragonStabilityV1')?.repair?.());
+      if(s.enabled&&(!s.usage.bar||s.home&&!s.usage.home))tasks.push(service('xiningUsageStabilityV1')?.repair?.());
+      await Promise.allSettled(tasks);
+      if(!auto&&!disposed)message(draw().needs?'正在等待组件恢复':'组件正常');
+    }catch{if(!disposed)message('暂时无法修复')}
+    finally{busy=false;if(!disposed)draw()}
   }
   async function inspectNow(){
     if(disposed||busy)return;
-    busy=true;draw();note.textContent='正在自检…';
     try{
-      if(typeof ctx.hostRepair==='function')await Promise.resolve(ctx.hostRepair());
-      busy=false;
-      await repair(false);
-      note.textContent='自检完成';
-    }catch{note.textContent='自检失败'}
-    finally{busy=false;draw()}
+      const {needs,s}=draw();
+      message(s.page?.composer===false?'等待输入框':needs?'检测到异常':'自检通过');
+    }catch{message('自检失败')}
   }
   function report(){
     const s=current(),at=new Date().toISOString();
     return {at,hostVersion:ctx.hostVersion||'',dragonVersion:ctx.manifest?.version||'',usageVersion:ctx.pluginVersions?.usage||'',
-      home:s.home,dragon:s.dragon,usage:s.usage,host,
+      home:s.home,dragon:s.dragon,usage:s.usage,host,composer:s.page?.composer,
       visibleComponents:{dragon:!!s.dragon.visible,bar:!!s.usage.bar,home:!!s.usage.home}};
   }
   async function exportReport(){
@@ -436,14 +450,16 @@ function xiStability(ctx,fields,btn){
     exportButton.disabled=true;note.textContent='正在导出…';
     try{
       const result=await ctx.backend.call('diagnosticExport',{report:report()},{timeout:5000});
-      note.textContent=result?.state==='ready'?'诊断已导出':'导出失败';
-    }catch{note.textContent='导出失败'}
+      message(result?.state==='ready'?'诊断已导出':'导出失败');
+    }catch{message('导出失败')}
     finally{if(!disposed)exportButton.disabled=false}
   }
-  const reconcile=()=>{const result=draw();if(result.needs&&!busy&&!document.hidden&&Date.now()-lastRepair>2500)repair(true)};
-  timer=setInterval(reconcile,1200);reconcile();
-  renderHistory();
-  return {refresh:reconcile,dispose(){disposed=true;if(timer)clearInterval(timer);clearTimeout(hostNoteTimer);card.remove()}};
+  const reconcile=()=>{
+    if(disposed||document.hidden||card.closest('[hidden]'))return;
+    if(draw().needs&&!busy&&Date.now()-lastRepair>2500)repair(true);
+  };
+  timer=setInterval(reconcile,2000);
+  return {refresh:draw,dispose(){disposed=true;if(typeof off==='function')off();clearInterval(timer);clearTimeout(hostNoteTimer);card.remove()}};
 }
 function xiOnline(ctx,fields,links,btn,visible,animate=()=>{},notify=()=>{}){
   const keys=['dragon','usage'],rows={},data={},names={dragon:'小白龙桌宠',usage:'用量统计'};
@@ -589,6 +605,7 @@ function xiSettingPages(parent,btn,version,done,history,restartAction,preheatAct
     // Reset only the first time each page is revealed after reopening.
     if(resetScroll.delete(id))pages[id].scrollTop=0;
     if(id==='look')ui.onLook?.();
+    if(id==='updates')ui.onUpdates?.();
     if(focus)tabs.get(id).focus?.({preventScroll:true});
     ui.onShow?.();
   }
@@ -1366,6 +1383,7 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=
   const online=xiOnline(ctx,fields,{dragon:versionLink,usage:statsLink},btn,()=>!closing&&!pane.hidden&&!settingsRoot.hidden,animate,
     n=>ui.flag('updates',n,n+' 个插件可更新'));
   const stability=xiStability(ctx,fields,btn);
+  ui.onUpdates=stability.refresh;
   function setUsage(data){
     if(closing)return;
     usage=data?.id===statsId&&data.entries?.[0]?.version===data.version?{...data,label:'用量统计'}:null;

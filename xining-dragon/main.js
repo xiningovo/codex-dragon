@@ -92,7 +92,9 @@ window.codexPlus.extension(ctx=>{
     queued=false;
     if(ctx.disposed||!widget||document.hidden)return;
     adopt();
-    if(!visible(anchor))anchor=Array.from(document.querySelectorAll('[data-codex-composer-root]')).find(visible)||null;
+    const selected=ctx.currentComposer?.();
+    if(selected?.isConnected)anchor=selected;
+    else if(!visible(anchor))anchor=Array.from(document.querySelectorAll('[data-codex-composer-root]')).find(visible)||null;
     widget.follow(anchor);
     if(!anchor){job=null;return}
     track();yesterday();

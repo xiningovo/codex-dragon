@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { existsSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, rename, unlink } from 'node:fs/promises';
 
 const script = fileURLToPath(new URL('./worker.py', import.meta.url));
 const manifest=new URL('../codexpp.json',import.meta.url);
@@ -385,13 +385,14 @@ export default function localUsage({dataDir} = {}) {
   }
   async function diagnosticExport({report}={}){
     if(!dataDir)return {state:'unavailable'};
+    await stabilityWrite;
     const safe={
       history:await stabilityHistory(),
       at:typeof report?.at==='string'?report.at:new Date().toISOString(),
       hostVersion:typeof report?.hostVersion==='string'?report.hostVersion:'',
       dragonVersion:typeof report?.dragonVersion==='string'?report.dragonVersion:version,
       usageVersion:typeof report?.usageVersion==='string'?report.usageVersion:'',
-      home:report?.home===true,
+      home:report?.home===true,composer:typeof report?.composer==='boolean'?report.composer:null,
       dragon:report?.dragon&&typeof report.dragon==='object'?{
         visible:report.dragon.visible===true,at:Number.isFinite(report.dragon.at)?report.dragon.at:null,
         repairAt:Number.isFinite(report.dragon.repairAt)?report.dragon.repairAt:null,repairs:Number.isSafeInteger(report.dragon.repairs)?report.dragon.repairs:0
@@ -436,12 +437,22 @@ export default function localUsage({dataDir} = {}) {
       return Array.isArray(rows)?rows.map(cleanStability).filter(Boolean).slice(-10):[];
     }catch{return []}
   }
-  async function stabilityEvent({event}={}){
+  let stabilityWrite=Promise.resolve();
+  function stabilityEvent(args){
+    const pending=stabilityWrite.then(()=>appendStability(args));
+    stabilityWrite=pending.catch(()=>{});
+    return pending;
+  }
+  async function appendStability({event}={}){
     if(!dataDir)return {state:'unavailable'};
     const row=cleanStability(event);if(!row)return {state:'ignored'};
     const rows=[...(await stabilityHistory()),row].slice(-10);
     await mkdir(dataDir,{recursive:true});
-    await writeFile(join(dataDir,'stability-history.json'),JSON.stringify(rows,null,2)+'\n','utf8');
+    const target=join(dataDir,'stability-history.json'),tmp=target+'.'+randomUUID()+'.tmp';
+    try{
+      await writeFile(tmp,JSON.stringify(rows,null,2)+'\n',{flag:'wx'});
+      await rename(tmp,target);
+    }finally{await unlink(tmp).catch(()=>{})}
     return {state:'ready',count:rows.length};
   }
   return {
