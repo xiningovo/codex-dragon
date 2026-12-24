@@ -79,6 +79,18 @@ const xiDayActs={
   lantern:['提灯预热','days',8,[590,680,1030,1310],[8,9,10,11]]
 };
 const xiActs={...xiStories,...xiDayActs};
+// One optional sheet per costume. Each row is an independent four-frame act.
+// The manual player, idle timer and warmup clock share the same selection.
+const xiDayRows={stretch:0,dreamtime:4,lantern:8};
+const xiDayRegistration={
+  'daily-fox':()=>[1,-1],
+  'daily-rose':i=>[-1,i<8?1:0],
+  'daily-luna':()=>[0,-1],
+  'daily-raincoat':i=>[[-2,0,1,4,-2,-1,1,4,-2,0,1,4][i],i===4||i===5?1:0]
+};
+function xiDaySheet(look,id){
+  return Object.hasOwn(xiDayRows,id)&&Object.hasOwn(xiDayRegistration,'daily-'+look)?'daily-'+look:'';
+}
 function xiDaylight(hour){
   return hour>=6&&hour<11?'sunrise':hour>=11&&hour<18?'meadow':'firefly';
 }
@@ -97,9 +109,9 @@ const xiCostumeFrames={
 function xiPaintIllustration(pen,sheet,id,index){
   const w=sheet.naturalWidth/4,h=sheet.naturalHeight/3;
   // Per-frame registration at the 252 px drawing scale, aligned at the shoes and keyboard.
-  const dx=id==='letters'?-6:xiNewLooks[id]?.offset?.[index]||0;
+  const [dx,dy]=xiDayRegistration[id]?.(index)??[id==='letters'?-6:xiNewLooks[id]?.offset?.[index]||0,0];
   pen.clearRect(0,0,252,252);
-  pen.drawImage(sheet,(index%4)*w,Math.floor(index/4)*h,w,h,7+dx,10,238,238);
+  pen.drawImage(sheet,(index%4)*w,Math.floor(index/4)*h,w,h,7+dx,10+dy,238,238);
 }
 // Register the feet and laptop against a common baseline so typing doesn't slide the whole body.
 const xiDragonOffsets=[
@@ -400,12 +412,14 @@ function xiDragon(ctx,dock,face,photo,button,onSurface,pal){
         illustrations.set(key,null);pumpSheets();
         if(disposed)return;
         if(story?.sheet===key){if(outfit===key)fallbackAtlas();stopStory()}
+        else if(!story&&key===xiDaySheet(outfit,'lantern')&&(glowing||mode==='sleep'))tick();
         else if(!story&&outfit===key){fallbackAtlas();previous=-1;step=0;tick()}
         return;
       }
       pumpSheets();
       if(disposed||!mode||!showing||document.hidden)return;
       if((story?.sheet||outfit)===key&&(!story||!story.loaded)){previous=-1;step=0;tick()}
+      else if(!story&&key===xiDaySheet(outfit,'lantern')&&(glowing||mode==='sleep'))tick();
     };
     image.onload=()=>finish(validSheet(image));
     image.onerror=()=>finish(false);
@@ -457,13 +471,15 @@ function xiDragon(ctx,dock,face,photo,button,onSurface,pal){
     if(disposed||!showing||document.hidden||waiting||!Object.hasOwn(xiActs,id))return false;
     const seeking=Number.isInteger(seekTo);
     if(manual&&story?.id===id&&!seeking){stopStory();return true}
-    const [title,sheet,base,times,cels]=xiActs[id];
+    const [title,standard,first,times,order]=xiActs[id];
+    const custom=xiDaySheet(outfit,id),sheet=custom||standard;
+    const base=custom?xiDayRows[id]:first,cels=custom?null:order;
     if(manual&&illustrations.get(sheet)===null)illustrations.delete(sheet);
     if(!sheetFor(sheet))return false;
     clearScene();delete dock.dataset.storyFrame;
     if(seeking)endBlend();else soften();
     demoStart=previewStart=null;reaction='';
-    story={id,title,sheet,base,times,cels,daily:sheet==='days',manual,started:Date.now(),from:state.mode(Date.now(),waiting),
+    story={id,title,sheet,base,times,cels,daily:standard==='days',manual,started:Date.now(),from:state.mode(Date.now(),waiting),
       index:seeking?seekTo:media?.matches?3:0,paused:seeking,loaded:false,edited:seeking};
     previous=-1;mode='';configure();return true;
   }
@@ -510,7 +526,7 @@ function xiDragon(ctx,dock,face,photo,button,onSurface,pal){
       const quiet=state.quiet(now);
       // Anchor the first costume act even if the first visible tick is a stretch.
       if(!idleDue&&quiet<12000&&!night&&mode==='idle')idleDue=now+14000-quiet;
-      const cue=quiet>=92000?'dreamtime':quiet>=76000&&quiet<86000?'yawn':
+      const cue=quiet>=(xiDaySheet(outfit,'dreamtime')?90000:92000)?'dreamtime':quiet>=76000&&quiet<86000?'yawn':
         quiet>=35000&&quiet<41000?'desk':quiet>=7000&&quiet<12000?'stretch':'';
       if(quiet<7000)slotSeen='';
       if(cue&&cue!==slotSeen){
@@ -631,6 +647,8 @@ function xiDragon(ctx,dock,face,photo,button,onSurface,pal){
     row=xiWardrobe.findIndex(([id])=>id===key);night=dark;party=holiday;
     if(story)stopStory();
     if(illustrations.get(key)===null)illustrations.delete(key);
+    const day=xiDaySheet(key,'dreamtime');
+    if(day&&illustrations.get(day)===null)illustrations.delete(day);
     if(!sheetFor(key))fallbackAtlas();
     previous=-1;mode='';configure();
   }
@@ -735,11 +753,12 @@ function xiDragon(ctx,dock,face,photo,button,onSurface,pal){
     if(glowing&&heat){
       const elapsed=Date.now()-heat.start;
       const cel=glowing==='done'?11:media?.matches?9:elapsed<450?8:elapsed<950?9:10;
-      if(paintExtra('days',cel)){
+      const sheet=xiDaySheet(outfit,'lantern')||'days';
+      if(paintExtra(sheet,cel)){
         if(!media?.matches&&cel<10)timer=setTimeout(tick,Math.max(20,(cel===8?450:950)-elapsed));
         return;
       }
-      if(illustrations.get('days')){timer=setTimeout(tick,110);return}
+      if(illustrations.get(sheet)&&!canvas.hidden){timer=setTimeout(tick,110);return}
     }
     const playClassic=outfit==='classic'&&!event&&play?.complete&&play.naturalWidth&&
       (reaction&&!['happy','spark'].includes(reaction)||!reaction&&perched&&['sleep','working','idle','waiting'].includes(mode));
@@ -748,9 +767,18 @@ function xiDragon(ctx,dock,face,photo,button,onSurface,pal){
       const frames=xiCostumeFrames[pose]||xiCostumeFrames.idle;
       const [slot,duration]=frames[media?.matches?0:step%frames.length];
       const reactionSlot={pat:9,poke:pal?.active()?9:3,carry:8,spark:pal?.active()?8:3,happy:8,worried:10}[reaction];
+      // Stay on the final cloud pose after dozing off. Do not paint the old
+      // animal-in-arms cel while the new sheet is decoding or unavailable.
+      const cloud=pose==='sleep'&&!reaction&&!activeDelivery&&xiDaySheet(outfit,'dreamtime');
+      if(cloud){
+        const starting=dayActs&&autoStories&&!night&&!perched&&!media?.matches&&
+          demoStart==null&&slotSeen!=='dreamtime'&&state.quiet(Date.now())>=90000;
+        if(paintExtra(cloud,starting?4:7))return;
+        if(illustrations.get(cloud)&&!canvas.hidden)return;
+      }
       // The ordinary idle cells for these two outfits already hold the animal.
       // After it has left her arms, use the matching moon / greeting pose.
-      const solo=pal?.active()&&pose==='idle'?(outfit==='luna'?1:outfit==='raincoat'?9:slot):slot;
+      const solo=pal?.active()&&(pose==='idle'||cloud)?(outfit==='luna'?1:outfit==='raincoat'?9:cloud&&outfit==='rose'?0:slot):slot;
       if(paintExtra(outfit,reactionSlot??solo)){
         if(!media?.matches&&frames.length>1&&!reaction){
           step=(step+1)%frames.length;timer=setTimeout(tick,duration);

@@ -441,7 +441,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
  storyNote.setAttribute('role','status');
  const dayActs=el('div','day-acts','',theater);
  dayActs.setAttribute('role','group');dayActs.setAttribute('aria-label','待机与预热动作试播');
- el('small','daily-hint','提灯预热仅演示动作，不发送请求。',theater);
+ const dayHint=el('small','daily-hint','',theater);
  const shows=el('div','story-grid','',theater);
  const acts=new Map();
  function unavailable(){storyNote.textContent='暂时无法播放，请先处理待确认任务。'}
@@ -470,7 +470,9 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false){
    const frame=index+1,playing=!!activeStory&&!held;
    const action=reduced?(playing?'结束预览':'查看静态姿势'):playing?'暂停试播':held?'继续试播':'开始试播';
    storyMeta.textContent=label;
-   costumeTag.textContent=xiDayActs[key]?'白龙小剧场':'穿搭 · '+look.name;
+   costumeTag.textContent=xiDayActs[key]&&!xiDaySheet(currentCostume,key)?'白龙小剧场':'穿搭 · '+look.name;
+   const dailyText=(xiDaySheet(currentCostume,'stretch')?'伸懒腰、抱云入睡和提灯跟随穿搭。':'')+'提灯试播不会发起预热。';
+   if(dayHint.textContent!==dailyText)dayHint.textContent=dailyText;
    const hint=reduced?'静态预览':held?'已暂停':playing?'播放中':'拖动进度逐帧查看';
    const note='场景 · '+scene+'　'+hint;
    if(storyNote.textContent!==note)storyNote.textContent=note;
