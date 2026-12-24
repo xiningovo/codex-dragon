@@ -1,5 +1,5 @@
 // Local preferences contain only a switch and a bounded list of known actions.
-const xiShortcutCss=`
+const xiShortcutCss=xiPeekCss+`
 .shortcuts{position:absolute;z-index:5;pointer-events:auto;-webkit-app-region:no-drag;
  background:linear-gradient(140deg,#fff,#f6f3ff);border:1px solid #cabdef;border-radius:14px;padding:5px;
  color:#46346e;box-shadow:0 4px 16px #25175326,inset 0 1px white}
@@ -64,6 +64,7 @@ function xiShortcuts(ctx,dock,face,bubble,controls,environment){
     options.hidden=!options.hidden;draw();
   });
   const preview=el('div','shortcut-preview','',config);
+  const tips=xiPeekPreferences(ctx,config,()=>{message.textContent='本机保存失败，本次仍可使用。'});
   const options=el('div','shortcut-options','',config);
   options.hidden=true;
   const title=el('div','widgetrow','',options);
@@ -84,6 +85,7 @@ function xiShortcuts(ctx,dock,face,bubble,controls,environment){
   }
   function draw(){
     const list=order();
+    tips.box.hidden=!enabled;
     preview.hidden=options.hidden&&!enabled;
     preview.replaceChildren();
     for(const key of list)el('span','',names[key],preview);
@@ -135,13 +137,16 @@ function xiShortcuts(ctx,dock,face,bubble,controls,environment){
   let expanded=false,compact=false,hovered=false,restoring=false,hideTimer=0,lastKey='';
   const forbidden=()=>!enabled||document.hidden||environment.busy()||!!controls.panel()||
     !!dock.getRootNode().querySelector('dialog[open]')||!!document.querySelector('dialog[open],[aria-modal="true"]:not([hidden])');
+  const peeks=xiShortcutPeeks(bar,grid,controls,environment,tips.prefs,missing,forbidden,hide);
   function hide(){
+    peeks.stop();
     clearTimeout(hideTimer);bar.hidden=true;hovered=false;expanded=false;reason.hidden=true;
   }
   function restore(){
     hide();restoring=true;face.focus({preventScroll:true});restoring=false;
   }
   function back(){
+    if(peeks.escape())return;
     if(!reason.hidden){
       reason.hidden=true;reflow();grid.querySelector('[data-shortcut="'+lastKey+'"]')?.focus({preventScroll:true});
     }else if(expanded){
@@ -152,6 +157,7 @@ function xiShortcuts(ctx,dock,face,bubble,controls,environment){
     if(bar.hidden||forbidden()){hide();return}
     const why=missing(key)||(key==='recent'&&!controls.hasRecent()?'本对话暂无已完成的用量记录':'');
     if(why){
+      peeks.stop();
       lastKey=key;reason.textContent=why+' · 返回';reason.hidden=false;
       reflow();reason.focus({preventScroll:true});return;
     }
@@ -167,6 +173,7 @@ function xiShortcuts(ctx,dock,face,bubble,controls,environment){
     for(const key of list){
       const b=button(grid,'',names[key],()=>open(key));
       b.dataset.shortcut=key;
+      peeks.bind(b,key);
       const why=missing(key);
       if(why){b.dataset.unavailable='';b.title=why;b.setAttribute('aria-label',names[key]+'，'+why+'，查看说明')}
     }
@@ -234,6 +241,7 @@ function xiShortcuts(ctx,dock,face,bubble,controls,environment){
     bar.toggleAttribute('data-menu',expanded);
     more.hidden=!compact||expanded;grid.hidden=!more.hidden;
     more.setAttribute('aria-expanded',String(expanded));
+    peeks.sync();
   }
   function leave(){
     if(bar.hidden)return;
@@ -257,5 +265,5 @@ function xiShortcuts(ctx,dock,face,bubble,controls,environment){
     },true);
   }
   face.addEventListener('focus',()=>{if(enabled&&face.matches(':focus-visible'))show()});
-  return {hide,reflow,dispose(){hide();controls.ui.onShortcuts=null}};
+  return {hide,reflow,dispose(){hide();peeks.dispose();controls.ui.onShortcuts=null}};
 }

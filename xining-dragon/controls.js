@@ -707,6 +707,10 @@ function xiWarmBoard(ctx,ui,card,btn,refresh,profiles){
     generation=0,cursor=0,timer=0,due=0,queued=0,recheck=0;
   let rendered=[];
   const rpc=(action,data={},timeout=15000)=>ctx.backend.call('startupUpdate',{action,...data},{timeout});
+  // A click during a preview can reuse its in-flight local history read.
+  let firstPage=null;
+  ui.firstBatches=()=>firstPage||(firstPage=Promise.resolve().then(()=>rpc('warmHistory',{before:0}))
+    .finally(()=>{firstPage=null}));
   const allowed=e=>e?.isTrusted&&alive&&!dead&&!document.hidden&&document.hasFocus?.()!==false;
   const stamp=ms=>new Date(ms).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
   const duration=ms=>Number.isFinite(ms)?(ms<1000?ms+' ms':(ms/1000).toFixed(1)+' 秒'):'';
@@ -941,7 +945,7 @@ function xiWarmBoard(ctx,ui,card,btn,refresh,profiles){
     if(!before&&!records.childElementCount)more.hidden=true;
     more.disabled=true;
     let r;
-    try{r=await rpc('warmHistory',{before})}catch{}
+    try{r=await (before?rpc('warmHistory',{before}):ui.firstBatches())}catch{}
     if(id!==generation||dead||!alive)return;
     more.disabled=false;
     if(!Array.isArray(r?.rows)){note('历史暂时无法读取，请稍后再试。',true);return}
@@ -1783,7 +1787,7 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=
       if(!pane.hidden){pending=bill;return}
       display(bill,false);
     },
-    close,settings,ui,profiles,shortcut,hasRecent:()=>!!last,warmHistory(){settings('tasks');plan?.history()},
+    close,settings,ui,profiles,shortcut,hasRecent:()=>!!last,recent:()=>last,warmHistory(){settings('tasks');plan?.history()},
     dispose(){
       closing=true;restart?.dispose();preheat?.dispose();plan?.dispose();online.dispose();stability?.dispose();clearTimeout(timer);dock.removeEventListener('keydown',escape,true);
       if(claim)startup('cancel',{ticket:claim}).catch(()=>{});

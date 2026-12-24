@@ -243,15 +243,35 @@ function xiStyleShelf({parent,action,load,save,cards,scenes,readCurrent,apply,un
     earlier.disabled=saved[i-1]?.pinned!==item.pinned;
     later.disabled=saved[i+1]?.pinned!==item.pinned;
   }
+  function paintLook(canvas,art,i){
+    if(!art?.naturalWidth)return;
+    const w=art.naturalWidth/4,h=art.naturalHeight/3;
+    canvas.getContext('2d')?.drawImage(art,i%4*w,Math.floor(i/4)*h,w,h,0,0,canvas.width,canvas.height);
+  }
   function portrait(){
     if(!item||box.closest('[hidden]'))return;
     const i=cards.findIndex(row=>row.key===item.outfit);
-    const art=cards[i]?.icon.firstChild;
     figure.width=figure.height=224;
     figure.style.width=Math.round(53+46*(item.size-56)/184)+'%';
-    if(!art?.naturalWidth)return;
-    const w=art.naturalWidth/4,h=art.naturalHeight/3;
-    figure.getContext('2d')?.drawImage(art,i%4*w,Math.floor(i/4)*h,w,h,0,0,224,224);
+    paintLook(figure,cards[i]?.icon.firstChild,i);
+  }
+  // Read the validated, pinned order without opening or changing the shelf.
+  function thumbnails(parent,loadIcons){
+    if(!saved.length)return 0;
+    loadIcons(new Set(saved.map(s=>s.outfit)));
+    const tray=el('div','peek-looks','',parent);
+    for(const s of saved){
+      const i=cards.findIndex(row=>row.key===s.outfit),art=cards[i]?.icon.firstChild;
+      const tile=el('div','','',tray);
+      const icon=el('canvas','','',tile);
+      icon.width=icon.height=112;icon.setAttribute('aria-hidden','true');
+      const label=el('span','',(s.pinned?'★ ':'')+(s.name||xiNewLooks[s.outfit].name),tile);
+      label.title=label.textContent;
+      if(art?.naturalWidth)paintLook(icon,art,i);
+      else if(art)art.addEventListener('load',()=>{if(icon.isConnected)paintLook(icon,art,i)},{once:true});
+      else icon.hidden=true;
+    }
+    return saved.length;
   }
   let lastTheme='';
   function refresh(now){
@@ -316,5 +336,5 @@ function xiStyleShelf({parent,action,load,save,cards,scenes,readCurrent,apply,un
     }
     preview(item||samples.find(s=>s.outfit===readCurrent().outfit)||samples[0]);
   }
-  return {show,portrait,refresh};
+  return {show,portrait,refresh,thumbnails};
 }

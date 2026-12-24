@@ -157,7 +157,7 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
   const toggle=new Map(),cells=new Map();
   let disposed=false,reading=false,writing=false,watching=false,revision='',probeAt=0,
       tickAt=0,health='',clearTimer=0,refreshAgain=false,compact=false,reported='',disconnected=0,localPeriod=0;
-  let nextRun=0,nearRunUntil=0;
+  let nextRun=0,nearRunUntil=0,auditSequence=0;
   const rpc=(action,timeout=15000)=>ctx.backend.call('startupUpdate',{action},{timeout});
   const set=(node,text)=>{if(node.textContent!==text)node.textContent=text};
   const profiles=controls.profiles;
@@ -297,7 +297,7 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
       const last=snapshots.length?new Date(Math.max(...snapshots)):null;
       set(asof,last?'快照 '+last.toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'}):'');
       asof.title=last?'最近额度快照 '+last.toLocaleString('zh-CN')+'，各档时间可点击查看':'等待首次预热';
-      profiles.use(audit);arrange(accounts);
+      profiles.use(audit);arrange(accounts);auditSequence++;
       visible(true);paint(Date.now());
       if(p.last?.finishedAt)assist.warmResult(p.last);
       if(manual)note(health==='ready'?'4 条路由就绪 · 已重读本机额度快照':xiWarmReasons[health]||'连接异常，请检查 CC Switch',health!=='ready');
@@ -338,6 +338,13 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
     }).catch(()=>{}).finally(()=>{watching=false});
   }
   return {enabled:()=>!root.hidden,tick,paint,inspect,readings,
+    revision:()=>auditSequence,
+    summary(now){
+      if(root.hidden)return [];
+      return profiles.order([...cells.values()].map(c=>c.account)).map(a=>({
+        label:title(a),windows:readings(a.slot,now).map(r=>({left:r?.left,time:leftTime(r,now)}))
+      }));
+    },
     localChanged(){
       if(root.hidden||health!=='ready'||disposed)return;
       const now=Date.now(),short=localRows(now)[0];
@@ -487,6 +494,14 @@ function xiCompanion(ctx,container,refresh){
   let composing=false,draggingFile=false;
   const shortcuts=xiShortcuts(ctx,dock,face,bubble,controls,{
     accounts:()=>center.enabled(),
+    summary:center.summary,revision:center.revision,
+    tasks:assist.taskSummary,completed:assist.completedAt,
+    daily:now=>{
+      const prior=new Date(now);prior.setDate(prior.getDate()-1);
+      let report=source?.report;
+      if(!report)try{report=ctx.get?.('xiningUsageDailyV1')?.report?.()}catch{}
+      return {today:date===day(new Date(now))?todayTokens:null,report:report?.date===day(prior)?report:null};
+    },
     today:()=>{try{return !!ctx.get?.('xiningUsageDetailsV1')?.openToday}catch{return false}},
     openToday:()=>daily.onclick(),
     busy:()=>disposed||!showing||!!drag||composing||draggingFile||waitingForUser||blocked()||assist.visible(),

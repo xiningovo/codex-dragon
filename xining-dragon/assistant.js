@@ -368,22 +368,27 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal){
    }
  }
  const lookNote=el('small','look-note','',atelier);
- controls.ui.onLook=()=>{
+ function loadIcons(needed){
    if(disposed)return;
-   if(showShelf)shelf.show(true);
    const sources=new Map();
-   for(const {icon,sheet} of cards){
+   for(const {icon,sheet,key} of cards){
+     if(needed&&!needed.has(key))continue;
      if(icon.firstChild||!ctx.asset)continue;
      if(!sources.has(sheet))sources.set(sheet,ctx.asset('assets/'+sheet+'.webp'));
      const url=sources.get(sheet);if(!url)continue;
      const img=el('img','','',icon);img.alt='';img.decoding='async';
      img.onerror=()=>img.remove();
-     img.onload=()=>{if(!disposed&&cards.every(x=>x.icon.firstChild?.naturalWidth)){
+     img.onload=()=>{if(!disposed&&!pages.look.closest('[hidden]')&&cards.every(x=>x.icon.firstChild?.naturalWidth)){
        if(showShelf)shelf.portrait();
        controls.ui.onShow?.();
      }};
      img.src=url;
    }
+ }
+ controls.ui.onLook=()=>{
+   if(disposed)return;
+   if(showShelf)shelf.show(true);
+   loadIcons();
  };
  const toggles=el('div','look-toggles','',pages.look);
  const cycle=option('cycle','昼夜换装与问候',null,toggles);
@@ -581,6 +586,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal){
    return previous;
  }
  const shelf=xiStyleShelf({parent:atelier,action,load,save,cards,scenes,readCurrent:currentStyle,apply:useStyle,undo:setStyle});
+ controls.ui.previewStyles=parent=>shelf.thumbnails(parent,loadIcons);
  controls.ui.leaveLook=()=>{if(showShelf)shelf.show(false)};
  option('updates','更新互动动画',null,pages.actions);
  const previews=el('div','try-actions','',pages.actions);
@@ -766,11 +772,14 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal){
    head.textContent='任务动态'+(count?' · 后台 '+count+(waiting?' · 待确认 '+waiting:''):'');
    tip.textContent=rows.length?'仅列出本次打开后观察到的对话':'暂无任务动态';
  }
+ let completedAt=0;
  function observe(id,state,notify=true){
    if(!id||!/^[\w-]{1,100}$/.test(id)||!names[state])return;
    const old=tasks.get(id);
    if(old?.state===state)return;
-   dirty=true;tasks.delete(id);tasks.set(id,{state,at:Date.now()});
+   const at=Date.now(),finished=state==='complete'&&(old?.state==='working'||old?.state==='waiting');
+   if(finished)completedAt=at;
+   dirty=true;tasks.delete(id);tasks.set(id,{state,at,finished});
    if(tasks.size>32)tasks.delete(tasks.keys().next().value);
    for(let i=queue.length-1;i>=0;i--)if(queue[i].id===id)queue.splice(i,1);
    if(active?.id===id)dismiss();
@@ -795,6 +804,16 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal){
    on(k,p=>{const id=target(p)||requests.get(p?.requestId);requests.delete(p?.requestId);
      if(tasks.get(id)?.state==='waiting'&&![...requests.values()].includes(id))observe(id,'working')});
  return {tick,prefs,visible:()=>!!active&&!controls.panel(),dismiss,
+   completedAt:(current=false)=>{
+     const task=tasks.get(visibleId);
+     return current?(task?.finished?task.at:0):completedAt;
+   },
+   taskSummary(){
+     const active=[...tasks].reverse().filter(([,t])=>t.state==='working'||t.state==='waiting');
+     active.sort((a,b)=>Number(b[1].state==='waiting')-Number(a[1].state==='waiting'));
+     return {total:active.length,waiting:active.filter(([,t])=>t.state==='waiting').length,
+       rows:active.slice(0,4).map(([id,t])=>({label:id===visibleId?'当前对话':labelFor(id),state:t.state}))};
+   },
    unpin(){if(prefs.edge){prefs.edge=false;pages.look.querySelector('[data-option="edge"]').checked=false;save('assistant-v1',{...prefs})}},
    quota(rows){
      limits=rows;
