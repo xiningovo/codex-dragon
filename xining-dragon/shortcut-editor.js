@@ -81,9 +81,8 @@ function xiShortcutEditor(ctx,dock,names,short,missing,button){
   const valid=s=>s.length<=48&&length(s)<=4;
   const defaults=()=>({mode:'text',gap:5,opacity:100,items:{}});
   const gaps=[3,5,8,10],opacities=[70,80,90,100];
-  let style=defaults(),sheet=null;
-  try{
-    const saved=ctx.storage?.get(storage);
+  function normalize(saved){
+    const style=defaults();
     if(saved?.mode==='icon')style.mode='icon';
     if(gaps.includes(saved?.gap))style.gap=saved.gap;
     if(opacities.includes(saved?.opacity))style.opacity=saved.opacity;
@@ -93,7 +92,10 @@ function xiShortcutEditor(ctx,dock,names,short,missing,button){
       const label=clean(item.label);
       style.items[key]={label:valid(label)?label:'',color:Object.hasOwn(colors,item.color)?item.color:'紫藤'};
     }
-  }catch{}
+    return style;
+  }
+  let style=defaults(),sheet=null;
+  try{style=normalize(ctx.storage?.get(storage))}catch{}
   function render(node,key,compact,settings=style){
     const item=settings.items[key],color=colors[item?.color]||colors.紫藤;
     const label=item?.label||(compact?short[key]:names[key]);
@@ -240,6 +242,6 @@ function xiShortcutEditor(ctx,dock,names,short,missing,button){
     label.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();save.click()}};
     load();panel.show(action);
   }
-  return {render,edit,report,close,open:()=>!!sheet,style:()=>style,paint:k=>colors[style.items[k]?.color]||colors.紫藤,
+  return {render,edit,report,close,create,normalize,apply:s=>{style=normalize(s)},open:()=>!!sheet,style:()=>style,paint:k=>colors[style.items[k]?.color]||colors.紫藤,
     persist:()=>ctx.storage?.set(storage,style)};
 }

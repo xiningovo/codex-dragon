@@ -92,7 +92,7 @@ const xiShortcutCss=xiPeekCss+xiEditorCss+`
  .shortcut-chosen{gap:12px}
 }
 @media (forced-colors:active){.shortcuts button,.shortcut-config button{border:1px solid ButtonText}}
-`;
+`+xiGroupCss;
 
 function xiShortcuts(ctx,dock,face,bubble,controls,environment){
   const names={status:'账号状态',history:'预热历史',recent:'最近一轮',styles:'穿搭预设',
@@ -120,6 +120,8 @@ function xiShortcuts(ctx,dock,face,bubble,controls,environment){
     return node;
   }
   const editor=xiShortcutEditor(ctx,dock,names,short,missing,button);
+  const groups=xiShortcutGroups(ctx,editor,names,button,items,recommended,changeGroup);
+  items=groups.current().items;
   const page=controls.ui.pages.look;
   const config=el('section','shortcut-config','',page);
   page.insertBefore(config,page.querySelector('.atelier'));
@@ -131,11 +133,19 @@ function xiShortcuts(ctx,dock,face,bubble,controls,environment){
   const edit=button(header,'shortcut-custom','自定义',()=>{
     options.hidden=!options.hidden;draw();
   });
+  const caption=el('div','group-name','',config);
+  caption.hidden=true;
   const preview=el('div','shortcut-preview','',config);
   const tips=xiPeekPreferences(ctx,config,()=>{message.textContent='本机保存失败，本次仍可使用。'});
   const options=el('div','shortcut-options','',config);
   options.id='xi-shortcut-options';edit.setAttribute('aria-controls',options.id);
   options.hidden=true;
+  const groupRow=el('div','group-row','',options);
+  const groupSelect=el('select','group-select','',groupRow);
+  groupSelect.setAttribute('aria-label','切换快捷分组');
+  groupSelect.onchange=()=>groups.select(+groupSelect.value);
+  const manage=button(groupRow,'group-manage','管理分组',()=>groups.manage(manage));
+  manage.setAttribute('aria-haspopup','dialog');
   const title=el('div','widgetrow','',options);
   const count=el('b','','',title);
   button(title,'shortcut-default','恢复推荐',()=>save(recommended()));
@@ -145,15 +155,35 @@ function xiShortcuts(ctx,dock,face,bubble,controls,environment){
   const note=el('small','','',options);
   const message=el('small','','',config);message.setAttribute('role','status');
   toggle.onchange=()=>{enabled=toggle.checked;save(order())};
-  function save(next,appearance=false){
+  function persist(next,appearance){
     items=next;
     message.textContent='';
-    try{ctx.storage?.set(storeKey,{enabled,items:[...items]});if(appearance)editor.persist()}
+    try{
+      groups.record(next);
+      ctx.storage?.set(storeKey,{enabled,items:[...items]});
+      if(appearance)editor.persist();
+    }
     catch{message.textContent='本机保存失败，本次仍可使用。'}
+  }
+  function save(next,appearance=false){
+    persist(next,appearance);
     hide();draw();
+  }
+  function changeGroup(next,rail){
+    if(!rail){save(next,true);return}
+    const focus=dock.getRootNode().activeElement;
+    const index=Array.from(grid.children).indexOf(focus);
+    cancelPress();peeks.stop();clearTimeout(hideTimer);
+    persist(next,true);draw();
+    expanded=true;populate(next);
+    if(bar.hidden)return;
+    if(index!==-1)(grid.children[index]||grid.firstElementChild||indicator).focus({preventScroll:true});
+    else if(focus===more||!bar.contains(focus)&&coarse())indicator.focus({preventScroll:true});
   }
   function draw(){
     const list=order();
+    caption.hidden=!groups.many()||!enabled||!options.hidden;
+    caption.textContent=groups.current().name;
     tips.box.hidden=!enabled;
     preview.hidden=!options.hidden||!enabled;
     preview.replaceChildren();
@@ -162,6 +192,8 @@ function xiShortcuts(ctx,dock,face,bubble,controls,environment){
     edit.textContent=options.hidden?'自定义':'收起';
     edit.setAttribute('aria-expanded',String(!options.hidden));
     if(options.hidden)return;
+    groups.choices(groupSelect);
+    groupSelect.disabled=!groups.many();
     count.textContent='已选 '+list.length+' / '+limit;
     chosen.replaceChildren();choices.replaceChildren();
     list.forEach((key,i)=>{
@@ -185,7 +217,7 @@ function xiShortcuts(ctx,dock,face,bubble,controls,environment){
       }
       if(missing(key))el('small','',missing(key),chosen);
     });
-    hint.textContent=list.length?'点名称替换功能或调整外观。长按快捷按钮可拖动排序。':'选择下方入口，最多添加四个。';
+    hint.textContent=list.length?'点名称编辑按钮，长按可拖动排序。'+(groups.many()?'在快捷栏上滚动或横滑可换组。':'点「管理分组」可新建其他快捷栏。'):'选择下方入口，每组最多添加四个。';
     const reasons=new Set();
     for(const key of keys){
       if(list.includes(key))continue;
@@ -206,9 +238,23 @@ function xiShortcuts(ctx,dock,face,bubble,controls,environment){
   const bar=el('div','shortcuts','',dock);
   dock.insertBefore(bar,bubble);
   bar.hidden=true;bar.setAttribute('role','group');bar.setAttribute('aria-label','小白龙快捷栏');
-  const more=button(bar,'shortcut-more',anchor?'更多':'更多 ›',()=>{expanded=true;reflow();grid.firstElementChild?.focus({preventScroll:true})});
+  const more=button(bar,'shortcut-more',anchor?'更多':'更多 ›',()=>{expanded=true;reflow();(grid.firstElementChild||indicator).focus({preventScroll:true})});
   more.setAttribute('aria-label','更多快捷方式');
   const grid=el('div','shortcut-grid','',bar);
+  const pager=el('div','group-pager','',bar);pager.hidden=true;
+  pager.setAttribute('role','group');pager.setAttribute('aria-label','切换快捷分组');
+  const previous=button(pager,'group-prev','‹',()=>switchBy(-1));
+  previous.setAttribute('aria-label','上一组');
+  const indicator=button(pager,'group-index','',()=>{
+    if(!canSwitch())return;
+    peeks.stop();
+    groups.chooser(indicator,()=>{
+      reflow();(pager.hidden?more:indicator).focus({preventScroll:true});peeks.sync();
+    });
+  });
+  indicator.setAttribute('aria-haspopup','dialog');indicator.setAttribute('aria-live','polite');
+  const following=button(pager,'group-next','›',()=>switchBy(1));
+  following.setAttribute('aria-label','下一组');
   const reason=button(bar,'shortcut-reason','',back);
   let expanded=false,compact=false,hovered=false,restoring=false,hideTimer=0,lastKey='',holdHover=false;
   let press=null,tapped=false;
@@ -216,6 +262,43 @@ function xiShortcuts(ctx,dock,face,bubble,controls,environment){
   const forbidden=()=>!enabled||document.hidden||environment.busy()||!!controls.panel()||
     !!dock.getRootNode().querySelector('dialog[open]')||!!document.querySelector('dialog[open],[aria-modal="true"]:not([hidden])');
   const peeks=xiShortcutPeeks(bar,grid,controls,environment,tips.prefs,missing,forbidden,hide);
+  function canSwitch(){
+    return !bar.hidden&&reason.hidden&&groups.many()&&!press&&!editor.open()&&!forbidden();
+  }
+  function switchBy(by){if(canSwitch())groups.step(by)}
+  let lastWheel=-Infinity;
+  bar.addEventListener('wheel',e=>{
+    if(!canSwitch()||e.ctrlKey||e.metaKey||e.altKey)return;
+    const delta=Math.abs(e.deltaX)>Math.abs(e.deltaY)?e.deltaX:e.deltaY;
+    if(!delta)return;
+    e.preventDefault();e.stopPropagation();
+    const now=performance.now(),ready=now-lastWheel>240;
+    lastWheel=now;if(ready)switchBy(Math.sign(delta));
+  },{passive:false});
+  bar.addEventListener('keydown',e=>{
+    if(e.isComposing||e.altKey||e.ctrlKey||e.metaKey||!canSwitch())return;
+    if(e.key==='ArrowLeft'||e.key==='ArrowRight'){
+      e.preventDefault();e.stopPropagation();switchBy(e.key==='ArrowLeft'?-1:1);
+    }
+  });
+  const swipe=(dx,dy)=>Math.abs(dx)>=28&&Math.abs(dx)>Math.abs(dy)*1.6;
+  let touchStart=null,skipTap=false;
+  pager.addEventListener('pointerdown',e=>{
+    skipTap=false;
+    if(e.pointerType!=='touch'||!e.isPrimary||!canSwitch())return;
+    touchStart={id:e.pointerId,x:e.clientX,y:e.clientY};
+    e.target.setPointerCapture?.(e.pointerId);
+  });
+  pager.addEventListener('pointercancel',()=>{touchStart=null});
+  pager.addEventListener('pointerup',e=>{
+    if(!touchStart||e.pointerId!==touchStart.id)return;
+    const dx=e.clientX-touchStart.x,dy=e.clientY-touchStart.y;
+    touchStart=null;skipTap=Math.hypot(dx,dy)>8;
+    if(swipe(dx,dy))switchBy(dx<0?1:-1);
+  });
+  pager.addEventListener('click',e=>{
+    if(skipTap&&e.detail){e.preventDefault();e.stopImmediatePropagation()}
+  },true);
   function focusItem(key){
     if(!key||!order().length){restore();return}
     if(bar.hidden)show();else reflow();
@@ -288,6 +371,9 @@ function xiShortcuts(ctx,dock,face,bubble,controls,environment){
       const p=press;
       if(!p||e.pointerId!==p.id)return;
       cancelPress();
+      if(p.touch&&!p.held&&groups.many()&&swipe(e.clientX-p.x,e.clientY-p.y)){
+        suppressed=true;switchBy(e.clientX<p.x?1:-1);return;
+      }
       if(p.held&&!p.moved){customize(key,node);return}
       if(p.held&&p.target&&p.target!==node&&!forbidden()){
         const list=order().slice(),index=list.indexOf(p.target.dataset.shortcut);
@@ -303,7 +389,7 @@ function xiShortcuts(ctx,dock,face,bubble,controls,environment){
     // A vertical button can sit over the portrait. Removing it on a route
     // change or Escape causes a synthetic pointerenter at the same coordinates.
     if(!bar.hidden&&hovered)holdHover=true;
-    cancelPress();editor.close(false);peeks.stop();tapped=false;
+    cancelPress();editor.close(false);peeks.stop();tapped=false;touchStart=null;
     clearTimeout(hideTimer);bar.hidden=true;hovered=false;expanded=false;reason.hidden=true;
   }
   function restore(){
@@ -338,7 +424,15 @@ function xiShortcuts(ctx,dock,face,bubble,controls,environment){
   function show(){
     if(restoring||!bar.hidden||forbidden())return;
     const list=order();
-    if(!list.length)return;
+    if(!list.length&&!groups.many())return;
+    populate(list);
+  }
+  function populate(list){
+    const current=groups.current();
+    bar.toggleAttribute('data-groups',groups.many());
+    indicator.textContent=(groups.index()+1)+'/'+groups.count();
+    indicator.title=current.name+(list.length?'':' · 空白分组')+' · 点击选择，滚轮或左右键切换';
+    indicator.setAttribute('aria-label',indicator.title+'，第 '+(groups.index()+1)+' 组，共 '+groups.count()+' 组');
     grid.replaceChildren();reason.hidden=true;
     for(const key of list){
       const b=button(grid,'',names[key],()=>open(key,b));
@@ -369,6 +463,11 @@ function xiShortcuts(ctx,dock,face,bubble,controls,environment){
     const left=dock.classList.contains('left'),count=grid.childElementCount;
     const {gap,mode,items:looks}=editor.style(),touch=coarse();
     const height=touch?40:25,minWidth=touch?42:34;
+    const multi=groups.many();
+    const pagerWidth=multi?(touch?120:88)+Math.max(0,indicator.textContent.length-3)*6:0;
+    const pagerHeight=multi?height+(count?5:0):0;
+    bar.style.setProperty('--pager-width',pagerWidth+'px');
+    bar.style.setProperty('--pager-height',height+'px');
     const width=mode==='icon'?minWidth:Math.max(minWidth,...order().map(k=>looks[k]?.label?Math.min(70,14+14*Array.from(looks[k].label).length):0));
     const cell=Math.max(62,width);
     bar.style.setProperty('--gap',gap+'px');
@@ -424,29 +523,36 @@ function xiShortcuts(ctx,dock,face,bubble,controls,environment){
       return false;
     }
     const fit=(cols,overlap=false)=>{
+      if(!count)return place(pagerWidth+12,height+12,overlap);
       const sideRoom=(left?w-rect.right:rect.left)-11;
       const available=Math.floor((sideRoom-12+gap)/cols)-gap;
       const slot=overlap&&available>=56?Math.min(cell,available):cell;
-      if(!place(12-gap+(slot+gap)*cols,12-gap+((touch?40:overlap?25:32)+gap)*Math.ceil(count/cols),overlap))return false;
+      const boxWidth=12+Math.max(pagerWidth,(slot+gap)*cols-gap);
+      const boxHeight=12-gap+((touch?40:overlap?25:32)+gap)*Math.ceil(count/cols)+pagerHeight;
+      if(!place(boxWidth,boxHeight,overlap))return false;
       bar.style.setProperty('--cell',slot+'px');
       grid.style.setProperty('--columns',cols);return true;
     };
     if(!reason.hidden){
       stack(false);
-      grid.hidden=more.hidden=true;
+      grid.hidden=more.hidden=pager.hidden=true;
       if(!place(154,60,true))hide();
       return;
     }
     const last=anchor?.getBoundingClientRect();
     if(last?.height){
       const x=left?last.left:last.right-width,y=last.bottom+5;
-      const all=fits(x,y,width,(height+gap)*count-gap),moreX=left?last.left:last.right-minWidth;
+      const listHeight=count?(height+gap)*count-gap:0;
+      const pagerX=left?last.left:last.right-pagerWidth;
+      const all=(!count||fits(x,y,width,listHeight))&&
+        (!multi||fits(pagerX,y+listHeight+(count?5:0),pagerWidth,height));
+      const moreX=left?last.left:last.right-minWidth;
       if(all||!expanded&&fits(moreX,y,minWidth,height)){
         expanded=false;compact=!all;
         bar.style.setProperty('--rail',(all?width:minWidth)+'px');
-        stack(true);position(all?x:moreX,y);
+        stack(true);position(all?(multi?pagerX:x):moreX,y);
         bar.removeAttribute('data-menu');
-        more.hidden=all;grid.hidden=!all;
+        more.hidden=all;grid.hidden=!all||!count;pager.hidden=!multi||!all;
         more.setAttribute('aria-expanded','false');
         peeks.sync();return;
       }
@@ -460,7 +566,7 @@ function xiShortcuts(ctx,dock,face,bubble,controls,environment){
     }else if(compact&&!place(64,touch?52:44,true)){hide();return}
     if(!compact)expanded=false;
     bar.toggleAttribute('data-menu',expanded);
-    more.hidden=!compact||expanded;grid.hidden=!more.hidden;
+    more.hidden=!compact||expanded;grid.hidden=!more.hidden||!count;pager.hidden=!multi||!more.hidden;
     more.setAttribute('aria-expanded',String(expanded));
     peeks.sync();
   }
@@ -497,6 +603,7 @@ function xiShortcuts(ctx,dock,face,bubble,controls,environment){
       if(!bar.hidden){hide();return false}
       show();tapped=!bar.hidden;return tapped;
     },
-    room:()=>enabled&&anchor&&items?.length!==0?((preheat?112:82)+(coarse()?15:0)):0,
+    room:()=>enabled&&anchor&&(groups.many()||items?.length!==0)?
+      Math.max((preheat?112:82)+(coarse()?15:0),groups.many()?(coarse()?158:112):0):0,
     dispose(){hide();peeks.dispose();controls.ui.onShortcuts=null}};
 }
