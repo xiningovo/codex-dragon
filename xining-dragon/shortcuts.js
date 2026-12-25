@@ -427,24 +427,37 @@ function xiShortcuts(ctx,dock,face,bubble,controls,environment){
     if(!list.length&&!groups.many())return;
     populate(list);
   }
-  function populate(list){
-    const current=groups.current();
-    bar.toggleAttribute('data-groups',groups.many());
-    indicator.textContent=(groups.index()+1)+'/'+groups.count();
-    indicator.title=current.name+(list.length?'':' · 空白分组')+' · 点击选择，滚轮或左右键切换';
-    indicator.setAttribute('aria-label',indicator.title+'，第 '+(groups.index()+1)+' 组，共 '+groups.count()+' 组');
-    grid.replaceChildren();reason.hidden=true;
+  // Prepare the controls without showing them or starting any preview reads.
+  // Rebind only if the list or the hover preference has changed.
+  let prepared='';
+  function prepare(list){
+    const id=list.join(',')+'|'+tips.prefs.hover;
+    if(prepared===id)return;
+    grid.replaceChildren();
     for(const key of list){
       const b=button(grid,'',names[key],()=>open(key,b));
-      const name=key==='bubble'?(environment.collapsed()?'展开账号气泡':'收起账号气泡'):names[key];
-      const label=editor.style().items[key]?.label;
-      b.dataset.shortcut=key;b.dataset.label=label&&label!==name?label+' · '+name:name;
-      b.setAttribute('aria-label',b.dataset.label);
+      b.dataset.shortcut=key;
       b.setAttribute('aria-keyshortcuts','Shift+F10');
       b.setAttribute('aria-description','右键或长按编辑，按住后拖动排序');
+      gestures(b,key);peeks.bind(b,key);
+    }
+    prepared=id;
+  }
+  if(enabled&&items)prepare(items);
+  function populate(list){
+    bar.toggleAttribute('data-groups',groups.many());
+    indicator.textContent=(groups.index()+1)+'/'+groups.count();
+    indicator.title=groups.current().name+(list.length?'':' · 空白分组')+' · 点击选择，滚轮或左右键切换';
+    indicator.setAttribute('aria-label',indicator.title+'，第 '+(groups.index()+1)+' 组，共 '+groups.count()+' 组');
+    prepare(list);reason.hidden=true;
+    for(const b of grid.children){
+      const key=b.dataset.shortcut;
+      b.removeAttribute('data-signal');b.removeAttribute('data-unavailable');b.removeAttribute('title');
+      const name=key==='bubble'?(environment.collapsed()?'展开账号气泡':'收起账号气泡'):names[key];
+      const label=editor.style().items[key]?.label;
+      b.dataset.label=label&&label!==name?label+' · '+name:name;
+      b.setAttribute('aria-label',b.dataset.label);
       if(label||!tips.prefs.hover||!['status','history','recent','styles','today','tasks'].includes(key))b.title=b.dataset.label;
-      gestures(b,key);
-      peeks.bind(b,key);
       const why=missing(key);
       if(why){b.dataset.unavailable='';b.title=why;b.setAttribute('aria-label',names[key]+'，'+why+'，查看说明')}
     }
@@ -575,29 +588,33 @@ function xiShortcuts(ctx,dock,face,bubble,controls,environment){
     clearTimeout(hideTimer);
     hideTimer=setTimeout(()=>{
       const active=dock.getRootNode().activeElement;
-      if(!press&&!editor.open()&&!hovered&&!bar.contains(active)&&!(active===face&&(tapped||face.matches(':focus-visible'))))hide();
+      if(!press&&!editor.open()&&!hovered&&!bar.contains(active)&&!(active===face&&tapped)&&
+          !(dock.contains(active)&&active.matches(':focus-visible')))hide();
     },260);
   }
-  dock.addEventListener('pointerleave',()=>{holdHover=false});
-  for(const zone of [face,bar,restart,preheat,dock.querySelector('.size:not(.preview):not(.task-count)')].filter(Boolean)){
-    zone.addEventListener('pointerenter',e=>{
-      if(e.pointerType==='touch'||e.buttons)return;
-      hovered=true;clearTimeout(hideTimer);
-      if(!holdHover)show();
-    });
-    zone.addEventListener('pointermove',e=>{
-      if(!holdHover||e.pointerType==='touch'||e.buttons||!(e.movementX||e.movementY))return;
-      holdHover=false;show();
-    });
-    zone.addEventListener('pointerleave',()=>{hovered=false;leave()});
-    zone.addEventListener('focusout',leave);
-    zone.addEventListener('keydown',e=>{
-      if(e.key==='Escape'&&!e.isComposing&&!bar.hidden){
-        e.preventDefault();e.stopImmediatePropagation();back();
-      }
-    },true);
-  }
-  face.addEventListener('focus',()=>{if(enabled&&face.matches(':focus-visible'))show()});
+  // Match the same dock-wide hover and focus region as restart and preheat,
+  // including entry via the account bubble, task badge or preview button.
+  dock.addEventListener('pointerover',e=>{
+    if(e.pointerType==='touch'||e.buttons)return;
+    hovered=true;clearTimeout(hideTimer);
+    if(!holdHover)show();
+  },true);
+  dock.addEventListener('pointermove',e=>{
+    if(!holdHover||e.pointerType==='touch'||e.buttons||!(e.movementX||e.movementY))return;
+    holdHover=false;show();
+  });
+  dock.addEventListener('pointerleave',()=>{
+    holdHover=false;hovered=false;leave();
+  });
+  dock.addEventListener('focusin',e=>{
+    if(e.target.matches(':focus-visible'))show();
+  });
+  dock.addEventListener('focusout',leave);
+  dock.addEventListener('keydown',e=>{
+    if(e.key==='Escape'&&!e.isComposing&&!bar.hidden){
+      e.preventDefault();e.stopImmediatePropagation();back();
+    }
+  },true);
   return {hide,reflow,
     tap(){
       if(!bar.hidden){hide();return false}
