@@ -308,7 +308,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal){
  launch.setAttribute('aria-haspopup','dialog');
  el('span','sticker-logo','',launch).append(xiStickerIcon('sticker'));
  el('b','','表情包工坊',launch);
- el('span','','5 套模板',launch);
+ el('span','','PNG · GIF',launch);
  launch.append(xiStickerIcon('right'));
  const tools=el('div','wardrobe-tools','',atelier);
  let onlyFav=false,showShelf=false;

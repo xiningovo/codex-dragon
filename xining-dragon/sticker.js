@@ -145,6 +145,78 @@ const xiStickerCss=`
  .sticker-dialog .st-acts button{padding:6px 11px}
 }
 @media(max-height:245px){.sticker-dialog[open]{display:block}.st-body{overflow:visible}}
+
+.sticker-dialog .st-modes{display:flex;gap:2px;margin-left:auto;padding:3px;border-radius:12px;background:#f3eff9}
+.sticker-dialog .st-modes button{background:transparent;border:0;min-height:31px;padding:4px 12px;color:var(--dim)}
+.sticker-dialog .st-modes [aria-pressed=true]{background:white;color:var(--purple);box-shadow:0 1px 5px #4e267b28}
+.sticker-dialog .st-close{margin:0}
+.sticker-dialog .st-gif{background:var(--purple);border-color:var(--purple);color:white}
+.sticker-dialog .st-gif:enabled:hover{background:#52318b;color:white}
+.sticker-dialog[data-animated] .st-save,.sticker-dialog .st-gif[data-busy]{background:white;color:var(--purple);border-color:#ccb8e8}
+.sticker-dialog .st-gif[data-busy]:enabled:hover{color:#a13356;background:#fff4f7}
+.sticker-dialog .st-sequence{display:grid;gap:8px;border-radius:12px;background:#f7f4fc;padding:10px}
+.sticker-dialog .st-sequence .st-line{gap:5px}
+.st-sequence b{font-size:13px}
+.st-sequence .st-parts{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.st-sequence .st-parts button{font-size:12px;padding:5px 8px;min-height:32px}
+.st-sequence .st-order button{padding:4px 8px;font-size:12px;min-height:32px}
+.st-sequence .st-order select{min-height:32px;padding:4px;font-size:12px;width:115px}
+.st-sequence .st-order{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.st-sequence .st-order button:first-of-type{margin-left:auto}
+.st-sequence .st-playing{border-color:#8a69cd}
+.st-sequence .st-playing:after{content:"";border-radius:50%;width:6px;height:6px;background:#7951bf}
+.st-sequence .st-parts button:after{content:"";width:6px;flex:none}
+.st-sequence .st-parts button{gap:3px}
+.sticker-dialog .st-anim-prefs{margin-top:18px;display:grid;gap:12px}
+.sticker-dialog .st-anim-prefs .st-field{font-size:13px}
+.sticker-dialog .st-anim-prefs .st-pair{gap:12px}
+.sticker-dialog .st-anim-prefs select{padding-inline:5px}
+.sticker-dialog[data-animated] .st-stage>div{top:10px}
+.sticker-dialog .st-anim-prefs small{text-align:center}
+.sticker-dialog .st-acts button{padding:8px 12px}
+.sticker-dialog .st-acts .st-copy{color:#57446b}
+.sticker-dialog[data-animated] .st-stage{padding-top:22px}
+.sticker-dialog[data-animated] .st-templates button{font-size:12px}
+@media(max-width:790px){
+ .sticker-dialog .st-anim-prefs .st-pair{grid-template-columns:auto}
+ .sticker-dialog .st-order button{padding:4px 5px}
+ .sticker-dialog .st-acts button{padding:8px}
+}
+@media(max-width:659px){
+ .sticker-dialog .st-templates button{padding-inline:0}
+ .sticker-dialog .st-acts button{padding:7px 2px;font-size:13px;gap:3px}
+ .sticker-dialog .st-acts{gap:5px}
+ .sticker-dialog .st-modes button{padding-inline:8px}
+ .sticker-dialog .st-fields .st-anim-prefs{margin:0;gap:6px}
+ .sticker-dialog .st-anim-prefs .st-pair{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+ .sticker-dialog .st-anim-prefs small{display:none}
+ .sticker-dialog .st-sequence .st-parts button,.sticker-dialog .st-sequence .st-order button{min-height:36px}
+ .sticker-dialog[data-animated] .st-stage{padding-top:10px}
+ .sticker-dialog[data-animated] .st-note{display:none}
+ .sticker-dialog[data-animated] .st-tools{margin-bottom:0}
+ .sticker-dialog header{gap:7px}
+}
+@media(max-width:385px){
+ .sticker-dialog .st-acts svg,.sticker-dialog header .sticker-logo{display:none}
+ .sticker-dialog .st-modes button{padding-inline:6px;font-size:12px}
+ .sticker-dialog .st-order select{width:100px}
+ .sticker-dialog .st-templates button{font-size:11.5px}
+ .sticker-dialog .st-templates{gap:4px}
+ .sticker-dialog .st-sequence{padding:7px}
+}
+@media(max-width:319px){
+ .sticker-dialog h2{font-size:14px}
+ .sticker-dialog header{gap:3px}
+ .sticker-dialog .st-close{width:25px}
+ .sticker-dialog .st-modes button{padding-inline:4px;font-size:11px}
+ .sticker-dialog .st-acts button{font-size:12px}
+ .sticker-dialog .st-anim-prefs .st-pair{grid-template-columns:auto}
+}
+@media(min-width:540px) and (max-height:560px) and (min-height:300px){
+ .sticker-dialog .st-acts button{padding:6px 9px}
+ .sticker-dialog .st-acts svg{display:none}
+ .sticker-dialog[data-animated] .st-stage{padding:8px 10px}
+}
 `;
 const xiStickerPaths={
   sticker:'M20.5 13a9 9 0 1 0-7.5 7.5L20.5 13Zm0 0H17a4 4 0 0 0-4 4v3.5M8.5 9v1M14 9v1M8 13a4 4 0 0 0 3 1.5',
@@ -279,13 +351,17 @@ function xiStickerStudio(ctx,root,motion,readLook,layout){
     if(disposed||session)return;
     const dialog=el('dialog','sticker-dialog','',root);
     dialog.setAttribute('aria-label','表情包工坊');
-    let dead=false,playing=false,timer,loading=null,frame=0,clip=[],sheet=null,loaded='',snap=null;
+    let dead=false,playing=false,timer,frame=0,clip=[],ready=false,snap=null;
+    const sheets=new Map(),loading=new Set();
+    let animated=false,sequence=['thumb'],selected=0,job=null;
+    const reduce=window.matchMedia('(prefers-reduced-motion: reduce)');
     let previousAct='',scene=null,sky='',pet=null,petPaint=null,petName='',point=null,bounds=null,drag=null;
     let writing=false,revision=0,back='clear',preset='ok';
     const clamp=(n,a,b)=>Math.min(b,Math.max(a,n));
     const close=()=>{
       if(dead)return;
-      dead=true;clearTimeout(timer);cancelLoad();
+      dead=true;clearTimeout(timer);cancelLoad();sheets.clear();job=null;
+      narrow.removeEventListener('change',placePrefs);
       session=null;dialog.onclose=null;
       if(dialog.open)dialog.close();
       dialog.remove();
@@ -322,6 +398,10 @@ function xiStickerStudio(ctx,root,motion,readLook,layout){
     const title=el('div','','',head);
     el('h2','','表情包工坊',title);
     el('small','','独立预览，保留桌宠当前穿搭',title);
+    const modes=el('div','st-modes','',head);
+    modes.setAttribute('role','group');modes.setAttribute('aria-label','制作模式');
+    const stillMode=btn(modes,'st-static','静态',()=>setMode(false));
+    const gifMode=btn(modes,'st-motion','动图 GIF',()=>setMode(true));
     const exit=btn(head,'st-close','',close,'close');exit.setAttribute('aria-label','关闭表情包工坊');
     const body=el('div','st-body','',dialog);
     const stage=el('div','','',el('div','st-stage','',body));
@@ -333,7 +413,7 @@ function xiStickerStudio(ctx,root,motion,readLook,layout){
     const play=btn(tools,'st-play','',()=>{if(playing)stop();else{playing=true;player();tick()}});
     const seek=el('input','st-seek','',tools);seek.type='range';seek.min=1;seek.step=1;
     seek.setAttribute('aria-label','选择动作帧');
-    seek.oninput=()=>{stop();frame=Number(seek.value)-1;paint()};
+    seek.oninput=()=>{stop();frame=Number(seek.value)-1;if(animated)selectPart(clip[frame].part);paint()};
     const count=el('span','st-count','',tools);
     const shoot=btn(tools,'st-snap','拍下桌宠',capture,'camera');
     shoot.title='只拍当前桌宠的角色画面';
@@ -341,25 +421,65 @@ function xiStickerStudio(ctx,root,motion,readLook,layout){
     const fields=el('div','st-fields','',body);
     const presets=group('趣味模板');
     const templates=el('div','st-templates','',presets);
-    for(const [key,name] of xiStickerTemplates){
-      const b=btn(templates,'',name,()=>choose(key));b.dataset.template=key;
+    function modeLabels(){
+      dialog.toggleAttribute('data-animated',animated);
+      stillMode.setAttribute('aria-pressed',String(!animated));
+      gifMode.setAttribute('aria-pressed',String(animated));
+      templates.replaceChildren();
+      for(const [key,name] of animated?xiStickerAnimated:xiStickerTemplates){
+        const b=btn(templates,'',name,()=>choose(key));b.dataset.template=key;
+      }
     }
     const actors=group('角色搭配');
     const pair=()=>el('div','st-pair','',actors);
     const r1=pair(),r2=pair();
     const outfit=select(r1,'look','服装',xiLookBook,()=>{
-      if(action.value==='snapshot')action.value='look';
-      loadFrame();
+      if(sequence[selected]==='snapshot')sequence[selected]='look';
+      loadFrame(playing);
     });
     outfit.value=readLook();if(!outfit.value)outfit.value='classic';
     const action=select(r1,'act','动作',[
       ['look','服装专属'],['thumb','举手点赞'],['jump','跳跃欢呼'],['sad','委屈'],['angry','双手叉腰'],
       ['work','敲键盘'],['ask','疑惑'],['sleep','打盹'],
       ...Object.entries(xiDayActs).map(([key,[name]])=>[key,name]),['snapshot','桌宠定格']
-    ],()=>{if(action.value==='snapshot'){capture();return}preset='';loadFrame()});
+    ],()=>{if(action.value==='snapshot'){capture();return}sequence[selected]=action.value;preset='';loadFrame(animated)});
     const mood=select(r2,'mood','表情',[['plain','原画'],['star','闪亮'],['heart','爱心'],['tears','泪汪汪'],
       ['confetti','开心撒花'],['mad','气鼓鼓'],['sleepy','困呼呼']],()=>{preset='';edit()});
     const pal=select(r2,'pal','伙伴',[['','无'],...Object.entries(xiPartners).map(([k,v])=>[k,v.name])],edit);
+    const track=el('div','st-sequence','',actors);
+    const top=el('div','st-line','',track);
+    el('b','','动作顺序',top);
+    const total=el('small','','',top);
+    const parts=el('div','st-parts','',track);
+    const order=el('div','st-order','',track);
+    const append=el('select','st-append','',order);append.setAttribute('aria-label','添加动作');
+    el('option','','＋ 添加动作',append).value='';
+    const names={};
+    for(const opt of action.options){
+      names[opt.value]=opt.text;
+      if(opt.value!=='snapshot')el('option','',opt.text,append).value=opt.value;
+    }
+    append.onchange=()=>{
+      if(!append.value||sequence.length>=6)return;
+      sequence.push(append.value);append.value='';selected=sequence.length-1;
+      preset='';loadFrame(true);
+    };
+    const moveBack=btn(order,'st-back','前移',()=>reorder(-1));
+    const moveNext=btn(order,'st-next','后移',()=>reorder(1));
+    const remove=btn(order,'st-remove','移除',()=>reorder(0));
+    const prefs=el('div','st-anim-prefs','',stage);
+    const options=el('div','st-pair','',prefs);
+    const speed=select(options,'speed','速度',[['0.5','0.5×'],['1','1×'],['1.5','1.5×'],['2','2×']],()=>{
+      clip=xiStickerPlan(outfit.value,sequence,true,Number(speed.value));
+      clearTimeout(timer);trackInfo();edit();if(playing)tick();
+    });
+    speed.value='1';
+    const resolution=select(options,'size','尺寸',[['240','240 px'],['320','320 px'],['512','512 px']],()=>info());
+    resolution.value='320';
+    el('small','','GIF 循环播放 · 选小尺寸可减小文件',prefs);
+    const narrow=window.matchMedia('(max-width: 659px), (max-height: 560px)');
+    function placePrefs(){(narrow.matches?actors:stage).append(prefs)}
+    narrow.addEventListener('change',placePrefs);placePrefs();
     const bubble=group('气泡文字');
     const digits=el('small','','',bubble.firstElementChild);
     const caption=el('input','st-text','',bubble);
@@ -395,41 +515,101 @@ function xiStickerStudio(ctx,root,motion,readLook,layout){
     const acts=el('div','st-acts','',footer);
     const copy=btn(acts,'st-copy','复制图片',()=>output(true),'copy');
     const save=btn(acts,'st-save','导出 PNG',()=>output(false),'save');
+    const gif=btn(acts,'st-gif','导出 GIF',exportGif,'save');
+    gif.title='导出完整动作，PNG 和复制图片只保留当前帧';
     const note=(text,error=false)=>{
       status.textContent=text;status.toggleAttribute('data-error',error);
     };
-    const info=()=>note('512 × 512 px · '+(back==='clear'?'透明背景':'PNG 图片'));
+
+    function info(){
+      if(!ready||writing)return;
+      note(animated?'GIF · '+resolution.value+' px · 循环播放':'512 × 512 px · '+(back==='clear'?'透明背景':'PNG 图片'));
+    }
+    function trackInfo(){
+      total.textContent=sequence.length+' / 6 · '+(clip.reduce((n,it)=>n+it.delay,0)/100).toFixed(2)+' 秒';
+    }
+    function selectPart(i){
+      selected=i;action.value=sequence[i];
+      Array.from(parts.children).forEach((b,j)=>b.setAttribute('aria-pressed',String(j===i)));
+      moveBack.disabled=i===0;moveNext.disabled=i===sequence.length-1;
+      remove.disabled=sequence.length===1;append.disabled=sequence.length>=6;
+    }
+    function renderTrack(){
+      track.hidden=prefs.hidden=gif.hidden=!animated;
+      if(!animated)return;
+      trackInfo();parts.replaceChildren();
+      sequence.forEach((a,i)=>{
+        const b=btn(parts,'',(i+1)+' '+names[a],()=>{
+          stop();selectPart(i);frame=clip.findIndex(it=>it.part===i);paint();
+        });
+        b.title='选中后可替换或调整顺序';
+        b.dataset.part=i;
+      });
+      selectPart(selected);
+    }
+    function reorder(step){
+      if(step===0){
+        if(sequence.length<2)return;
+        sequence.splice(selected,1);selected=Math.min(selected,sequence.length-1);
+      }else{
+        const j=selected+step;
+        if(j<0||j>=sequence.length)return;
+        [sequence[j],sequence[selected]]=[sequence[selected],sequence[j]];
+        selected=j;
+      }
+      preset='';loadFrame(false);
+    }
+    function setMode(flag){
+      if(animated===flag||writing)return;
+      const resume=playing;
+      animated=flag;modeLabels();
+      if(!flag){
+        if(preset)selected=Math.max(0,sequence.indexOf(xiStickerTemplates.find(row=>row[0]===preset)[2]));
+        action.value=sequence[selected];
+      }else if(preset){
+        sequence=[...xiStickerAnimated.find(row=>row[0]===preset)[2]];selected=0;
+      }
+      loadFrame(flag||resume);
+    }
     function player(){
-      play.replaceChildren(xiStickerIcon(playing?'pause':'play'));
-      play.title=playing?'定格':'播放动作';play.setAttribute('aria-label',play.title);
-      play.setAttribute('aria-pressed',String(playing));
-      play.disabled=seek.disabled=!sheet||clip.length<2;
-      seek.max=clip.length;seek.value=frame+1;
+      const label=playing?'定格':'播放动作';
+      if(play.title!==label){
+        play.replaceChildren(xiStickerIcon(playing?'pause':'play'));
+        play.title=label;play.setAttribute('aria-label',label);
+        play.setAttribute('aria-pressed',String(playing));
+      }
+      play.disabled=seek.disabled=!ready||clip.length<2;
+      seek.max=clip.length||1;seek.value=frame+1;
       count.textContent=(frame+1)+' / '+clip.length;
+      if(animated)for(const b of parts.children)b.classList.toggle('st-playing',Number(b.dataset.part)===clip[frame]?.part);
     }
     function stop(){clearTimeout(timer);playing=false;player()}
-    function tick(){
-      if(dead||!playing)return;
+    function tick(start=performance.now()){
+      if(dead||!playing||!ready)return;
+      const deadline=start+clip[frame].delay*10;
       timer=setTimeout(()=>{
-        if(dead||!playing)return;
-        frame=(frame+1)%clip.length;paint();tick();
-      },clip[frame][1]);
+        if(dead||!playing||!ready)return;
+        frame=(frame+1)%clip.length;paint();
+        // Do not accumulate the canvas paint time into the playback speed.
+        tick(performance.now()-deadline>100?performance.now():deadline);
+      },Math.max(0,deadline-performance.now()));
     }
     function choose(id){
-      const [,,a,m,t,k]=xiStickerTemplates.find(v=>v[0]===id);
-      preset=id;action.value=a;mood.value=m;caption.value=t;ink.value=k;
-      point=null;pos.value='top';loadFrame();
+      const [,,a,m,t,k]=(animated?xiStickerAnimated:xiStickerTemplates).find(v=>v[0]===id);
+      sequence=animated?[...a]:[a];selected=0;
+      preset=id;action.value=sequence[0];mood.value=m;caption.value=t;ink.value=k;
+      point=null;pos.value='top';loadFrame(animated);
     }
     function edit(){
       for(const b of templates.children)b.setAttribute('aria-pressed',String(b.dataset.template===preset));
       for(const b of backgrounds.children)b.setAttribute('aria-pressed',String(b.dataset.bg===back));
       backgrounds.children[1].style.setProperty('--swatch',color.value);
       digits.textContent=xiStickerLetters(caption.value).length+' / 24';
-      if(sheet){info();paint()}
+      if(ready){info();paint()}
     }
     function cancelLoad(){
-      if(loading)loading.onload=loading.onerror=null;
-      loading=null;
+      for(const image of loading)image.onload=image.onerror=null;
+      loading.clear();
     }
     function capture(){
       const image=motion.surface?.();
@@ -438,50 +618,63 @@ function xiStickerStudio(ctx,root,motion,readLook,layout){
       }
       snap=document.createElement('canvas');snap.width=snap.height=512;
       snap.getContext('2d').drawImage(image,0,0,512,512);
-      action.value='snapshot';preset='';mood.value='plain';
-      outfit.value=readLook()||'classic';
+      action.value='snapshot';preset='';
+      if(animated&&sequence.length>1){
+        sequence[selected]='snapshot';
+      }else{
+        mood.value='plain';outfit.value=readLook()||'classic';
+        selected=0;sequence=['snapshot'];
+      }
       loadFrame();
     }
-    function loadFrame(){
-      stop();cancelLoad();revision++;frame=0;
-      const look=outfit.value,a=action.value;previousAct=a;
-      const day=xiDaySheet(look,a);
-      const key=day||(a==='snapshot'?'snapshot':a==='angry'?'sticker-angry':look);
-      if(day){
-        const offset=xiDayRows[a]-(key.startsWith('rest-')?12:0);
-        clip=xiDayActs[a][3].map((ms,i)=>[offset+i,ms]);
-      }else clip=({
-        look:xiNewLooks[look].times.map((ms,i)=>[i,ms]),
-        thumb:[[9,1000],[8,580]],jump:[[8,780],[9,450]],
-        sad:[[10,1550],[7,520]],angry:[[xiLookBook.findIndex(([id])=>id===look),1000]],
-        work:xiCostumeFrames.working,ask:xiCostumeFrames.waiting,sleep:xiCostumeFrames.sleep,snapshot:[[0,0]]
-      })[a];
-      if(a==='snapshot'){sheet=snap;loaded=key}
-      if(preset==='rest'&&a==='desk')frame=2;
-      if(sheet&&loaded===key){edit();return}
-      sheet=null;loaded='';bounds=null;
-      save.disabled=copy.disabled=true;player();edit();
+    function controlsDisabled(flag){
+      gif.disabled=copy.disabled=save.disabled=flag;
+    }
+    function loadFrame(preview=false){
+      stop();cancelLoad();revision++;ready=false;bounds=null;drag=null;
+      action.value=sequence[selected];previousAct=action.value;
+      clip=xiStickerPlan(outfit.value,animated?sequence:[action.value],animated,Number(speed.value));
+      frame=animated?clip.findIndex(it=>it.part===selected):preset==='rest'&&action.value==='desk'?2:0;
+      renderTrack();controlsDisabled(true);player();edit();
+      const keys=new Set(clip.map(it=>it.key));
+      for(const k of sheets.keys())if(!keys.has(k))sheets.delete(k);
+      if(keys.has('snapshot'))sheets.set('snapshot',snap);
+      const need=[...keys].filter(k=>!sheets.has(k));
+      function finish(){
+        ready=true;playing=preview&&!reduce.matches&&clip.length>1;
+        controlsDisabled(writing);info();paint();if(playing)tick();
+      }
+      if(!need.length){finish();return}
       c.clearRect(0,0,512,512);note('正在准备画面…');
-      const image=loading=document.createElement('img');
-      image.decoding='async';
-      image.onerror=()=>{
-        if(dead||loading!==image)return;
-        cancelLoad();note('画面加载失败，请重新选择动作。',true);
-      };
-      image.onload=()=>{
-        if(dead||loading!==image)return;
-        if(!image.naturalWidth||4*image.naturalHeight!==xiSheetRows(key)*image.naturalWidth){image.onerror();return}
-        cancelLoad();sheet=image;loaded=key;edit();
-      };
-      try{
-        const src=xiLookAsset(ctx,key);
-        if(src)xiLoadLook(image,src);else image.onerror();
-      }catch{image.onerror?.()}
+      for(const key of need){
+        const image=document.createElement('img');loading.add(image);image.decoding='async';
+        image.onerror=()=>{
+          if(dead||!loading.has(image))return;
+          cancelLoad();note('画面加载失败，请重新选择动作。',true);
+        };
+        image.onload=()=>{
+          if(dead||!loading.has(image))return;
+          if(!image.naturalWidth||4*image.naturalHeight!==xiSheetRows(key)*image.naturalWidth){image.onerror();return}
+          image.onload=image.onerror=null;loading.delete(image);sheets.set(key,image);
+          if([...keys].every(k=>sheets.has(k)))finish();
+        };
+        try{
+          const src=xiLookAsset(ctx,key);
+          if(src)xiLoadLook(image,src);else{image.onerror();return}
+        }catch{image.onerror?.();return}
+      }
     }
 
     function paint(){
-      if(dead||!sheet)return;
+      if(dead||!ready)return;
       revision++;player();
+      bounds=draw(c,clip[frame]);
+      art.toggleAttribute('data-bubble',!!bounds);
+      canvas.setAttribute('aria-label','表情包预览 · '+names[clip[frame].a]+(caption.value?' · '+caption.value:''));
+      controlsDisabled(writing);
+    }
+    function draw(c,it){
+      const {a,key:loaded,cell,step,t}=it,sheet=sheets.get(loaded);
       c.clearRect(0,0,512,512);
       if(back==='solid'){c.fillStyle=color.value;c.fillRect(0,0,512,512)}
       else if(back!=='clear'){
@@ -490,15 +683,17 @@ function xiStickerStudio(ctx,root,motion,readLook,layout){
       }
       const word=caption.value.trim();
       const bottom=pos.value==='bottom'||pos.value==='free'&&point?.y>256;
-      const size=word?(xiStickerLetters(word).length>12?368:386):(pal.value?454:474);
-      const a=action.value,buddy=pal.value;
-      const jumping=a==='jump'&&frame===0;
+      const hops=animated&&sequence.includes('jump');
+      const size=hops?(word?344:414):word?(xiStickerLetters(word).length>12?368:386):(pal.value?454:474);
+      const buddy=pal.value;
+      const jumping=a==='jump'&&(animated||step===0);
+      const lift=animated?xiStickerTravel(a,t):jumping&&!bottom?9:0;
       const x=Math.round((512-size)/2)+(buddy?21:0);
-      const y=(word?(bottom?12:500-size):(512-size)/2)-(jumping&&!bottom?9:0);
-      const cell=clip[frame][0];
+      const base=word?(bottom?(hops?52:12):500-size):(512-size)/2;
+      const y=base-Math.min(Math.round(lift),animated?(word&&!bottom?Math.max(0,base-99):base-3):base);
       c.save();
       if(jumping){
-        c.fillStyle='#614a8b26';c.beginPath();c.ellipse(256,y+size+5,96,7,0,0,2*Math.PI);c.fill();
+        c.fillStyle='#614a8b26';c.beginPath();c.ellipse(256,base+size+2,96-lift*.6,7,0,0,2*Math.PI);c.fill();
       }
       c.imageSmoothingQuality='high';
       if(loaded==='snapshot')c.drawImage(sheet,x,y,size,size);
@@ -507,21 +702,21 @@ function xiStickerStudio(ctx,root,motion,readLook,layout){
         c.drawImage(sheet,cell%4*w+1,Math.floor(cell/4)*w+1,w-2,w-2,x,y,size,size);
       }
       c.restore();
-      xiStickerMood(c,mood.value,{x,y,size},frame,outfit.value,a);
+      if(animated)xiStickerAnimatedMood(c,mood.value,{x,y,size},it,outfit.value);
+      else xiStickerMood(c,mood.value,{x,y,size},step,outfit.value,a);
       if(buddy){
         if(buddy!==petName){
           petName=buddy;pet=document.createElement('canvas');petPaint=xiPalPainter(pet,buddy);
         }
         const mode=a==='sad'?'interrupted':a==='desk'||a==='sleep'||a==='dreamtime'?'sleep':
           a==='work'?'working':a==='angry'||a==='ask'?'waiting':'idle';
-        petPaint(mode,1+frame*.17,['jump','thumb'].includes(a)?'five':'',.43+frame*.09);
-        c.drawImage(pet,5,Math.min(381,y+size-119),154,128);
+        if(animated)xiStickerPartner(petPaint,a,t,it.sec,mode,cell);
+        else petPaint(mode,1+step*.17,['jump','thumb'].includes(a)?'five':'',.43+step*.09);
+        c.drawImage(pet,5,Math.min(381,base+size-119),154,128);
       }
-      bounds=xiStickerCaption(c,word,font.value,ink.value,bottom,point);
-      art.toggleAttribute('data-bubble',!!bounds);
-      canvas.setAttribute('aria-label','表情包预览 · '+action.selectedOptions[0].text+(word?' · '+word:''));
-      copy.disabled=save.disabled=writing;
+      return xiStickerCaption(c,word,font.value,ink.value,bottom,point);
     }
+
     function local(e){
       const b=canvas.getBoundingClientRect();
       return {x:512*(e.clientX-b.left)/b.width,y:512*(e.clientY-b.top)/b.height};
@@ -540,9 +735,60 @@ function xiStickerStudio(ctx,root,motion,readLook,layout){
       pos.value='free';edit();
     };
     canvas.onpointerup=canvas.onlostpointercapture=canvas.onpointercancel=e=>{if(e.pointerId===drag?.id)drag=null};
+    function download(data,ext){
+      const url=URL.createObjectURL(data);
+      const link=el('a','','',dialog);link.download='小白龙-'+Date.now()+'.'+ext;link.href=url;
+      try{link.click()}finally{link.remove();setTimeout(()=>URL.revokeObjectURL(url),30000)}
+    }
+    async function exportGif(){
+      if(job){job.cancelled=true;return}
+      if(dead||!ready||writing||!animated)return;
+      if(clip.every(it=>it.key===clip[0].key&&it.cell===clip[0].cell)&&!pal.value&&mood.value==='plain'){
+        note('当前只有一个静止画面，请加一个动作、表情或伙伴。',true);return;
+      }
+      stop();drag=null;writing=true;
+      const task=job={cancelled:false};
+      // Freeze the editor but keep Cancel, Escape and Close available.
+      body.inert=modes.inert=copy.disabled=save.disabled=true;
+      gif.dataset.busy='';gif.textContent='取消导出';
+      const size=Number(resolution.value);
+      const source=document.createElement('canvas');source.width=source.height=512;
+      const buffer=document.createElement('canvas');buffer.width=buffer.height=size;
+      const dc=source.getContext('2d',{willReadFrequently:true});
+      const scaled=buffer.getContext('2d',{willReadFrequently:true});scaled.imageSmoothingQuality='high';
+      function read(it){
+        draw(dc,it);
+        if(size===512)return dc.getImageData(0,0,512,512).data;
+        scaled.clearRect(0,0,size,size);scaled.drawImage(source,0,0,size,size);
+        return scaled.getImageData(0,0,size,size).data;
+      }
+      let last=-1;
+      try{
+        const result=await xiStickerGif(size,clip,read,(i,n)=>{
+          if(dead||job!==task||task.cancelled)return false;
+          const pct=Math.floor(100*i/n);
+          if(last!==pct){last=pct;note('正在生成 GIF · '+pct+'%')}
+          return true;
+        });
+        if(dead||job!==task)return;
+        if(task.cancelled||!result){note('已取消导出，保留本次编辑。');return}
+        download(result,'gif');
+        const bytes=result.size;
+        note('GIF 已生成 · '+(bytes<1048576?Math.ceil(bytes/1024)+' KB':(bytes/1048576).toFixed(2)+' MB'));
+      }catch{
+        if(!dead)note('生成失败，请减小尺寸或减少动作再试。',true);
+      }finally{
+        source.width=buffer.width=0;
+        if(!dead&&job===task){
+          job=null;body.inert=modes.inert=writing=false;
+          delete gif.dataset.busy;gif.replaceChildren(xiStickerIcon('save'),'导出 GIF');
+          controlsDisabled(!ready);
+        }
+      }
+    }
     async function output(toClipboard){
-      if(dead||!sheet||writing)return;
-      stop();writing=copy.disabled=save.disabled=true;
+      if(dead||!ready||writing)return;
+      stop();writing=true;controlsDisabled(true);
       const at=revision;
       const report=(message,error=false)=>{if(!dead&&revision===at)note(message,error)};
       try{
@@ -559,15 +805,12 @@ function xiStickerStudio(ctx,root,motion,readLook,layout){
           }
         }else{
           const data=await png;if(dead)return;
-          const url=URL.createObjectURL(data);
-          const link=el('a','','',dialog);link.download='小白龙-'+Date.now()+'.png';link.href=url;
-          try{link.click();report('已请求下载 PNG 图片。')}
-          finally{link.remove();setTimeout(()=>URL.revokeObjectURL(url),30000)}
+          download(data,'png');report('已请求下载 PNG 图片。');
         }
       }catch{report('无法生成图片，请换一个动作再试。',true)}
-      finally{writing=false;if(!dead)copy.disabled=save.disabled=!sheet}
+      finally{writing=false;if(!dead)controlsDisabled(!ready)}
     }
-    dialog.showModal();choose('ok');
+    modeLabels();dialog.showModal();choose('ok');
   }
   return {open,close(){session?.close()},dispose(){disposed=true;session?.close()}};
 }
