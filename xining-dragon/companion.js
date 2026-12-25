@@ -379,7 +379,7 @@ function xiCompanion(ctx,container,refresh){
   host.setAttribute('data-codex-plus-ext','xining-dragon');
   host.style.setProperty('pointer-events','none','important');host.hidden=true;
   const root=host.attachShadow({mode:'open'});
-  el('style','',xiCompanionCSS+xiDragonCss+xiControlsCss+xiAssistCss+xiPresetCss+xiRimCss+xiShortcutCss,root);
+  el('style','',xiCompanionCSS+xiDragonCss+xiControlsCss+xiAssistCss+xiPresetCss+xiRimCss+xiShortcutCss+xiStickerCss,root);
   const dock=el('div','dock','',root);
   const button=(name,label)=>{
     const b=el('button',name,'',dock);b.type='button';b.setAttribute('aria-label',label);return b;
@@ -555,7 +555,7 @@ function xiCompanion(ctx,container,refresh){
     const rect=anchor?.getBoundingClientRect?.();
     if(!rect||rect.width<=0||rect.height<=0||!anchor?.isConnected||w<192||h<155){
       if(!quota.hidden)hideQuota(false);
-      shortcuts.hide();showing=false;host.hidden=true;motion.show(false);rim.suspend(true);return;
+      controls.ui.closeStudio?.();shortcuts.hide();showing=false;host.hidden=true;motion.show(false);rim.suspend(true);return;
     }
     const left=options.side==='left',margin=12;
     const gap=left?rect.left:w-rect.right;
@@ -714,7 +714,7 @@ function xiCompanion(ctx,container,refresh){
     composing=false;shortcuts.hide();
     anchor=node;
     if(!quota.hidden)hideQuota(false);
-    if(!node){clearTimeout(settling);settling=0;showing=false;host.hidden=true;motion.show(false);rim.suspend(true);drag=null;dock.classList.remove('dragging');return}
+    if(!node){controls.ui.closeStudio?.();clearTimeout(settling);settling=0;showing=false;host.hidden=true;motion.show(false);rim.suspend(true);drag=null;dock.classList.remove('dragging');return}
     watchEditor(node,true);
     rim.update(assist.prefs,new Date());
     resize?.observe(node);

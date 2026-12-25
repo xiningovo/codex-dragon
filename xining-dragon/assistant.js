@@ -302,6 +302,14 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal){
  }
  const atelier=el('section','atelier','',pages.look);
  const outfit=option('outfit','服装 · '+xiLookBook.length+' 套',xiLookBook,atelier);
+ const studio=xiStickerStudio(ctx,dock.getRootNode(),motion,()=>currentCostume,layout);
+ controls.ui.openStudio=studio.open;controls.ui.closeStudio=studio.close;
+ const launch=action(atelier,'sticker-launch','',()=>studio.open());
+ launch.setAttribute('aria-haspopup','dialog');
+ el('span','sticker-logo','',launch).append(xiStickerIcon('sticker'));
+ el('b','','表情包工坊',launch);
+ el('span','','5 套模板',launch);
+ launch.append(xiStickerIcon('right'));
  const tools=el('div','wardrobe-tools','',atelier);
  let onlyFav=false,showShelf=false;
  function action(parent,cls,label,fn){
@@ -870,6 +878,6 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal){
        say(transition);
      }
    },
-   dispose(){disposed=true;controls.ui.leaveLook=controls.ui.onLook=controls.ui.leaveActions=controls.ui.onActions=null;rimPanel.dispose();motion.onStory?.(null);motion.onFrame?.(null);for(const fn of stops)fn()}
+   dispose(){disposed=true;studio.dispose();controls.ui.openStudio=controls.ui.closeStudio=null;controls.ui.leaveLook=controls.ui.onLook=controls.ui.leaveActions=controls.ui.onActions=null;rimPanel.dispose();motion.onStory?.(null);motion.onFrame?.(null);for(const fn of stops)fn()}
  };
 }

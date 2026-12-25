@@ -98,9 +98,9 @@ const xiShortcutCss=xiPeekCss+xiEditorCss+`
 function xiShortcuts(ctx,dock,face,bubble,controls,environment){
   const names={status:'账号状态',history:'预热历史',recent:'最近一轮',styles:'穿搭预设',
     today:'今日用量',tasks:'任务动态',partner:'伙伴互动',log:'更新日志',
-    shuffle:'随机换装',season:'切换风景',yesterday:'昨日简报',bubble:'账号气泡'};
+    shuffle:'随机换装',season:'切换风景',yesterday:'昨日简报',bubble:'账号气泡',sticker:'表情包工坊'};
   const short={status:'账号',history:'历史',recent:'本轮',styles:'穿搭',today:'今日',tasks:'任务',partner:'伙伴',log:'日志',
-    shuffle:'换装',season:'风景',yesterday:'昨日',bubble:'气泡'};
+    shuffle:'换装',season:'风景',yesterday:'昨日',bubble:'气泡',sticker:'表情'};
   const restart=dock.querySelector('.restart-quick'),preheat=dock.querySelector('.preheat-quick');
   const anchor=preheat||restart;
   const keys=Object.keys(names),storeKey='shortcuts-v1',limit=4;
@@ -430,6 +430,7 @@ function xiShortcuts(ctx,dock,face,bubble,controls,environment){
       peeks.stop();editor.report(environment.daily(Date.now()).report,trigger,()=>focusItem(key));return;
     }
     hide();
+    if(key==='sticker'){controls.ui.openStudio(restore);return}
     if(key==='shuffle'||key==='season'){restore();controls.ui[key]();return}
     if(key==='bubble'){restore();environment.toggleBubble();return}
     if(key==='today'){restore();environment.openToday()}

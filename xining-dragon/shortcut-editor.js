@@ -73,7 +73,7 @@ function xiShortcutEditor(ctx,dock,names,short,missing,button){
     log:'M5 3h11l3 3v15H5zM9 10h6m-6 4h6m-6 4h3',
     shuffle:'M3 6h3c5 0 7 12 12 12h3m-3-3 3 3-3 3M3 18h3q2 0 4-3m4-6q2-3 4-3h3m-3-3 3 3-3 3',
     season:'M3 4h18v16H3zM3 17l6-6 4 4 3-3 5 5M17 8h.1',yesterday:'M4 5h16v16H4zM8 3v4m8-4v4M4 10h16m-9 3-3 3 3 3m-3-3h8',
-    bubble:'M4 4h16v13H9l-5 4zM8 10h8'
+    sticker:xiStickerPaths.sticker,bubble:'M4 4h16v13H9l-5 4zM8 10h8'
   };
   const segment=typeof Intl.Segmenter==='function'?new Intl.Segmenter('zh',{granularity:'grapheme'}):null;
   const length=s=>segment?[...segment.segment(s)].length:Array.from(s).length;

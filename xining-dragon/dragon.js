@@ -270,6 +270,10 @@ const xiDragonCss=`
 @keyframes dragon-light{50%{box-shadow:0 0 0 4px #c2a8ff65,0 0 8px #9963ee}}
 @media(prefers-reduced-motion:reduce){.dock[data-pose] .heading:before{animation:none}}
 `;
+// Both consumers use the host's local, deferred image transport. Only the
+// desktop player takes the preloaded image and owns the live animation cache.
+function xiLookAsset(ctx,key){return ctx.asset('assets/'+key+'.webp')}
+function xiLoadLook(image,url){image.src=url}
 function xiDragon(ctx,dock,face,photo,button,onSurface,pal){
   const state=xiDragonState();
   const preview=button('size preview','预览小白龙动作');
@@ -487,7 +491,7 @@ function xiDragon(ctx,dock,face,photo,button,onSurface,pal){
     };
     image.onload=()=>finish(validSheet(image,key));
     image.onerror=()=>finish(false);
-    if(image!==prepared)image.src=url;
+    if(image!==prepared)xiLoadLook(image,url);
     // The local test harness resolves images synchronously. Real browsers
     // reach this branch only for an already decoded cache entry.
     if(image.complete&&validSheet(image,key))finish(true);
@@ -504,7 +508,7 @@ function xiDragon(ctx,dock,face,photo,button,onSurface,pal){
   }
   function sheetFor(key){
     if(illustrations.has(key))return illustrations.get(key);
-    const url=ctx.asset('assets/'+key+'.webp');
+    const url=xiLookAsset(ctx,key);
     if(!url){illustrations.set(key,null);return null}
     // Keep the current costume and the most recent acts. Release old decoded
     // atlases after a wardrobe tour, even when the settings panel stays open.
