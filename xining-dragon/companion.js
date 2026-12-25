@@ -504,6 +504,8 @@ function xiCompanion(ctx,container,refresh){
     },
     today:()=>{try{return !!ctx.get?.('xiningUsageDetailsV1')?.openToday}catch{return false}},
     openToday:()=>daily.onclick(),
+    collapsed:()=>options.collapsed,
+    toggleBubble:()=>change({collapsed:!options.collapsed}),
     busy:()=>disposed||!showing||!!drag||composing||draggingFile||waitingForUser||blocked()||assist.visible(),
     obstacles:()=>[anchor?.closest('[data-codex-composer-root]')?.getBoundingClientRect(),anchor?.getBoundingClientRect(),dashboard()]
   });
@@ -721,6 +723,7 @@ function xiCompanion(ctx,container,refresh){
     if(!quota.hidden){hideQuota();return}
     if(controls.panel()){controls.close();return}
     if(assist.visible()){assist.dismiss();return}
+    if(e.pointerType==='touch'&&shortcuts.tap())return;
     if(e.detail&&assist.prefs.interact)motion.react?.('poke');
     change({collapsed:!options.collapsed});
   };

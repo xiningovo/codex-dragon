@@ -329,7 +329,15 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal){
  const favTab=action(tools,'fav-looks','收藏',()=>wardrobe('fav'));
  const styleTab=action(tools,'style-open','穿搭预设',()=>wardrobe(showShelf?'all':'styles'));
  controls.ui.openStyles=()=>{wardrobe('styles');return styleTab};
- const shuffle=action(tools,'shuffle','随机换装',()=>wear(randomLook()));
+ controls.ui.shuffle=()=>wear(randomLook());
+ const shuffle=action(tools,'shuffle','随机换装',controls.ui.shuffle);
+ controls.ui.season=()=>{
+   const seasons=['spring','summer','autumn','winter'];
+   const live=xiRimTheme(prefs).season;
+   if(prefs.landscape)prefs.rimSeason=seasons[(seasons.indexOf(live)+1)%seasons.length];
+   prefs.landscape=true;
+   changed();
+ };
  const looks=el('div','look-grid','',atelier);
  looks.setAttribute('role','group');looks.setAttribute('aria-label','服装预览');
  const cards=xiLookBook.map(([key,name,sheet,cols,rows,index])=>{

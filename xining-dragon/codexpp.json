@@ -1,7 +1,7 @@
 {
   "id": "xining-dragon",
   "name": "小白龙 · 桌宠",
-  "version": "1.52.1",
+  "version": "1.53.0",
   "description": "可换装的页内小白龙。随任务切换表情，空闲时表演小剧场，查看两档额度与今日 Token 明细。",
   "engines": {
     "codexpp": ">=2.9.12 <3"
@@ -18,6 +18,7 @@
     "controls.js",
     "assistant.js",
     "peeks.js",
+    "shortcut-editor.js",
     "shortcuts.js",
     "companion.js",
     "main.js"
