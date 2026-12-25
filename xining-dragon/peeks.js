@@ -64,7 +64,7 @@ function xiShortcutPeeks(bar,grid,controls,env,prefs,missing,forbidden,hide){
   let current=null,over=null,delay=0,tick=0,scheduled=0,lastDraw='',dead=false;
   let history=null,readAt=0,revision=-1,pending=null;
   const supports=['status','history','recent','today','styles','tasks'];
-  const active=()=>!dead&&!bar.hidden&&!grid.hidden;
+  const active=()=>!dead&&!bar.hidden&&!grid.hidden&&bar.parentElement.hasAttribute('data-rail-open');
   const failed=item=>!['completed','active','cooldown','exhausted','unknown','pending'].includes(item.state);
   const low=r=>r.left!=null&&r.left<=20;
   const justDone=(now,current=false)=>{

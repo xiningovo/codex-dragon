@@ -1,5 +1,5 @@
 const xiShortcutCss=xiPeekCss+xiEditorCss+`
-.shortcuts{position:absolute;z-index:5;pointer-events:auto;-webkit-app-region:no-drag;
+.shortcuts{position:absolute;z-index:5;visibility:hidden;opacity:0;pointer-events:none;-webkit-app-region:no-drag;
  background:linear-gradient(140deg,#fff,#f6f3ff);border:1px solid #cabdef;border-radius:14px;padding:5px;
  color:#46346e;box-shadow:0 4px 16px #25175326,inset 0 1px white}
 .shortcut-grid{display:grid;grid-template-columns:repeat(var(--columns),var(--cell,62px));gap:var(--gap,5px)}
@@ -18,7 +18,8 @@ const xiShortcutCss=xiPeekCss+xiEditorCss+`
 .shortcuts .shortcut-reason{width:142px;height:auto;min-height:48px;padding:5px;white-space:normal;font-weight:500}
 /* Follow the outer edge, button height and rhythm of the two host actions. */
 .dock>:is(.bubble,.restart-quick,.preheat-quick,.size:not(.preview):not(.task-count)){translate:var(--rail-offset,0px) 0}
-.dock:has(>.shortcuts:not([hidden]))>:is(.restart-quick,.preheat-quick,.size:not(.preview):not(.task-count)){opacity:1;pointer-events:auto}
+.dock[data-rail-open]>.size:not(.preview):not(.task-count){opacity:1;pointer-events:auto}
+.dock>.shortcuts[data-stack][data-groups]{pointer-events:none}
 .shortcuts[data-stack]{padding:0;border:0;background:none;box-shadow:none;border-radius:0}
 .shortcuts[data-stack]::before{content:"";position:absolute;inset:-5px 0 100%}
 .shortcuts[data-stack] .shortcut-grid{grid-template-columns:var(--rail,34px)}
@@ -175,7 +176,7 @@ function xiShortcuts(ctx,dock,face,bubble,controls,environment){
     const index=Array.from(grid.children).indexOf(focus);
     cancelPress();peeks.stop();clearTimeout(hideTimer);
     persist(next,true);draw();
-    expanded=true;populate(next);
+    expanded=true;populate(next);reflow();
     if(bar.hidden)return;
     if(index!==-1)(grid.children[index]||grid.firstElementChild||indicator).focus({preventScroll:true});
     else if(focus===more||!bar.contains(focus)&&coarse())indicator.focus({preventScroll:true});
@@ -257,13 +258,13 @@ function xiShortcuts(ctx,dock,face,bubble,controls,environment){
   following.setAttribute('aria-label','下一组');
   const reason=button(bar,'shortcut-reason','',back);
   let expanded=false,compact=false,hovered=false,restoring=false,hideTimer=0,lastKey='',holdHover=false;
-  let press=null,tapped=false;
+  let press=null,tapped=false,live=false;
   const coarse=()=>window.matchMedia?.('(pointer:coarse)')?.matches===true;
   const forbidden=()=>!enabled||document.hidden||environment.busy()||!!controls.panel()||
     !!dock.getRootNode().querySelector('dialog[open]')||!!document.querySelector('dialog[open],[aria-modal="true"]:not([hidden])');
   const peeks=xiShortcutPeeks(bar,grid,controls,environment,tips.prefs,missing,forbidden,hide);
   function canSwitch(){
-    return !bar.hidden&&reason.hidden&&groups.many()&&!press&&!editor.open()&&!forbidden();
+    return live&&reason.hidden&&groups.many()&&!press&&!editor.open()&&!forbidden();
   }
   function switchBy(by){if(canSwitch())groups.step(by)}
   let lastWheel=-Infinity;
@@ -301,7 +302,8 @@ function xiShortcuts(ctx,dock,face,bubble,controls,environment){
   },true);
   function focusItem(key){
     if(!key||!order().length){restore();return}
-    if(bar.hidden)show();else reflow();
+    if(!live)show();else reflow();
+    if(!live){restore();return}
     if(!more.hidden){expanded=true;reflow()}
     const target=grid.querySelector('[data-shortcut="'+key+'"]');
     if(!bar.hidden&&target&&!grid.hidden){target.focus({preventScroll:true});peeks.sync()}
@@ -385,12 +387,24 @@ function xiShortcuts(ctx,dock,face,bubble,controls,environment){
       if(e.pointerId===press?.id){cancelPress();peeks.sync()}
     };
   }
-  function hide(){
+  function hide(park=false){
     // A vertical button can sit over the portrait. Removing it on a route
     // change or Escape causes a synthetic pointerenter at the same coordinates.
-    if(!bar.hidden&&hovered)holdHover=true;
+    if(live&&hovered)holdHover=true;
+    const reset=expanded||!reason.hidden;
+    live=false;dock.removeAttribute('data-rail-open');
     cancelPress();editor.close(false);peeks.stop();tapped=false;touchStart=null;
-    clearTimeout(hideTimer);bar.hidden=true;hovered=false;expanded=false;reason.hidden=true;
+    clearTimeout(hideTimer);hovered=false;expanded=false;reason.hidden=true;
+    if(!park||coarse()){
+      bar.hidden=true;bar.setAttribute('data-muted','');
+    }else if(reset)reflow();
+  }
+  function typing(){
+    // A normal keystroke doesn't invalidate the rail's geometry. The resize
+    // observer will remeasure it if the composer grows.
+    if(!live)return;
+    bar.setAttribute('data-muted','');
+    hide(true);
   }
   function restore(){
     hide();restoring=true;face.focus({preventScroll:true});restoring=false;
@@ -422,10 +436,18 @@ function xiShortcuts(ctx,dock,face,bubble,controls,environment){
     else controls.shortcut(key,restore);
   }
   function show(){
-    if(restoring||!bar.hidden||forbidden())return;
-    const list=order();
-    if(!list.length&&!groups.many())return;
-    populate(list);
+    if(restoring||live||editor.open()||!enabled)return;
+    if(forbidden()){bar.hidden=true;return}
+    // Desktop hover is handled entirely by the same CSS rule as the host
+    // buttons. JS only maintains interaction state and starts preview timers.
+    if(bar.hidden){
+      const list=order();
+      if(!list.length&&!groups.many())return;
+      populate(list);reflow();
+      if(bar.hidden)return;
+    }
+    live=true;bar.removeAttribute('data-muted');dock.setAttribute('data-rail-open','');
+    peeks.sync();
   }
   // Prepare the controls without showing them or starting any preview reads.
   // Rebind only if the list or the hover preference has changed.
@@ -443,8 +465,13 @@ function xiShortcuts(ctx,dock,face,bubble,controls,environment){
     }
     prepared=id;
   }
-  if(enabled&&items)prepare(items);
+  let model='';
+  function signature(list){
+    return [list.join(','),groups.index(),tips.prefs.hover,environment.collapsed(),
+      environment.accounts(),environment.today()].join('|');
+  }
   function populate(list){
+    model=signature(list);
     bar.toggleAttribute('data-groups',groups.many());
     indicator.textContent=(groups.index()+1)+'/'+groups.count();
     indicator.title=groups.current().name+(list.length?'':' · 空白分组')+' · 点击选择，滚轮或左右键切换';
@@ -461,13 +488,21 @@ function xiShortcuts(ctx,dock,face,bubble,controls,environment){
       const why=missing(key);
       if(why){b.dataset.unavailable='';b.title=why;b.setAttribute('aria-label',names[key]+'，'+why+'，查看说明')}
     }
-    bar.hidden=false;reflow();
+    bar.hidden=false;
   }
-  // Only measure on reveal or a real layout change. The last host action can
-  // grow wider while busy, so align to its outside edge, never its text.
+  // Keep a fully laid out but non-interactive rail between visits. Compute
+  // collision checks when the companion moves, before the pointer arrives.
   function reflow(){
-    if(bar.hidden||editor.open())return;
-    if(forbidden()){hide();return}
+    if(editor.open())return;
+    if(forbidden()){
+      if(live)hide();else bar.hidden=true;
+      return;
+    }
+    if(!live&&bar.hidden&&coarse())return;
+    const list=order();
+    if(!list.length&&!groups.many()){bar.hidden=true;return}
+    if(bar.hidden||!live&&model!==signature(list))populate(list);
+    if(!live&&!holdHover&&!dock.matches(':hover,:focus-within'))bar.removeAttribute('data-muted');
     const rect=dock.getBoundingClientRect(),w=window.innerWidth,h=window.innerHeight;
     const blocks=environment.obstacles().filter(Boolean);
     for(const n of dock.getRootNode().querySelectorAll('.bubble,.size,.restart-quick,.preheat-quick,.look-pal')){
@@ -567,7 +602,7 @@ function xiShortcuts(ctx,dock,face,bubble,controls,environment){
         bar.removeAttribute('data-menu');
         more.hidden=all;grid.hidden=!all||!count;pager.hidden=!multi||!all;
         more.setAttribute('aria-expanded','false');
-        peeks.sync();return;
+        if(live)peeks.sync();return;
       }
     }
     stack(false);
@@ -581,15 +616,15 @@ function xiShortcuts(ctx,dock,face,bubble,controls,environment){
     bar.toggleAttribute('data-menu',expanded);
     more.hidden=!compact||expanded;grid.hidden=!more.hidden||!count;pager.hidden=!multi||!more.hidden;
     more.setAttribute('aria-expanded',String(expanded));
-    peeks.sync();
+    if(live)peeks.sync();
   }
   function leave(){
-    if(bar.hidden)return;
+    if(!live)return;
     clearTimeout(hideTimer);
     hideTimer=setTimeout(()=>{
       const active=dock.getRootNode().activeElement;
       if(!press&&!editor.open()&&!hovered&&!bar.contains(active)&&!(active===face&&tapped)&&
-          !(dock.contains(active)&&active.matches(':focus-visible')))hide();
+          !(dock.contains(active)&&active.matches(':focus-visible')))hide(true);
     },260);
   }
   // Match the same dock-wide hover and focus region as restart and preheat,
@@ -605,20 +640,24 @@ function xiShortcuts(ctx,dock,face,bubble,controls,environment){
   });
   dock.addEventListener('pointerleave',()=>{
     holdHover=false;hovered=false;leave();
+    if(!live&&!dock.matches(':focus-within'))bar.removeAttribute('data-muted');
   });
   dock.addEventListener('focusin',e=>{
     if(e.target.matches(':focus-visible'))show();
   });
-  dock.addEventListener('focusout',leave);
+  dock.addEventListener('focusout',e=>{
+    if(!live&&!hovered&&!dock.contains(e.relatedTarget))bar.removeAttribute('data-muted');
+    leave();
+  });
   dock.addEventListener('keydown',e=>{
-    if(e.key==='Escape'&&!e.isComposing&&!bar.hidden){
+    if(e.key==='Escape'&&!e.isComposing&&live){
       e.preventDefault();e.stopImmediatePropagation();back();
     }
   },true);
-  return {hide,reflow,
+  return {hide,reflow,typing,needsLayout:()=>enabled&&!live&&bar.hidden&&!coarse(),
     tap(){
-      if(!bar.hidden){hide();return false}
-      show();tapped=!bar.hidden;return tapped;
+      if(live){hide();return false}
+      show();tapped=live;return tapped;
     },
     room:()=>enabled&&anchor&&(groups.many()||items?.length!==0)?
       Math.max((preheat?112:82)+(coarse()?15:0),groups.many()?(coarse()?158:112):0):0,

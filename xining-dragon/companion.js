@@ -512,19 +512,28 @@ function xiCompanion(ctx,container,refresh){
   function writing(e){
     if(e.type==='compositionstart')composing=true;
     if(e.type==='compositionend')composing=false;
-    shortcuts.hide();rim.input();pal.quiet();
+    if(composing)shortcuts.hide();
+    else{
+      shortcuts.typing();
+      if(e.type==='compositionend'&&shortcuts.needsLayout())later();
+    }
+    rim.input();pal.quiet();
   }
   function watchEditor(node,watch){
     if(!node)return;
     const method=watch?'addEventListener':'removeEventListener';
     for(const type of ['input','compositionstart','compositionend'])node[method](type,writing,true);
   }
+  function endDrop(){
+    draggingFile=false;rim.drag(false);
+    if(shortcuts.needsLayout())later();
+  }
   function dragOver(e){
     clearTimeout(dropTimer);
     if(e.type==='dragstart'||e.type==='dragover'){
       shortcuts.hide();draggingFile=true;rim.drag(true);
-      dropTimer=setTimeout(()=>{draggingFile=false;rim.drag(false)},650);
-    }else {draggingFile=false;rim.drag(false)}
+      dropTimer=setTimeout(endDrop,650);
+    }else endDrop();
   }
   function scroll(e){
     if(!showing||document.hidden||!rim.enabled()&&!pal.active()||e.target===host||e.target===anchor)return;
@@ -838,7 +847,9 @@ function xiCompanion(ctx,container,refresh){
   const wake=()=>{if(document.hidden){shortcuts.hide();stopClock()}else{center.wake();render();later();startClock()}};
   document.addEventListener('visibilitychange',wake);
   return {host,follow,update,inherit,assist,track(id,data,waiting){
-    if(waiting||quotaThread!==id)shortcuts.hide();
+    const newThread=quotaThread!==id;
+    if(waiting||newThread)shortcuts.hide();
+    if(!waiting&&(newThread||waitingForUser)&&shortcuts.needsLayout())later();
     if(!quota.hidden&&quotaThread!==id){hideQuota(false);layout()}
     quotaThread=id;
     const previous=dock.getAttribute('data-pose');
