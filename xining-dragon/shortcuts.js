@@ -12,6 +12,17 @@ const xiShortcutCss=xiPeekCss+`
 .shortcuts button[data-unavailable]{color:#695f79;background:#f0eef5}
 .shortcuts button:is(:hover,:focus-visible),.shortcut-config button:enabled:hover{background:#7154b5;color:white}
 .shortcuts .shortcut-reason{width:142px;height:auto;min-height:48px;padding:5px;white-space:normal;font-weight:500}
+/* Follow the outer edge, button height and rhythm of the two host actions. */
+.dock>:is(.bubble,.restart-quick,.preheat-quick,.size:not(.preview):not(.task-count)){translate:var(--rail-offset,0px) 0}
+.dock:has(>.shortcuts:not([hidden]))>:is(.restart-quick,.preheat-quick,.size:not(.preview):not(.task-count)){opacity:1;pointer-events:auto}
+.shortcuts[data-stack]{padding:0;border:0;background:none;box-shadow:none;border-radius:0}
+.shortcuts[data-stack]::before{content:"";position:absolute;inset:-5px 0 100%}
+.shortcuts[data-stack] .shortcut-grid{grid-template-columns:34px;gap:5px}
+.shortcuts[data-stack] button{display:block;width:34px;height:25px;border-radius:9px;color:white;
+ background:#5d4b83;box-shadow:0 1px 5px #170e3844,inset 0 1px #ffffff30;
+ font:600 11.5px/1 "Microsoft YaHei UI",sans-serif;touch-action:manipulation}
+.shortcuts[data-stack] button[data-unavailable]{background:#746b82}
+.shortcuts[data-stack] button:is(:hover,:focus-visible){background:#7950be}
 .shortcut-config{margin:8px 0;padding:5px 9px;border:1px solid var(--line);border-radius:12px;background:white}
 .shortcut-config .pref-row{flex:1;min-width:0}
 .shortcut-config button{font-size:11.5px;padding:5px 8px}
@@ -35,6 +46,9 @@ const xiShortcutCss=xiPeekCss+`
 function xiShortcuts(ctx,dock,face,bubble,controls,environment){
   const names={status:'账号状态',history:'预热历史',recent:'最近一轮',styles:'穿搭预设',
     today:'今日用量',tasks:'任务动态',partner:'伙伴互动',log:'更新日志'};
+  const short={status:'账号',history:'历史',recent:'本轮',styles:'穿搭',today:'今日',tasks:'任务',partner:'伙伴',log:'日志'};
+  const restart=dock.querySelector('.restart-quick'),preheat=dock.querySelector('.preheat-quick');
+  const anchor=preheat||restart;
   const keys=Object.keys(names),storeKey='shortcuts-v1',limit=4;
   const missing=key=>{
     if((key==='status'||key==='history')&&!environment.accounts())return '当前未连接账号中心';
@@ -131,14 +145,18 @@ function xiShortcuts(ctx,dock,face,bubble,controls,environment){
   const bar=el('div','shortcuts','',dock);
   dock.insertBefore(bar,bubble);
   bar.hidden=true;bar.setAttribute('role','group');bar.setAttribute('aria-label','小白龙快捷栏');
-  const more=button(bar,'shortcut-more','更多 ›',()=>{expanded=true;reflow();grid.firstElementChild?.focus({preventScroll:true})});
+  const more=button(bar,'shortcut-more',anchor?'更多':'更多 ›',()=>{expanded=true;reflow();grid.firstElementChild?.focus({preventScroll:true})});
+  more.setAttribute('aria-label','更多快捷方式');
   const grid=el('div','shortcut-grid','',bar);
   const reason=button(bar,'shortcut-reason','',back);
-  let expanded=false,compact=false,hovered=false,restoring=false,hideTimer=0,lastKey='';
+  let expanded=false,compact=false,hovered=false,restoring=false,hideTimer=0,lastKey='',holdHover=false;
   const forbidden=()=>!enabled||document.hidden||environment.busy()||!!controls.panel()||
     !!dock.getRootNode().querySelector('dialog[open]')||!!document.querySelector('dialog[open],[aria-modal="true"]:not([hidden])');
   const peeks=xiShortcutPeeks(bar,grid,controls,environment,tips.prefs,missing,forbidden,hide);
   function hide(){
+    // A vertical button can sit over the portrait. Removing it on a route
+    // change or Escape causes a synthetic pointerenter at the same coordinates.
+    if(!bar.hidden&&hovered)holdHover=true;
     peeks.stop();
     clearTimeout(hideTimer);bar.hidden=true;hovered=false;expanded=false;reason.hidden=true;
   }
@@ -172,15 +190,17 @@ function xiShortcuts(ctx,dock,face,bubble,controls,environment){
     grid.replaceChildren();reason.hidden=true;
     for(const key of list){
       const b=button(grid,'',names[key],()=>open(key));
-      b.dataset.shortcut=key;
+      b.dataset.shortcut=key;b.dataset.label=names[key];
+      b.setAttribute('aria-label',names[key]);
+      if(anchor&&(!tips.prefs.hover||key==='log'||key==='partner'))b.title=names[key];
       peeks.bind(b,key);
       const why=missing(key);
       if(why){b.dataset.unavailable='';b.title=why;b.setAttribute('aria-label',names[key]+'，'+why+'，查看说明')}
     }
     bar.hidden=false;reflow();
   }
-  // All measurements are confined to a visible popover. Prefer the inward side,
-  // wrap to two rows, then expose a compact trigger on a very narrow screen.
+  // Only measure on reveal or a real layout change. The last host action can
+  // grow wider while busy, so align to its outside edge, never its text.
   function reflow(){
     if(bar.hidden)return;
     if(forbidden()){hide();return}
@@ -190,6 +210,21 @@ function xiShortcuts(ctx,dock,face,bubble,controls,environment){
       if(!n.hidden&&n.offsetWidth)blocks.push(n.getBoundingClientRect());
     }
     const left=dock.classList.contains('left'),count=grid.childElementCount;
+    function fits(x,y,width,height){
+      return x>=5&&x+width<=w-5&&y>=5&&y+height<=h-2&&
+        !blocks.some(r=>r.width&&r.height&&x<r.right+2&&x+width>r.left-2&&y<r.bottom+2&&y+height>r.top-2)&&
+        !nativeTarget(x,y,width,height);
+    }
+    function position(x,y){
+      bar.style.left=(x-rect.left)+'px';bar.style.top=(y-rect.top)+'px';
+    }
+    function stack(on){
+      bar.toggleAttribute('data-stack',on);
+      for(const b of grid.children){
+        const text=on?short[b.dataset.shortcut]:b.dataset.label;
+        if(b.textContent!==text)b.textContent=text;
+      }
+    }
     function place(width,height,fallback=false){
       const mid=rect.top+(rect.height-height)/2;
       const sides=[rect.right+6,rect.left-width-6];
@@ -206,9 +241,8 @@ function xiShortcuts(ctx,dock,face,bubble,controls,environment){
       for(let [x,y] of spots){
         if(x<5||x+width>w-5||height>h-10)continue;
         y=Math.max(5,Math.min(y,h-height-5));
-        if(blocks.some(r=>r.width&&r.height&&x<r.right+2&&x+width>r.left-2&&y<r.bottom+2&&y+height>r.top-2))continue;
-        if(nativeTarget(x,y,width,height))continue;
-        bar.style.left=(x-rect.left)+'px';bar.style.top=(y-rect.top)+'px';
+        if(!fits(x,y,width,height))continue;
+        position(x,y);
         return true;
       }
       return false;
@@ -227,12 +261,27 @@ function xiShortcuts(ctx,dock,face,bubble,controls,environment){
       grid.style.setProperty('--columns',cols);return true;
     };
     if(!reason.hidden){
+      stack(false);
       grid.hidden=more.hidden=true;
       if(!place(154,60,true))hide();
       return;
     }
+    const last=anchor?.getBoundingClientRect();
+    if(last?.height){
+      const x=left?last.left:last.right-34,y=last.bottom+5;
+      const all=fits(x,y,34,30*count-5);
+      if(all||!expanded&&fits(x,y,34,25)){
+        expanded=false;compact=!all;
+        stack(true);position(x,y);
+        bar.removeAttribute('data-menu');
+        more.hidden=all;grid.hidden=!all;
+        more.setAttribute('aria-expanded','false');
+        peeks.sync();return;
+      }
+    }
+    stack(false);
     const wide=w>320||count<3;
-    compact=!(wide&&(fit(count)||count>2&&fit(2)));
+    compact=(!!last?.height&&expanded)||!(wide&&(fit(count)||count>2&&fit(2)));
     if(compact&&expanded){
       const narrow=rect.width>=170&&w-rect.width<148;
       if(!(narrow&&fit(1,true))&&!fit(Math.min(count,2),true)&&!fit(1,true)){hide();return}
@@ -251,10 +300,16 @@ function xiShortcuts(ctx,dock,face,bubble,controls,environment){
       if(!hovered&&!bar.contains(active)&&!(active===face&&face.matches(':focus-visible')))hide();
     },260);
   }
-  for(const zone of [face,bar]){
+  dock.addEventListener('pointerleave',()=>{holdHover=false});
+  for(const zone of [face,bar,restart,preheat,dock.querySelector('.size:not(.preview):not(.task-count)')].filter(Boolean)){
     zone.addEventListener('pointerenter',e=>{
       if(e.pointerType==='touch'||e.buttons)return;
-      hovered=true;clearTimeout(hideTimer);show();
+      hovered=true;clearTimeout(hideTimer);
+      if(!holdHover)show();
+    });
+    zone.addEventListener('pointermove',e=>{
+      if(!holdHover||e.pointerType==='touch'||e.buttons||!(e.movementX||e.movementY))return;
+      holdHover=false;show();
     });
     zone.addEventListener('pointerleave',()=>{hovered=false;leave()});
     zone.addEventListener('focusout',leave);
@@ -265,5 +320,7 @@ function xiShortcuts(ctx,dock,face,bubble,controls,environment){
     },true);
   }
   face.addEventListener('focus',()=>{if(enabled&&face.matches(':focus-visible'))show()});
-  return {hide,reflow,dispose(){hide();peeks.dispose();controls.ui.onShortcuts=null}};
+  return {hide,reflow,
+    room:()=>enabled&&anchor&&items?.length!==0?(preheat?112:82):0,
+    dispose(){hide();peeks.dispose();controls.ui.onShortcuts=null}};
 }

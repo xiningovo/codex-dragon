@@ -552,6 +552,9 @@ function xiCompanion(ctx,container,refresh){
     const panel=controls.panel()||(!quota.hidden?'quota':assist.visible()?'alert':'');
     if(panel!=='alert')dock.querySelector('.assist-alert').hidden=true;
     let pet=clamp(options.size,56,Math.min(240,h-74,w-28));
+    const rail=panel?0:shortcuts.room();
+    // The small portrait needs a clear drag target beside the button column.
+    const inset=rail?Math.max(0,Math.round((120-pet)/2)):0;
     let bottom=h-5;
     // Keep the send button accessible even with a narrow chat or an open side panel.
     const reading=panel==='history'||panel==='update';
@@ -563,7 +566,7 @@ function xiCompanion(ctx,container,refresh){
     const maxPet=Math.min(240,w-28);
     const fitsBeside=w>=panelWidth+maxPet+2*margin+14;
     let panelBottom=bottom;
-    if(gap<(editing&&fitsBeside?panelWidth+maxPet+12:Math.max(pet,panelWidth))+margin+4 && rect.bottom>h-300){
+    if(gap<(editing&&fitsBeside?panelWidth+maxPet+12:Math.max(pet+inset,panelWidth))+margin+4 && rect.bottom>h-300){
       const top=anchor.closest('[data-codex-composer-root]')?.getBoundingClientRect?.().top;
       panelBottom=Math.max(106,Math.min(bottom,top>50?top-9:rect.top-144));
       if(!editing||gap<maxPet+margin+4)bottom=panelBottom;
@@ -583,7 +586,7 @@ function xiCompanion(ctx,container,refresh){
     }
     // Protect all calendar cells. On a narrow home surface, rest above the card.
     const card=dashboard(),sideSpace=card?(left?card.left:w-card.right):w;
-    if(!panel&&card&&sideSpace<Math.max(pet,panelWidth)+margin+4&&bottom>card.top){
+    if(!panel&&card&&sideSpace<Math.max(pet+inset,panelWidth)+margin+4&&bottom>card.top){
       bottom=Math.min(bottom,Math.max(60,card.top-8));
     }
     // On a short wide window there is more space beside the pet than above it.
@@ -594,23 +597,28 @@ function xiCompanion(ctx,container,refresh){
       reading?Math.min(424,Math.max(180,bottom-pet)):panel==='quota'?(hint.hidden?279:315):panel?215:45;
     if(panel)bottom=Math.min(h-5,Math.max(bottom,clearance+56));
     pet=Math.min(pet,Math.max(56,bottom-clearance));
-    const expanded=!panel&&!options.collapsed&&bottom>=pet+(overview?218:161);
-    const min=Math.min(bottom-pet,expanded?(overview?244:159):clearance),max=bottom-pet;
-    const reach=Math.max(pet,panelWidth);
+    // Reserve just one shortcut below the host buttons on very small pets.
+    // Keep this stable across pointer entry so the button can't move mid-click.
+    const footprint=Math.max(pet,Math.min(rail,bottom-clearance));
+    const expanded=!panel&&!options.collapsed&&bottom>=footprint+(overview?218:161);
+    const max=bottom-footprint,min=Math.min(max,expanded?(overview?244:159):clearance);
+    const reach=Math.max(pet+inset,panelWidth);
     const fits=!card||(left?rect.left+10+reach<card.left-4:rect.right-10-reach>card.right+4);
     const edge=assist.prefs.edge&&!panel&&rect.top>pet+(overview?248:175)&&fits;
     bounds={min,max,pet,w,margin,home:anchor.getAttribute?.('data-composer-placement')==='home',hadCard:!!card,placement:placement(rect,card)};
-    const y=edge?Math.round(rect.top-pet+3):Math.round(min+options.y*(max-min));
+    const y=edge?Math.round(rect.top-footprint+(footprint===pet?3:-4)):Math.round(min+options.y*(max-min));
     dock.style.setProperty('--pet',pet+'px');
     const panelEdge=beside?panelBottom:editing?Math.max(150,Math.min(reserve-10,panelBottom)):y-10;
     dock.classList.toggle('settings-beside',beside);
     dock.style.setProperty('--settings-lift',(y-panelEdge)+'px');
     dock.style.setProperty('--panel-room',Math.max(68,panelEdge-32)+'px');
-    dock.style.left=left?margin+'px':'auto';
-    dock.style.right=left?'auto':margin+'px';
+    dock.style.left=left?(margin+inset)+'px':'auto';
+    dock.style.right=left?'auto':(margin+inset)+'px';
     if(edge){
-      dock.style.left=clamp(left?rect.left+10:rect.right-pet-10,margin+(left?0:reach-pet),w-pet-margin-(left?reach-pet:0))+'px';dock.style.right='auto';
+      const x=clamp(left?rect.left+10:rect.right-pet-10,margin+(left?0:reach-pet),w-pet-margin-(left?reach-pet:0));
+      dock.style.left=(x+(left?inset:-inset))+'px';dock.style.right='auto';
     }
+    dock.style.setProperty('--rail-offset',(left?-inset:inset)+'px');
     dock.classList.toggle('perched',edge);
     motion.perch?.(edge);
     dock.style.top=y+'px';

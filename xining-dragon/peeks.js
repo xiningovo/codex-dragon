@@ -76,9 +76,9 @@ function xiShortcutPeeks(bar,grid,controls,env,prefs,missing,forbidden,hide){
   function mark(btn,tone,label){
     if((btn.dataset.signal||'')===tone)return;
     if(tone){
-      btn.dataset.signal=tone;btn.setAttribute('aria-label',btn.textContent+'，'+label);
+      btn.dataset.signal=tone;btn.setAttribute('aria-label',btn.dataset.label+'，'+label);
     }else{
-      delete btn.dataset.signal;btn.removeAttribute('aria-label');
+      delete btn.dataset.signal;btn.setAttribute('aria-label',btn.dataset.label);
     }
   }
   function signals(now,accounts){
@@ -125,7 +125,7 @@ function xiShortcutPeeks(bar,grid,controls,env,prefs,missing,forbidden,hide){
     lastDraw=signature;
     card.replaceChildren();card.dataset.peek=key;
     const header=el('div','peek-head','',card);
-    el('b','',current.textContent,header);
+    el('b','',current.dataset.label,header);
     const caption=el('small','','',header);
     if(why)note(why);
     else if(key==='status')status(data,caption);
@@ -217,6 +217,10 @@ function xiShortcutPeeks(bar,grid,controls,env,prefs,missing,forbidden,hide){
     const avoid=env.obstacles().filter(Boolean);
     const dock=bar.parentElement,bubble=dock.querySelector('.bubble').getBoundingClientRect();
     const face=dock.getBoundingClientRect();
+    const stack=bar.hasAttribute('data-stack');
+    if(stack)for(const n of dock.querySelectorAll('.size,.restart-quick,.preheat-quick')){
+      if(!n.hidden&&n.offsetWidth)avoid.push(n.getBoundingClientRect());
+    }
     const spots=[];
     for(const x of [x0,bubble.left-width-6,bubble.right+6,b.left,b.right-width]){
       spots.push([x,b.top-height-7],[x,b.bottom+7]);
@@ -226,6 +230,11 @@ function xiShortcutPeeks(bar,grid,controls,env,prefs,missing,forbidden,hide){
     // and away from the original restart / preheat controls.
     if(bubble.width)spots.push([Math.max(6,Math.min(w-width-6,bubble.left+(bubble.width-width)/2)),Math.min(b.top,face.top)-height-9]);
     spots.push([b.left-width-7,y0],[b.right+7,y0]);
+    if(stack){
+      const side=dock.classList.contains('left')?face.right+7:face.left-width-7;
+      spots.push([side,y0]);
+      for(const r of avoid)if(r.top<b.bottom)spots.push([side,r.top-height-7]);
+    }
     const overlaps=(r,x,y)=>r.width&&r.height&&x<r.right+2&&x+width>r.left-2&&y<r.bottom+2&&y+height>r.top-2;
     let best=null,score=Infinity;
     for(const [x,y] of spots){
@@ -235,7 +244,7 @@ function xiShortcutPeeks(bar,grid,controls,env,prefs,missing,forbidden,hide){
     }
     dock.classList.toggle('peek-replaces-bubble',!!best&&!!overlaps(bubble,...best));
     if(!best){card.hidden=true;current.removeAttribute('aria-describedby');lastDraw='';return}
-    card.style.left=(best[0]-b.left-1)+'px';card.style.top=(best[1]-b.top-1)+'px';
+    card.style.left=(best[0]-b.left-bar.clientLeft)+'px';card.style.top=(best[1]-b.top-bar.clientTop)+'px';
   }
   function cancel(){
     clearTimeout(delay);over=null;current?.removeAttribute('aria-describedby');current=null;
