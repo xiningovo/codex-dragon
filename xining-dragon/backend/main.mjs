@@ -488,7 +488,7 @@ function desktopOptions(d){
 }
 // The timer belongs to the host, so a minimized document need not keep ticking.
 // A foreground page takes precedence over every background page of the same host.
-function createDesktopWatch(dataDir,readTree,send=windowsNotice,clock=Date.now){
+function createDesktopWatch(dataDir,readTree,send=windowsNotice,clock=Date.now,inbox=null){
   const clients=new Map(),jobs=new Map(),receipts=new Map(),senders=new Map();
   let timer=null,running=false,paused=true,status='ready',lastScan=0;
   const registry=Symbol.for('xining.dragon.desktop');
@@ -544,6 +544,7 @@ function createDesktopWatch(dataDir,readTree,send=windowsNotice,clock=Date.now){
       pending.cancel=send(dataDir,desktopXml(kind,{ms,steps},c.options.sound),allowed,action=>{
         const target=clients.get(j.owner)||[...clients.values()].at(-1);
         if(target)target.action={id:j.id,action,at:clock()};
+        if(inbox)void inbox.request([j.id],{op:'read',start:raw.start});
       },result);
     }catch{result('failed')}
   }
@@ -567,6 +568,7 @@ function createDesktopWatch(dataDir,readTree,send=windowsNotice,clock=Date.now){
       j.candidate='';
       if(raw.end>now+3000||now-raw.end>120000){j.done=true;return}
       const type=raw.state==='complete'?'complete':raw.failed===true?'fail':'';
+      inbox?.note(j.id,raw,type==='fail'?'failed':type||'interrupted',{paused:j.waited,estimate:c.estimates.get(j.id)});
       if(type&&c.options.kinds.has(type)&&!desktopQuiet(c.options,now))inform(j,type,raw,now,raw.end);
       else j.done=true;
       return;
@@ -574,11 +576,18 @@ function createDesktopWatch(dataDir,readTree,send=windowsNotice,clock=Date.now){
     if(raw.state!=='working')return;
     if(c.wait.has(j.id)){
       if(!j.waitAt)j.waitAt=now;
+      inbox?.note(j.id,raw,'waiting',{paused:j.waited,estimate:c.estimates.get(j.id)});
       inform(j,'wait',raw,now,j.waitAt);
     }else{
       if(j.waitAt){j.waited+=now-j.waitAt;j.waitAt=0;j.resumed=now}
       const at=Math.max(j.resumed,raw.lastAt||raw.start,raw.events?.at(-1)?.at||0);
-      if(now-at>=c.options.delay)inform(j,'stall',raw,now,at);
+      const stalled=now-at>=c.options.delay;
+      const mark=[j.start,at,stalled,j.waited].join('/');
+      if(j.recorded!==mark){
+        inbox?.note(j.id,raw,stalled?'stall':'working',{paused:j.waited,estimate:c.estimates.get(j.id)});
+        j.recorded=mark;
+      }
+      if(stalled)inform(j,'stall',raw,now,at);
       else j.candidate='';
     }
   }
@@ -623,11 +632,12 @@ function createDesktopWatch(dataDir,readTree,send=windowsNotice,clock=Date.now){
     const c={at:now,front:d.front,ids,options,action:prior?.action,
       running:new Set(ids.filter(id=>Array.isArray(d.running)&&d.running.includes(id))),
       wait:new Set(ids.filter(id=>Array.isArray(d.wait)&&d.wait.includes(id))),
-      muted:[],pauses:new Map()};
+      muted:[],pauses:new Map(),estimates:new Map()};
     for(const m of Array.isArray(d.cues)?d.cues.slice(0,32):[]){
       if(!ids.includes(m?.id))continue;
       if(['wait','stall'].includes(m.kind)&&Number.isSafeInteger(m.until))c.muted.push({id:m.id,kind:m.kind,until:m.until});
       if(Number.isSafeInteger(m.paused)&&m.paused>=0)c.pauses.set(m.id,m.paused);
+      if(Number.isFinite(m.estimate)&&m.estimate>0)c.estimates.set(m.id,m.estimate);
     }
     clients.set(d.client,c);
     const before=paused;
@@ -654,9 +664,177 @@ function createDesktopWatch(dataDir,readTree,send=windowsNotice,clock=Date.now){
   return {sync,stop,scan};
 }
 
+// A single per-host ledger serves all windows. Persist only allowlisted
+// lifecycle data, with the same (thread, turn start) identity as the tree.
+function createTaskInbox(dataDir,readTree,clock=Date.now){
+  const file=dataDir&&join(dataDir,'task-inbox-v1.json');
+  const items=new Map(),deleted=new Set();
+  const valid=id=>typeof id==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id);
+  const states=['working','waiting','stall','complete','failed','interrupted','inactive'];
+  const attention=['waiting','stall','complete','failed'];
+  const kinds=['change','tool','delegate','command','search','report','compact','image'];
+  const stamp=v=>Number.isSafeInteger(v)&&v>0&&v<=clock()+3000;
+  const duration=v=>Number.isFinite(v)&&v>0&&v<=86400000*14?Math.round(v):0;
+  const key=r=>r.id+'/'+r.start;
+  const steps=s=>typeof s==='string'&&/^[cap]{0,100}$/.test(s)?s:'';
+  const events=values=>(Array.isArray(values)?values:[]).slice(-18)
+    .filter(e=>e&&kinds.includes(e.kind)&&stamp(e.at))
+    .map(e=>({kind:e.kind,at:e.at,count:Number.isSafeInteger(e.count)&&e.count>0?e.count:1}));
+  let loaded=false,dirty=false,revision=0,broken=false,write=null,cleared=0;
+  function floor(){
+    const d=new Date(clock());d.setHours(0,0,0,0);d.setDate(d.getDate()-6);return +d;
+  }
+  function change(){revision++;dirty=true}
+  function load(){
+    if(!loaded){
+      loaded=true;
+      if(file&&existsSync(file))try{
+        const pack=JSON.parse(readFileSync(file,'utf8'));
+        if(!Array.isArray(pack.rows))throw Error();
+        cleared=stamp(pack.cleared)?pack.cleared:0;
+        for(const v of pack.rows){
+          if(!v||!valid(v.id)||!stamp(v.start)||!stamp(v.at)||!states.includes(v.state))continue;
+          const end=stamp(v.end)&&v.end>=v.start?v.end:0;
+          if(!!end!==['complete','failed','interrupted'].includes(v.state))continue;
+          items.set(key(v),{id:v.id,start:v.start,at:v.at,state:v.state,end,
+            read:v.read===true,pin:v.pin===true,estimate:duration(v.estimate),paused:duration(v.paused),
+            wait:stamp(v.wait)?v.wait:0,approx:v.approx===true,steps:steps(v.steps),events:events(v.events)});
+        }
+      }catch{broken=true}
+    }
+    const cutoff=floor();
+    for(const [k,r] of items)if(r.at<cutoff){items.delete(k);change()}
+  }
+  // Coalesce updates arriving during an atomic file replacement.
+  function flush(){
+    if(!file||broken||!dirty)return write;
+    if(!write)write=(async()=>{
+      const tmp=file+'.'+randomUUID()+'.tmp';
+      try{
+        while(dirty){
+          dirty=false;
+          const payload=JSON.stringify({cleared,rows:[...items.values()]});
+          await writeFile(tmp,payload,{encoding:'utf8',flag:'wx'});
+          await rename(tmp,file);
+        }
+      }catch{broken=true;await unlink(tmp).catch(()=>{})}
+      finally{write=null}
+    })();
+    return write;
+  }
+  function note(id,raw,state,info={}){
+    if(!valid(id)||!stamp(raw?.start)||!states.includes(state))return;
+    load();
+    const now=clock(),start=raw.start,k=id+'/'+start;
+    const done=['complete','failed','interrupted'].includes(state);
+    const end=done&&stamp(raw.end)?raw.end:0;
+    if((done&&end<start)||deleted.has(k)||(end||start)<=cleared||(end&&end<floor()))return;
+    let row=items.get(k);
+    if(row?.end&&(!done||row.state!==state&&!(row.state==='interrupted'&&state==='failed')))return;
+    const was=row?.state;
+    if(!row){
+      for(const other of items.values()){
+        if(other.id===id&&!other.end&&other.start<start&&other.state!=='inactive'){
+          other.state='inactive';other.read=true;
+        }
+      }
+      row={id,start,estimate:0,pin:false,paused:0,wait:0,events:[],steps:'',approx:false};
+      items.set(k,row);
+    }
+    const before=JSON.stringify(row);
+    if(row.wait&&state!=='waiting'){
+      row.paused+=Math.max(0,(end||now)-row.wait);row.wait=0;
+    }
+    row.paused=Math.max(row.paused,duration(info.paused));
+    if(state==='waiting'&&!row.wait)row.wait=now;
+    if(!row.estimate)row.estimate=duration(info.estimate);
+    if(!was||was!==state){
+      row.at=end||now;
+      row.read=!attention.includes(state);
+    }
+    row.state=state;row.end=end;
+    if(end)row.at=end;
+    if(!was||info.approx!==true)row.approx=info.approx===true;
+    if(raw.steps)row.steps=steps(raw.steps);
+    if(raw.events?.length)row.events=events(raw.events);
+    if(JSON.stringify(row)!==before){change();void flush()}
+  }
+  // Reuse a precise log start. A fast turn may finish between two tree paints.
+  async function observe(id,d){
+    if(!valid(id)||!states.includes(d.state)||d.state==='inactive'||!stamp(d.since))return;
+    const done=['complete','failed','interrupted'].includes(d.state);
+    let raw=null;
+    if(d.lookup===true){
+      try{raw=(await readTree({monitor:[id],timeline:true}))?.[0]}catch{}
+    }
+    const prior=[...items.values()].reverse().find(r=>r.id===id&&!r.end);
+    const ended=stamp(d.end)?d.end:clock();
+    if((raw?.end&&(!done||raw.end<d.since-1500))||raw?.start>ended+1500)raw=null;
+    if(done&&stamp(d.start)&&raw?.start&&raw.start!==d.start&&raw.start>ended)raw=null;
+    const exact=stamp(raw?.start)?raw.start:stamp(d.start)?d.start:prior?.start;
+    if(prior?.approx&&exact&&prior.start!==exact&&!items.has(id+'/'+exact)&&
+       (prior.start===d.since||prior.start>=exact&&prior.start<=ended)){
+      items.delete(key(prior));prior.start=exact;prior.approx=false;items.set(key(prior),prior);change();
+    }
+    const start=exact||d.since;
+    const state=raw?.failed===true&&done?'failed':d.state;
+    note(id,{start,end:done?raw?.end||ended:0,steps:raw?.steps||d.steps,events:raw?.events||d.events},state,
+      {estimate:d.estimate,paused:d.paused,approx:!exact||!raw?.start&&!d.start&&prior?.approx});
+  }
+  // When the host was closed, recover only turns already in the inbox.
+  // A newer turn must never be substituted for a previous one.
+  let resumed=false;
+  async function resume(){
+    if(resumed)return;
+    resumed=true;
+    const pending=[...items.values()].filter(r=>!r.end&&r.state!=='inactive');
+    for(let i=0;i<pending.length;i+=4){
+      const batch=pending.slice(i,i+4),at=batch.map(r=>r.at);
+      let logs;
+      try{logs=await readTree({monitor:batch.map(r=>r.id),timeline:true})}catch{continue}
+      batch.forEach((r,n)=>{
+        const raw=logs?.[n];
+        if(!raw?.start||r.end||r.at!==at[n]||items.get(key(r))!==r)return;
+        if(raw.start>r.start||raw.state==='inactive'){
+          r.state='inactive';r.read=true;change();
+        }else if(raw.start===r.start&&raw.end){
+          note(r.id,raw,raw.failed?'failed':raw.state);
+        }
+      });
+    }
+  }
+  async function request(ids,d){
+    load();
+    const k=ids[0]+'/'+d.start,r=items.get(k);
+    switch(d.op){
+      case 'note':await observe(ids[0],d);break;
+      case 'list':break;
+      case 'resume':await resume();break;
+      case 'pin':if(r){r.pin=d.value===true;change()}break;
+      case 'read':if(r&&!r.read){r.read=true;change()}break;
+      case 'all':for(const x of items.values())if(!x.read){x.read=true;change()}break;
+      case 'delete':if(r){items.delete(k);deleted.add(k);change()}break;
+      case 'clear':
+        items.clear();deleted.clear();cleared=clock();broken=false;change();break;
+      default:throw Error('收件箱操作无效');
+    }
+    await flush();
+    // The closed panel only needs the counter. Avoid copying a week of
+    // timelines through the renderer bridge on every activity update.
+    if(d.countOnly===true){
+      let unread=0;
+      for(const row of items.values())if(!row.read)unread++;
+      return {revision,broken,unread};
+    }
+    return {revision,broken,rows:[...items.values()]};
+  }
+  return {note,request};
+}
+
 export default function localUsage({dataDir} = {}) {
   const readSummary = createReader(), readBar = createReader(), readTree = createReader();
-  const desktopWatch=createDesktopWatch(dataDir,readTree);
+  const inbox=createTaskInbox(dataDir,readTree);
+  const desktopWatch=createDesktopWatch(dataDir,readTree,windowsNotice,Date.now,inbox);
   const pluginUpdate=createUpdater(dataDir);
   const launchCheck=createLaunchCheck(dataDir,pluginUpdate);
   let summary = null, preheatJob = null, warmupJob = null, warmPlanRead = null;
@@ -811,8 +989,9 @@ export default function localUsage({dataDir} = {}) {
   }
   return {
     pluginUpdate,speak,diagnosticExport,stabilityEvent,stabilityHistory,
-    async background({ids,timeline=false,desktop=null}={}){
+    async background({ids,timeline=false,desktop=null,inbox:mail=null}={}){
       if(!Array.isArray(ids)||ids.length>32||ids.some(id=>typeof id!=='string'||!/^[-\w]{1,100}$/.test(id)))throw Error('任务编号不正确');
+      if(mail)return inbox.request(ids,mail);
       if(desktop)return desktopWatch.sync(ids,desktop);
       if(timeline===true){
         if(ids.length>4)throw Error('单次最多读取四项任务');

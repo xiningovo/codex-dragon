@@ -220,6 +220,7 @@ function xiTaskTree(ctx,ui,head,tasks,current,labelFor,progress){
   }
   function display(now){
     const reading=xiTaskReading(sessions.get(key),record,failed,now);
+    if(!failed)ui.inboxReading?.(key,reading);
     if(!viewing){
       progress.render(key,reading,labelFor);
       return;
@@ -296,7 +297,7 @@ function xiTaskTree(ctx,ui,head,tasks,current,labelFor,progress){
     if(disposed)return;
     const now=Date.now(),id=current();
     const mounted=!document.hidden&&box.isConnected;
-    const panel=mounted&&!page.hidden&&!page.closest('[hidden]');
+    const panel=mounted&&!page.hidden&&!page.closest('[hidden]')&&!page.hasAttribute('data-inbox');
     if(panel!==viewing){
       viewing=panel;lastSecond=-1;
       if(panel)progress.hide();
@@ -342,7 +343,9 @@ function xiTaskTree(ctx,ui,head,tasks,current,labelFor,progress){
     },
     reading(id,raw,now){
       const r=xiTaskRecord(raw);
-      return r?xiTaskReading(sessions.get(id),r,false,now):null;
+      const reading=r?xiTaskReading(sessions.get(id),r,false,now):null;
+      ui.inboxReading?.(id,reading);
+      return reading;
     },
     dispose(){disposed=true;generation++;sessions.clear();progress.dispose();ui.onTaskTree=null}};
 }

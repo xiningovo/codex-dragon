@@ -272,7 +272,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
  const monitor=xiTaskMonitor(ctx,prefs,tasks,()=>visibleId,id=>labelFor(id),tree,(id,t,failed)=>{
    if(tasks.get(id)!==t)return;
    if(failed){
-     t.failed=true;dirty=true;tree.transition(id,'interrupted',t.at,false,true);
+     t.failed=true;dirty=true;tree.transition(id,'interrupted',t.at,false,true);inbox.transition(id,t);
    }else if(t.notify&&id!==visibleId){
      enqueue('tasks','其他对话有新进展',labelFor(id)+' · 已停止',id,null,'interrupted');
    }
@@ -289,6 +289,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
  },desktopStatus);
  function openTree(id){
    if(active)dismiss();
+   controls.ui.inboxLeave?.();
    tree.selectTask(id);
    controls.shortcut('tasks');
  }
@@ -296,7 +297,9 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
  const list=el('div','tasks','',events),tip=el('small','','',events);
  const badge=el('button','size task-count','',dock);
  badge.type='button';badge.hidden=true;badge.title='查看其他对话的任务';
+ const inbox=xiTaskInbox(ctx,controls,prefs,badge,tasks,()=>visibleId,id=>labelFor(id),go,tree,()=>{dirty=true});
  badge.onclick=()=>{
+   if(inbox.unread()){if(active)dismiss();inbox.open();return}
    if(controls.panel()!=='size'){controls.close();controls.settings('tasks')}
    else show('tasks',true);
    events.scrollTop=0;
@@ -737,7 +740,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
    const now=Date.now();
    if(now>=nextTime||nextTime-now>60000){nextTime=now-now%60000+60000;applyTime()}
    if(dirty)draw();
-   tree.update();
+   inbox.tick(now);tree.update();
    if(!front()||desktop.waking()){start=now;return}
    if(lastTick&&now-lastTick>60000)start=now;
    lastTick=now;reconcile(now);monitor.tick(now);
@@ -828,6 +831,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
    badge.hidden=!count||!prefs.tasks;
    badge.textContent=(waiting?'! ':'')+count;
    flag('tasks',prefs.tasks?count:0,waiting?waiting+' 个任务待确认':count+' 个后台任务');
+   inbox.paintBadge();
    events.classList.toggle('empty',!rows.length);
    head.textContent='任务动态'+(count?' · 后台 '+count+(waiting?' · 待确认 '+waiting:''):'');
    tip.textContent=rows.length?'仅列出本次打开后观察到的对话':'暂无任务动态';
@@ -837,7 +841,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
    if(!id||!/^[\w-]{1,100}$/.test(id)||!names[state])return;
    const old=tasks.get(id);
    if(old?.state===state){
-     if(failed&&!old.failed){old.failed=true;dirty=true;tree.transition(id,state,old.at,false,true)}
+     if(failed&&!old.failed){old.failed=true;dirty=true;tree.transition(id,state,old.at,false,true);inbox.transition(id,old)}
      return;
    }
    const at=Date.now(),finished=state==='complete'&&(old?.state==='working'||old?.state==='waiting');
@@ -846,6 +850,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
    const observed=old?.state==='working'||old?.state==='waiting';
    const since=observed?old.since:at;
    dirty=true;tasks.delete(id);tasks.set(id,{state,at,finished,failed,observed,notify,since,ended});
+   inbox.transition(id,tasks.get(id),old);
    if(tasks.size>32)tasks.delete(tasks.keys().next().value);
    if(desktop.background())desktop.request();
    for(let i=queue.length-1;i>=0;i--)if(queue[i].id===id)queue.splice(i,1);
@@ -936,6 +941,6 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
        if(!desktop.waking()&&!desktop.covered(id,phase?.failed?'fail':transition,phase?.at))say(transition);
      }
    },
-   dispose(){disposed=true;desktop.dispose();monitor.dispose();controls.ui.monitorDetail=null;tree.dispose();studio.dispose();controls.ui.openStudio=controls.ui.closeStudio=null;controls.ui.leaveLook=controls.ui.onLook=controls.ui.leaveActions=controls.ui.onActions=null;rimPanel.dispose();motion.onStory?.(null);motion.onFrame?.(null);for(const fn of stops)fn()}
+   dispose(){disposed=true;inbox.dispose();desktop.dispose();monitor.dispose();controls.ui.monitorDetail=null;tree.dispose();studio.dispose();controls.ui.openStudio=controls.ui.closeStudio=null;controls.ui.leaveLook=controls.ui.onLook=controls.ui.leaveActions=controls.ui.onActions=null;rimPanel.dispose();motion.onStory?.(null);motion.onFrame?.(null);for(const fn of stops)fn()}
  };
 }

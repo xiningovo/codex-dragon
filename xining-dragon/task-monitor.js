@@ -215,8 +215,9 @@ function xiTaskMonitor(ctx,prefs,tasks,current,labelFor,tree,terminal){
     },
     cue(id){
       const issue=pool.get(id)?.issue;
-      if(!issue)return {};
-      return {kind:issue.kind,until:issue.sent?Number.MAX_SAFE_INTEGER:issue.due};
+      const estimate=pool.get(id)?.budget||0;
+      if(!issue)return {estimate};
+      return {estimate,kind:issue.kind,until:issue.sent?Number.MAX_SAFE_INTEGER:issue.due};
     },
     detail(id,now){
       const s=pool.get(id);
