@@ -1765,6 +1765,7 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=
     if(e.key==='Escape'&&(!pane.hidden||!notice.hidden)){
       e.stopPropagation();e.preventDefault();
       if(!history.hidden)leaveHistory(true);
+      else if(ui.cancelStyleReplace?.())return;
       else if(ui.pages.tasks.hasAttribute('data-board'))ui.boardLeave?.(true);
       else if(ui.pages.tasks.hasAttribute('data-inbox'))ui.inboxLeave?.(true);
       else {

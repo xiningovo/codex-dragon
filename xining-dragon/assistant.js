@@ -641,6 +641,8 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
  const shelf=xiStyleShelf({parent:atelier,action,load,save,cards,scenes,readCurrent:currentStyle,apply:useStyle,undo:setStyle});
  stops.push(()=>shelf.show(false));
  controls.ui.previewStyles=parent=>shelf.thumbnails(parent,loadIcons);
+ controls.ui.cancelStyleReplace=shelf.cancelReplace;
+ stops.push(()=>{controls.ui.cancelStyleReplace=null});
  controls.ui.leaveLook=()=>{if(showShelf)shelf.show(false)};
  option('updates','更新互动动画',null,pages.actions);
  const previews=el('div','try-actions','',pages.actions);
