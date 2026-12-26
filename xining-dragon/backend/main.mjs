@@ -209,7 +209,9 @@ function createReader() {
     });
     return proc;
   }
-  return async function read({id = '', home = false, monitor=null, timeline=false,query='',cursor=0,favorites,at,turnId} = {},directory=false) {
+  return async function read({id = '', home = false, monitor=null, timeline=false,query='',cursor=0,favorites,at,turnId} = {},mode='') {
+      const directory=mode==='directory',handoff=mode==='handoff';
+      if(handoff&&!id)throw Error('请先打开要交接的对话');
       if(directory&&(!id||typeof query!=='string'||query.length>256||
         !Number.isSafeInteger(cursor)||cursor<0||at!==undefined&&(!Number.isSafeInteger(at)||at<=0)||
         turnId!==undefined&&(typeof turnId!=='string'||!/^[-a-zA-Z0-9_]{1,100}$/.test(turnId))||
@@ -222,7 +224,7 @@ function createReader() {
       return new Promise((resolve,reject) => {
         const timer = setTimeout(() => {end(proc); proc.kill();}, 16000);
         queue.push({resolve,reject,timer});
-        const input=directory?{id,directory,query,cursor,favorites,at,turnId}:{id,home:!!home&&!id,monitor,timeline:timeline===true};
+        const input=handoff?{id,handoff}:directory?{id,directory,query,cursor,favorites,at,turnId}:{id,home:!!home&&!id,monitor,timeline:timeline===true};
         proc.stdin.write(JSON.stringify(input)+'\n');
       });
   };
@@ -961,7 +963,7 @@ function createTaskInbox(dataDir,readTree,clock=Date.now){
 
 export default function localUsage({dataDir} = {}) {
   const readSummary = createReader(), readBar = createReader(), readTree = createReader();
-  // Keep directory searches off the real-time monitor's worker queue.
+  // On-demand directory searches and handoffs stay off the monitor's queue.
   const readDirectory=createReader();
   const inbox=createTaskInbox(dataDir,readTree);
   const desktopWatch=createDesktopWatch(dataDir,readTree,windowsNotice,Date.now,inbox);
@@ -1213,7 +1215,8 @@ export default function localUsage({dataDir} = {}) {
       return true;
     },
     async snapshot(args = {}) {
-      if(args.directory===true)return readDirectory(args,true);
+      if(args.handoff===true)return readDirectory({id:args.id},'handoff');
+      if(args.directory===true)return readDirectory(args,'directory');
       if(args.timeline===true&&args.id)return readTree({id:args.id,timeline:true});
       if (!args.home || args.id) return readBar(args);
       // A full history scan and the selected chat never share a busy pipe.

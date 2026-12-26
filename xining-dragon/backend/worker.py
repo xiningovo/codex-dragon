@@ -303,8 +303,8 @@ def task_tree(db,target):
         if sum(1 for row in rows if row[1]=='working')>=33 or len(rows)>4096:break
     return _tree_summary(rows,f.suffix=='.zst' or time.time()-st.st_mtime>1800)
 
-# Only the opt-in conversation directory reads user_message events. Cache a
-# page source of short labels and match flags, never complete prompts or replies.
+# Only the opt-in directory and handoff read user_message events. Cache a
+# directory page source of short labels and match flags, never handoff data.
 from functools import lru_cache
 _dir_budget=64*1024*1024
 _dir_line=512*1024
@@ -356,19 +356,19 @@ def _dir_event(line,limit,query):
         if at>0:return at,kind,tid,title,matched,reply
     except (ValueError,KeyError,TypeError,AttributeError,OverflowError,OSError,RecursionError):return
 
-def _dir_events(parts,query):
+def _recent_events(parts,kinds,parse,cap):
     # Prefer newer segments. Don't allocate a giant line for inline images,
     # or read past a branch's byte / ordinal boundary.
     budget=_dir_budget
     limited=parts[0].continued
     events=deque()
     for part in reversed(parts):
-        if not budget or len(events)>=32768:
+        if not budget or len(events)>=cap:
             limited=True
             break
         packed=part.path.suffix=='.zst'
         stop=part.stop if part.stop is not None else None if packed else part.size
-        rows=deque(maxlen=32768-len(events))
+        rows=deque(maxlen=cap-len(events))
         with rows_from(part.path) as stream:
             pos=0;skip=False
             if not packed and stop>budget:
@@ -386,12 +386,11 @@ def _dir_events(parts,query):
                     continue
                 skip=not whole
                 head=line[:384]
-                if b'"event_msg"' not in head and b'"turn_context"' not in head:continue
-                if not any(key in head for key in _dir_kinds):continue
+                if not any(key in head for key in kinds):continue
                 if skip:
                     limited=True
                     continue
-                event=_dir_event(line,part.ordinal,query)
+                event=parse(line,part.ordinal)
                 if event:
                     if len(rows)==rows.maxlen:limited=True
                     rows.append(event)
@@ -401,7 +400,7 @@ def _dir_events(parts,query):
 
 @lru_cache(maxsize=1)
 def _dir_index(parts,query,stale):
-    events,limited=_dir_events(parts,query)
+    events,limited=_recent_events(parts,_dir_kinds,lambda line,limit:_dir_event(line,limit,query),32768)
     rows=[]
     task=None
     def finish():
@@ -467,11 +466,232 @@ def directory(db,target,arg):
                 rows=[r for r in rows if (r['turnId'] or str(r['start'])) in favorites]
     return dict(rows=rows[cursor:cursor+40],total=len(rows),more=cursor+40<len(rows),limited=limited)
 
+# Handoffs are built on demand. Return small, editable facts, never serialized
+# conversations, tool output, file contents or a model summary.
+_ho_kinds=_dir_kinds+tuple(b'"'+k.encode()+b'"' for k in (
+    'plan_updated','turn_plan_updated','plan_update','update_plan','functions.update_plan','patch_apply_end'))
+_ho_sensitive=re.compile(
+    r'(?i)(?:-----BEGIN [^-]*PRIVATE KEY|data:[^,\s]*;base64,|[a-z]{2,12}(?:\+srv)?://[^\s/]+@|'
+    r'(?:[?&](?:sig|key|code|auth|signature)=)|[a-z0-9._%+-]{1,80}@[a-z0-9.-]{1,80}\.[a-z]{2,}|'
+    r'(?:密码|口令|密钥|密令|访问令牌|验证码|私钥|授权码|凭据|助记词)|'
+    r'(?:^|[^a-z0-9])(?:bearer\s+|sk[-_]|gh[pousr]_|github_pat_|xox[baprs]-|AKIA|ASIA|AIza|eyJ|glpat-|npm_)[a-z0-9_./+=-]{6,}|'
+    r'[A-Za-z0-9_+=-]{40,}|'
+    r'(?:api[-_ ]?key|access[-_ ]?key|session[-_ ]?id|token|password|passwd|passphrase|'
+    r'secret|auth(?:orization)?|credential|cookie|private[-_ ]?key|签名|令牌)'
+    r"""["' ]{0,8}(?:[:：=]|是|为|\s)\s*\S|"""
+    r'<(?:/?(?:instructions|environment_context|response-annotations|developer_instructions|system|app-context|'
+    r'send_user_message_question_reply|permissions instructions))\b|[\x00-\x08\x0b\x0c\x0e-\x1f\u202a-\u202e\u2066-\u2069\ud800-\udfff])')
+_ho_private_file=re.compile(r'(?i)(?:^|[\\/])(?:\.env(?:[./\\]|$)|\.ssh|\.aws|\.gnupg|\.npmrc|\.netrc|'
+    r'id_(?:rsa|dsa|ed25519|ecdsa)|(?:auth|credentials?|secrets?|tokens?|passwords?|cookies?)(?:[./\\_-]|$))'
+    r'|\.(?:pem|key|p12|pfx|kdbx)$')
+_ho_short=re.compile(r'(?i)(?:请|好的?|可以|那就)?(?:开始|继续|执行|接着做|做这个|下一步|继续执行|继续做|开始吧|好的?|可以|go|start|continue|next)[。！!，,\s]*')
+_ho_semver=r'v?(\d{1,4}\.\d{1,4}\.\d{1,5})(?![a-z0-9.-])'
+_ho_current=re.compile(r'(?i)(?:当前(?:项目)?版本|current version)[ 为是:：\x60*]*'+_ho_semver)
+_ho_published=re.compile(r'(?i)(?:已(?:经)?(?:成功)?发布|发布成功|released)\s*'+_ho_semver+
+    r'|'+_ho_semver+r'[^。。，,\n]{0,40}?(?:已(?:经)?(?:成功)?(?:安装并)?发布|发布成功)')
+_ho_proposal=re.compile(r'建议.{0,24}?v(\d{1,4}\.\d{1,4}\.\d{1,5})\s*[「《“]([^」》”\n]{2,48})[」》”]')
+_ho_link=re.compile(r'\]\(((?:[A-Za-z]:[\\/]|/(?!/))[^()\r\n]{1,400})\)')
+_ho_intro='请接续以下工作。交接记录仅供参考，请先核对工作目录和实际进度。'
+
+def handoff(db,target):
+    if not target:raise ValueError()
+    result=dict(goal='',done=[],todo=[],cwd='',version='',files=[],limited=False,redacted=False)
+    with closing(sqlite3.connect(db.as_uri()+'?mode=ro',uri=True,timeout=1)) as c:
+        has_cwd=any(k[1]=='cwd' for k in c.execute('pragma table_info(threads)'))
+        sql='select rollout_path,cwd from threads where id=?' if has_cwd else 'select rollout_path,null from threads where id=?'
+        entry=c.execute(sql,(target,)).fetchone()
+    if not entry:raise FileNotFoundError()
+    file=log_file(entry[0])
+    from segments import header
+    st=file.stat()
+    owner=header(file,st.st_size,st.st_mtime_ns)[0]
+    if owner and owner!=target:raise ValueError()
+
+    def safe(value,n=480,path=False):
+        if not isinstance(value,str) or not value.strip():return ''
+        value=value.strip()
+        # Omit the entire field instead of carrying fragments of a credential.
+        if _ho_sensitive.search(value) or path and _ho_private_file.search(value):
+            result['redacted']=True
+            return ''
+        if path:
+            if re.search(r'[\r\n<>|?"*]|://|^\\\\|^//',value):return ''
+            if len(value)>n:
+                result['limited']=True
+                return ''
+            return value
+        text=' '.join(value.split())
+        if len(text)>n:
+            result['limited']=True
+            return text[:n-1]+'…'
+        return text
+
+    def paths(values):
+        names=[]
+        for v in values:
+            if len(names)>=12:
+                result['limited']=True
+                break
+            clean=safe(v,path=True)
+            if clean:names.append(clean)
+        return names
+
+    def facts(p):
+        # Only take version markers, local file links and a proposed feature
+        # title. Never forward a free-form assistant message.
+        text=p if isinstance(p,str) else ''
+        opening=re.sub(r'[*\x60]','',text[:320])
+        release=_ho_published.search(opening)
+        proposed=_ho_proposal.search(opening)
+        title=safe(proposed[2]) if proposed else ''
+        return (next((v for v in release.groups() if v),'') if release else '',
+                title+'（v'+proposed[1]+'）' if title else '',paths(_ho_link.findall(text[:8192])))
+
+    def sheet(raw):
+        # Extract the exported fields once. Never import pins or project scope
+        # from the prompt, and keep copied plan statuses visibly provisional.
+        fields={};section=''
+        if len(raw)>16000:result['limited']=True
+        for line in raw[:16000].splitlines()[1:]:
+            line=line.strip()
+            if line.startswith('【') and line.endswith('】'):
+                section=line[1:-1]
+                continue
+            if not line:
+                section=''
+            elif section in ('当前目标','项目版本'):
+                fields.setdefault(section,[]).append(line)
+            elif section in ('已完成','待继续','相关文件') and line.startswith('- '):
+                fields.setdefault(section,[]).append(line[2:])
+            elif line=='这份交接单只包含部分记录，请核对遗漏。':result['limited']=True
+        steps=[]
+        for label,status in (('已完成','completed'),('待继续','pending')):
+            for value in fields.get(label,[]):
+                if len(steps)==24:
+                    result['limited']=True
+                    break
+                name=safe(value.removeprefix('待核对 · '),140)
+                if name:steps.append((status,'待核对 · '+name))
+        version=re.fullmatch(_ho_semver,' '.join(fields.get('项目版本',[])),re.I)
+        return (safe(' '.join(fields.get('当前目标',[])),850),version[1] if version else '',
+                steps,paths(fields.get('相关文件',[])))
+
+    def parse(line,limit):
+        try:
+            row=json.loads(line)
+            if limit is not None and row.get('ordinal',-1)>=limit:return
+            p=row['payload']
+            tid=p.get('turn_id') or p.get('turnId') or row.get('turn_id','')
+            if not isinstance(tid,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,100}',tid):tid=''
+            if row['type']=='turn_context':
+                return 'context',tid,safe(p.get('cwd'),path=True)
+            kind=p['type']
+            if row['type']=='event_msg':
+                if kind in _tree_phase:
+                    return _tree_phase[kind],tid,facts(p.get('last_agent_message')) if kind=='task_complete' else None
+                if kind=='user_message':
+                    raw=p.get('message')
+                    plain=_dir_text(raw)
+                    if not plain:return
+                    if plain.startswith(_ho_intro):
+                        return 'sheet',tid,sheet(raw[raw.index(_ho_intro):])
+                    text=safe(plain)
+                    if not text:return 'user',tid,('',[])
+                    marked=re.findall(r'(?m)^## [^:\n]{1,150}: ((?:[A-Za-z]:[\\/]|/(?!/))[^\r\n]+)$',
+                        raw[:4096]) if raw.startswith('# Files mentioned by the user:') else []
+                    refs=[v for v in marked if not re.search(r'(?i)codex-clipboard-|\.(?:png|webp|jpe?g|gif)$',v)]
+                    return 'user',tid,(text,paths(refs+_ho_link.findall(text)))
+                if kind=='agent_message' and p.get('phase') in ('final_answer',None):
+                    return 'answer',tid,facts(p.get('message'))
+                if kind=='item_completed':
+                    item=p['item']
+                    if item['type']=='FileChange' and item.get('status') in ('completed','success'):
+                        return 'files',tid,paths(c.get('path') for c in item['changes'] if isinstance(c,dict))
+                    if item['type'] not in ('PlanUpdate','TurnPlanUpdate'):return
+                    steps=item.get('plan')
+                elif kind=='patch_apply_end' and p.get('success') is True and isinstance(p.get('changes'),dict):
+                    return 'files',tid,paths(p['changes'])
+                elif kind in ('plan_updated','turn_plan_updated','plan_update'):
+                    steps=p.get('plan')
+                else:return
+            elif row['type']=='response_item' and kind=='function_call' and p.get('name') in ('update_plan','functions.update_plan'):
+                data=p.get('arguments')
+                steps=(json.loads(data) if isinstance(data,str) else data).get('plan')
+            else:return
+            if isinstance(steps,list):
+                if len(steps)>24:result['limited']=True
+                return 'plan',tid,[(s['status'],name) for s in steps[:24] if isinstance(s,dict)
+                    and s.get('status') in ('pending','in_progress','inProgress','completed') and (name:=safe(s.get('step'),140))]
+        except (ValueError,KeyError,TypeError,AttributeError,OverflowError,RecursionError):
+            return
+
+    events,limited=_recent_events(lineage(file,target),_ho_kinds,parse,1024)
+    result['limited']|=limited
+    result['cwd']=safe(entry[1],path=True)
+    goal=short=proposal=current=''
+    plan=[];files={};changes={};answer=None
+    released='';started=False
+    def add(names,changed=False):
+        for name in names:
+            key=name.replace('\\','/').casefold()
+            files.pop(key,None)
+            files[key]=name
+            if changed:changes[key]=name
+    for kind,tid,value in events:
+        if kind=='working' or tid and tid!=current and kind in ('context','user','sheet'):
+            current=tid
+            answer=None
+            started=True
+        if tid and current and current!=tid:continue
+        if kind=='context' and value:result['cwd']=value
+        if kind=='sheet':
+            goal,result['version'],plan,related=value
+            files.clear();changes.clear();add(related)
+            started=False
+            short=proposal=released=''
+        if kind=='user':
+            text,attached=value
+            if _ho_short.fullmatch(text):
+                short=text
+                if proposal and re.search(r'开始|执行|做这个|继续做|start',text,re.I):
+                    goal=proposal
+                    plan=[];files.clear();changes.clear();released=''
+            else:
+                if started or not goal:
+                    plan=[];files.clear();changes.clear();released=''
+                    goal=text;short=''
+                elif text:goal=safe(goal+'，'+text)
+                version=_ho_current.search(text)
+                if version:result['version']=version[1]
+            started=False
+            proposal=''
+            add(attached)
+        if kind=='plan':plan=value
+        if kind=='files':add(value,True)
+        if kind=='answer':answer=value
+        if kind=='complete':
+            if not any(value) and answer:value=answer
+            version,proposal,linked=value
+            if version:result['version']=released=version
+            add(linked)
+        if kind in ('complete','interrupted','failed'):
+            current='';started=True;answer=None
+    result['goal']=goal or short
+    result['done']=[name for state,name in plan if state=='completed']
+    result['todo']=[name for state,name in plan if state!='completed']
+    if not plan:
+        if released:result['done'].append('发布 v'+released)
+        if changes:result['done'].append('已记录 '+str(len(changes))+' 个文件的改动')
+    if len(files)>12:result['limited']=True
+    result['files']=list(files.values())[-12:]
+    return result
+
 def request(arg):
     target = arg.get('id','')
     if not isinstance(target,str) or not re.fullmatch(r'[A-Za-z0-9_-]{0,100}',target):
         raise ValueError()
     db = max(home.glob('state_*.sqlite'), key=lambda p:p.stat().st_mtime)
+    if arg.get('handoff') is True:return {'handoff':handoff(db,target)}
     if arg.get('directory') is True:return {'directory':directory(db,target,arg)}
     if arg.get('timeline') is True:
         ids=arg.get('monitor')
