@@ -106,7 +106,7 @@ function xiTaskMonitor(ctx,prefs,tasks,current,labelFor,tree,terminal){
     if(!reading.live||!running(t.state))return;
     if(s.start&&reading.start!==s.start){
       if(reading.start<s.start)return;
-      s.budget=0;s.overSent=false;s.resumed=0;s.issue=null;
+      s.budget=0;s.base=0;s.overSent=false;s.resumed=0;s.issue=null;
     }
     s.start=reading.start;s.at=now;s.elapsed=reading.elapsed;
     const last=raw.events.at(-1);
@@ -118,7 +118,10 @@ function xiTaskMonitor(ctx,prefs,tasks,current,labelFor,tree,terminal){
     if(reading.pending)return;
     // Freeze the first usable estimate in active time. A moving forecast
     // cannot postpone an overrun forever. The grace period is 30 seconds.
-    if(!s.budget&&reading.estimate>reading.elapsed)s.budget=reading.estimate;
+    if(!s.budget&&(reading.firstEstimate||reading.estimate>reading.elapsed)){
+      s.budget=reading.firstEstimate||reading.estimate;
+      s.base=reading.firstBase||reading.baseEstimate||s.budget;
+    }
     if(now-Math.max(s.last,s.resumed||0)>=delay()){set(s,'stall',now);return}
     if(recovered){set(s,'back',now);return}
     if(s.issue?.kind==='back'&&now-s.issue.at<6000)return;
@@ -228,10 +231,10 @@ function xiTaskMonitor(ctx,prefs,tasks,current,labelFor,tree,terminal){
       return s?{start:s.start,last:s.last}:null;
     },
     cue(id){
-      const issue=pool.get(id)?.issue;
-      const estimate=pool.get(id)?.budget||0;
-      if(!issue)return {estimate};
-      return {estimate,kind:issue.kind,until:issue.sent?Number.MAX_SAFE_INTEGER:issue.due};
+      const s=pool.get(id),issue=s?.issue;
+      const forecast={estimate:s?.budget||0,base:s?.base,turnStart:s?.start};
+      if(!issue)return forecast;
+      return {...forecast,kind:issue.kind,until:issue.sent?Number.MAX_SAFE_INTEGER:issue.due};
     },
     detail(id,now){
       const s=pool.get(id);

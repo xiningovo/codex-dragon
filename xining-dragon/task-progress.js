@@ -124,7 +124,8 @@ function xiTaskProgress(dock,controls,prefs,area,blocked){
       state==='waiting'?'估时暂停':leftText+' 结束';
     const compact=prefs.progressMode==='compact'&&live;
     const many=available.length>1&&!compact,pos=available.indexOf(shown)+1;
-    const sig=[shown,small,state,status,detail,pct,time,eta,hint,background,title,available.length,pos,compact,liveCount,important].join('|');
+    const forecast=[latest.range?'预计完成 '+latest.range.clock:'',latest.confidence?'可信度 '+latest.confidence:''].filter(Boolean).join('，');
+    const sig=[shown,small,state,status,detail,pct,time,eta,hint,forecast,background,title,available.length,pos,compact,liveCount,important].join('|');
     if(sig===signature)return;
     signature=sig;
     box.dataset.state=state;
@@ -146,7 +147,7 @@ function xiTaskProgress(dock,controls,prefs,area,blocked){
       number.textContent=liveCount+' 项';
     }
     elapsed.textContent=time;remaining.textContent=eta;
-    const desc=[background?task+' · '+title:task,status,detail,known?pct+'%':'',time,eta,hint].filter(Boolean).join('，');
+    const desc=[background?task+' · '+title:task,status,detail,known?pct+'%':'',time,eta,forecast,hint].filter(Boolean).join('，');
     const action=live?'打开多任务看板':'查看任务时间树';
     body.title=desc+'\n点击'+action;
     body.setAttribute('aria-label',action+'，'+(compact?liveCount+' 项，'+caption.textContent:desc));

@@ -143,6 +143,7 @@ function xiTaskInbox(ctx,controls,prefs,badge,tasks,current,labelFor,go,tree,cha
       try{
         const result=await ctx.backend.call('background',{ids,inbox},{timeout:10000});
         if(disposed)return;
+        if(['clear','delete','resume'].includes(op)||op==='note'&&r.state==='complete')ui.etaChanged?.();
         if(inbox.countOnly&&Number.isInteger(result?.unread)){
           totals=result.today||null;
           showMessage(result.broken?'暂时无法保存历史，请检查本机存储。':'');
@@ -287,14 +288,15 @@ function xiTaskInbox(ctx,controls,prefs,badge,tasks,current,labelFor,go,tree,cha
     const t=tasks.get(id);
     if(!prefs.monitor||!t||!r?.data||!r.live||!['working','waiting'].includes(t.state)||id!==current()&&!prefs.tasks)return;
     const old=observed.get(id),same=old?.start===r.start;
-    const estimate=(same&&old.estimate)||Math.round(r.estimate)||0;
+    const estimate=(same&&old.estimate)||Math.round(r.firstEstimate||r.estimate)||0;
+    const base=(same&&old.base)||Math.round(r.firstBase||r.baseEstimate)||estimate;
     const stalled=!r.pending&&ui.monitorDetail?.(id,Date.now())?.kind==='stall';
     const state=r.pending?'waiting':stalled?'stall':'working';
     const mark=[r.start,state,estimate,r.steps,r.actions].join('/');
     if(same&&mark===old.mark)return;
     if(observed.size>48)observed.delete(observed.keys().next().value);
-    observed.set(id,{start:r.start,mark,estimate});
-    void call('note',{id,state,since:t.since,start:r.start,estimate,lookup:false,
+    observed.set(id,{start:r.start,mark,estimate,base});
+    void call('note',{id,state,since:t.since,start:r.start,estimate,base,lookup:false,
       steps:r.steps,events:r.data.events?.map(e=>({at:e.at,kind:e.kind,count:e.count})),
       paused:state==='waiting'?0:tree.paused(id,Date.now())});
   }
@@ -304,7 +306,7 @@ function xiTaskInbox(ctx,controls,prefs,badge,tasks,current,labelFor,go,tree,cha
     if(!t.observed&&t.state!=='waiting')return;
     const old=observed.get(id);
     const state=t.failed?'failed':t.state;
-    void call('note',{id,state,since:t.since,start:old?.start,estimate:old?.estimate,
+    void call('note',{id,state,since:t.since,start:old?.start,estimate:old?.estimate,base:old?.base,
       lookup:true,end:t.ended||t.at,paused:state==='waiting'?0:tree.paused(id,Date.now())});
   }
   function wake(){if(!document.hidden)refresh()}

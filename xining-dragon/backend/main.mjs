@@ -564,11 +564,13 @@ function createDesktopWatch(dataDir,readTree,send=windowsNotice,clock=Date.now,i
       j.candidate='';j.start=raw.start;j.resumed=0;j.waited=c.pauses.get(j.id)||0;
       j.waitAt=0;j.retry=0;
     }
+    const forecast=c.estimates.get(j.id);
+    const meta={paused:j.waited,...(forecast?.start===raw.start?forecast:{})};
     if(raw.end){
       j.candidate='';
       if(raw.end>now+3000||now-raw.end>120000){j.done=true;return}
       const type=raw.state==='complete'?'complete':raw.failed===true?'fail':'';
-      inbox?.note(j.id,raw,type==='fail'?'failed':type||'interrupted',{paused:j.waited,estimate:c.estimates.get(j.id)});
+      inbox?.note(j.id,raw,type==='fail'?'failed':type||'interrupted',meta);
       if(type&&c.options.kinds.has(type)&&!desktopQuiet(c.options,now))inform(j,type,raw,now,raw.end);
       else j.done=true;
       return;
@@ -576,7 +578,7 @@ function createDesktopWatch(dataDir,readTree,send=windowsNotice,clock=Date.now,i
     if(raw.state!=='working')return;
     if(c.wait.has(j.id)){
       if(!j.waitAt)j.waitAt=now;
-      inbox?.note(j.id,raw,'waiting',{paused:j.waited,estimate:c.estimates.get(j.id)});
+      inbox?.note(j.id,raw,'waiting',meta);
       inform(j,'wait',raw,now,j.waitAt);
     }else{
       if(j.waitAt){j.waited+=now-j.waitAt;j.waitAt=0;j.resumed=now}
@@ -584,7 +586,7 @@ function createDesktopWatch(dataDir,readTree,send=windowsNotice,clock=Date.now,i
       const stalled=now-at>=c.options.delay;
       const mark=[j.start,at,stalled,j.waited].join('/');
       if(j.recorded!==mark){
-        inbox?.note(j.id,raw,stalled?'stall':'working',{paused:j.waited,estimate:c.estimates.get(j.id)});
+        inbox?.note(j.id,raw,stalled?'stall':'working',{...meta,paused:j.waited});
         j.recorded=mark;
       }
       if(stalled)inform(j,'stall',raw,now,at);
@@ -637,7 +639,8 @@ function createDesktopWatch(dataDir,readTree,send=windowsNotice,clock=Date.now,i
       if(!ids.includes(m?.id))continue;
       if(['wait','stall'].includes(m.kind)&&Number.isSafeInteger(m.until))c.muted.push({id:m.id,kind:m.kind,until:m.until});
       if(Number.isSafeInteger(m.paused)&&m.paused>=0)c.pauses.set(m.id,m.paused);
-      if(Number.isFinite(m.estimate)&&m.estimate>0)c.estimates.set(m.id,m.estimate);
+      if(Number.isFinite(m.estimate)&&m.estimate>0&&Number.isSafeInteger(m.turnStart))
+        c.estimates.set(m.id,{start:m.turnStart,estimate:m.estimate,base:m.base});
     }
     clients.set(d.client,c);
     const before=paused;
@@ -697,7 +700,7 @@ function createTaskInbox(dataDir,readTree,clock=Date.now){
           const end=stamp(v.end)&&v.end>=v.start?v.end:0;
           if(!!end!==['complete','failed','interrupted'].includes(v.state))continue;
           items.set(key(v),{id:v.id,start:v.start,at:v.at,state:v.state,end,
-            read:v.read===true,pin:v.pin===true,estimate:duration(v.estimate),paused:duration(v.paused),
+            read:v.read===true,pin:v.pin===true,estimate:duration(v.estimate),base:duration(v.base),paused:duration(v.paused),
             wait:stamp(v.wait)?v.wait:0,approx:v.approx===true,steps:steps(v.steps),events:events(v.events)});
         }
       }catch{broken=true}
@@ -738,7 +741,7 @@ function createTaskInbox(dataDir,readTree,clock=Date.now){
           other.state='inactive';other.read=true;
         }
       }
-      row={id,start,estimate:0,pin:false,paused:0,wait:0,events:[],steps:'',approx:false};
+      row={id,start,estimate:0,base:0,pin:false,paused:0,wait:0,events:[],steps:'',approx:false};
       items.set(k,row);
     }
     const before=JSON.stringify(row);
@@ -747,7 +750,9 @@ function createTaskInbox(dataDir,readTree,clock=Date.now){
     }
     row.paused=Math.max(row.paused,duration(info.paused));
     if(state==='waiting'&&!row.wait)row.wait=now;
-    if(!row.estimate)row.estimate=duration(info.estimate);
+    if(!row.estimate&&duration(info.estimate)){
+      row.estimate=duration(info.estimate);row.base=duration(info.base)||row.estimate;
+    }
     if(!was||was!==state){
       row.at=end||now;
       row.read=!attention.includes(state);
@@ -779,7 +784,7 @@ function createTaskInbox(dataDir,readTree,clock=Date.now){
     const start=exact||d.since;
     const state=raw?.failed===true&&done?'failed':d.state;
     note(id,{start,end:done?raw?.end||ended:0,steps:raw?.steps||d.steps,events:raw?.events||d.events},state,
-      {estimate:d.estimate,paused:d.paused,approx:!exact||!raw?.start&&!d.start&&prior?.approx});
+      {estimate:d.estimate,base:d.base,paused:d.paused,approx:!exact||!raw?.start&&!d.start&&prior?.approx});
   }
   // When the host was closed, recover only turns already in the inbox.
   // A newer turn must never be substituted for a previous one.
@@ -803,12 +808,51 @@ function createTaskInbox(dataDir,readTree,clock=Date.now){
       });
     }
   }
+  // Keep model inputs numeric. Score the first displayed total, but learn
+  // correction factors from the original, unadjusted total to avoid feedback.
+  function calibration(ids){
+    const now=clock(),peers=new Map(ids.filter(valid).map(id=>[id,{samples:[],active:null}]));
+    const days=Array.from({length:7},(_,i)=>{
+      const d=new Date(now);d.setHours(0,0,0,0);d.setDate(d.getDate()-6+i);
+      return {start:+d,total:0,hits:0};
+    });
+    const errors=[];
+    let short=0,long=0;
+    for(const r of items.values()){
+      const group=peers.get(r.id);
+      if(!r.end&&group&&r.state!=='inactive'&&!r.approx){
+        if(!group.active||r.start>group.active.start)group.active={
+          start:r.start,estimate:r.estimate,base:r.base||r.estimate,paused:r.paused,wait:r.wait
+        };
+      }
+      const used=r.end-r.start-r.paused;
+      if(r.state!=='complete'||r.approx||r.wait||r.end>now||r.end<days[0].start||
+          !(r.estimate>0)||used<1000||used>86400000)continue;
+      const error=Math.abs(r.estimate-used);
+      const day=days.findLast(d=>r.end>=d.start);
+      errors.push(error);day.total++;
+      if(error*5<=used)day.hits++;
+      else if(r.estimate<used)short++;
+      else long++;
+      if(group)group.samples.push([r.end,r.steps.length,used,r.base||r.estimate]);
+    }
+    for(const group of peers.values()){
+      group.samples.sort((a,b)=>b[0]-a[0]);
+      group.samples=group.samples.slice(0,48);
+    }
+    errors.sort((a,b)=>a-b);
+    const n=errors.length;
+    const median=n?Math.round((errors[(n-1)>>1]+errors[n>>1])/2):0;
+    return {at:now,stats:{total:n,hits:n-short-long,short,long,median,days},
+      peers:Object.fromEntries(peers),broken};
+  }
   async function request(ids,d){
     load();
     const k=ids[0]+'/'+d.start,r=items.get(k);
     switch(d.op){
       case 'note':await observe(ids[0],d);break;
       case 'list':break;
+      case 'calibration':await flush();return calibration(ids);
       case 'resume':await resume();break;
       case 'pin':if(r){r.pin=d.value===true;change()}break;
       case 'read':if(r&&!r.read){r.read=true;change()}break;

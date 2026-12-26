@@ -43,6 +43,14 @@ const xiBoardCss=`
 .tb-plan b{font-size:12px}
 .tb-times{gap:3px 8px;flex-wrap:wrap;margin-top:4px;color:#6e627e;font-size:11px;justify-content:space-between}
 .tb-times span{white-space:nowrap}
+.tb-times:has(.tb-confidence:not([hidden])){display:grid;grid-template-columns:1fr auto;row-gap:4px}
+.tb-times:has(.tb-confidence:not([hidden])) span{white-space:normal;overflow-wrap:anywhere}
+.tb-times span:nth-child(even){text-align:right}
+.tb-times .tb-confidence{color:#796592}
+@container board (width < 231px){
+ .tb-times:has(.tb-confidence:not([hidden])){display:flex}
+ .tb-times .tb-finish{flex-basis:100%}
+}
 .tb-times .tb-finish{color:var(--ink);font-weight:600}
 .tb-fallback,.tb-empty,.tb-foot{color:#75648c;font-size:11px;line-height:1.6}
 .tb-fallback{margin-top:6px;color:#8e4615}
@@ -157,7 +165,8 @@ function xiTaskBoard(controls,tasks,current,labelFor,go,tree,monitor,inbox,dismi
     const used=el('span','','',times),eta=el('span','','',times),finish=el('span','tb-finish','',times);
     const note=el('div','tb-fallback','侧栏中未找到此对话。可先查看时间树，或在侧栏展开对应项目。',node);
     note.hidden=true;
-    const row={node,name,chat,tree:treeButton,status,step,number,meter,fill,used,eta,finish,note};
+    const confidence=el('span','tb-confidence','',times);
+    const row={node,name,chat,tree:treeButton,status,step,number,meter,fill,used,eta,finish,confidence,note};
     rows.set(id,row);return row;
   }
   function paint(id,priority,now){
@@ -196,6 +205,9 @@ function xiTaskBoard(controls,tasks,current,labelFor,go,tree,monitor,inbox,dismi
     }else if(state==='stall'){
       const mark=monitor.stamp(id)?.last;
       eta=mark?xiTreeDuration(now-mark)+'无新活动':'暂无新活动';finish='请检查';
+    }else if(live&&r.range){
+      eta='还需'+r.leftText;
+      finish='预计 '+r.range.clock+' 完成';
     }else if(live&&r.estimate>r.elapsed){
       const left=r.estimate-r.elapsed,at=now+left;
       const date=day(new Date(at))===day(new Date(now))?'':'明天 ';
@@ -204,6 +216,11 @@ function xiTaskBoard(controls,tasks,current,labelFor,go,tree,monitor,inbox,dismi
     }else if(known&&r.done===r.steps.length)eta='收尾中';
     put(row.eta,eta);put(row.finish,finish);
     row.finish.hidden=!finish;
+    const level=live&&state!=='waiting'&&state!=='stall'&&r.confidence;
+    put(row.confidence,level?'可信度 '+level:'');
+    row.confidence.hidden=!level;
+    row.confidence.toggleAttribute('data-high',level==='较高');
+    row.confidence.title=r?.reference||'';
     row.eta.title=r?.hint||'还没有足够的估时依据';
   }
   function tick(now){

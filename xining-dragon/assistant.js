@@ -264,7 +264,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
  controls.ui.taskTarget=head;
  if(!['full','compact','off'].includes(prefs.progressMode))prefs.progressMode='full';
  const progress=xiTaskProgress(dock,controls,prefs,area,blocked);
- const tree=xiTaskTree(ctx,controls.ui,head,tasks,()=>visibleId,id=>labelFor(id),progress);
+ const tree=xiTaskTree(ctx,controls.ui,head,tasks,()=>visibleId,id=>labelFor(id),progress,prefs);
  const progressMode=option('progressMode','实时任务进度条',[['full','完整模式'],['compact','精简模式'],['off','隐藏']],events);
  progressMode.parentElement.classList.add('tp-pref');
  events.querySelector('.tt-jump').after(progressMode.parentElement);
