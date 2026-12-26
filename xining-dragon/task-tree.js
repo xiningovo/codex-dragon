@@ -100,7 +100,47 @@ function xiTreeEstimate(data,elapsed,steps,marks,activeTime){
   const median=(spans[mid]+spans[(spans.length-1)>>1])/2;
   return {left:median-elapsed,hint:'参考本对话 '+spans.length+' 轮耗时中位数'};
 }
-function xiTaskTree(ctx,ui,head,tasks,current,labelFor){
+// Both views consume the same snapshot, pause windows and estimate.
+function xiTaskReading(s,r,failed,now){
+  const newer=s&&r?.end&&s.start>r.end;
+  let state=r?.state;
+  if(s&&(!state||(!r.end&&s.state==='waiting'&&s.at>=r.start-1500)||(newer&&['working','waiting'].includes(s.state))||
+      (!r.end&&s.at>=r.start&&['complete','interrupted'].includes(s.state))))state=s.state;
+  const live=state==='working'||state==='waiting';
+  const data=r&&!(r.end&&live)?r:null;
+  const start=data?.start||s?.start;
+  const end=live?now:data?.end||(state==='inactive'?start:s?.at);
+  const pending=state==='waiting',final=state==='complete',stale=state==='inactive';
+  if(!start||!state||!end)return null;
+  const windows=(s?.periods||[]).filter(([a,b])=>a>=start-1500&&a<=end&&(!b||b>=start));
+  const activeTime=at=>Math.max(0,at-start-windows.reduce((sum,[a,b])=>sum+Math.max(0,Math.min(b||at,at)-Math.max(a,start)),0));
+  const elapsed=activeTime(end);
+  const livePlan=s?.steps&&s.at>=start-1500&&(!data?.steps||s.samples.at(-1)?.[0]>data.samples.at(-1)?.[0]);
+  const steps=livePlan?s.steps:data?.steps||'';
+  const marks=livePlan?s.samples:data?.samples||[];
+  const done=steps.split('c').length-1;
+  const pct=steps.length?Math.round(done*100/steps.length):0;
+  const actions=data?.actions||0;
+  const label=xiTreeStates[state];
+  const used=stale?'—':xiTreeDuration(elapsed);
+  let leftText=live?'估算中':stale?'—':xiTreeClock(end);
+  let hint='',extra='';
+  if(failed){if(live)leftText='暂无';hint=data?'读取失败，显示最近记录':'暂时无法读取本机记录'}
+  else if(stale)hint='本轮长时间没有更新，已暂停估时';
+  else if(pending){leftText='已暂停';hint='等待你确认后继续估时'}
+  else if(live){
+    const eta=xiTreeEstimate(data||{actions:0,history:[]},elapsed,steps,marks,activeTime);
+    hint=eta.hint;
+    if(eta.left){
+      leftText='约 '+xiTreeDuration(eta.left,true);
+      extra='预计共 '+xiTreeDuration(elapsed+eta.left,true);
+    }else leftText=done&&done===steps.length?'收尾中':'待估算';
+  }else if(final&&steps.length>done)hint='任务已结束，计划仍有未勾选的步骤';
+  if(windows.length&&!extra)extra='等待 '+xiTreeDuration(Math.max(0,end-start-elapsed));
+  return {state,live,start,end,data,pending,final,stale,windows,steps,done,pct,actions,label,
+    used,leftText,hint,extra,observed:!data};
+}
+function xiTaskTree(ctx,ui,head,tasks,current,labelFor,progress){
   const page=ui.pages.tasks,box=el('div','task-tree','',page);
   box.setAttribute('role','region');box.setAttribute('aria-label','任务时间树');
   const jump=el('button','tt-jump','查看任务时间树',page);
@@ -128,7 +168,7 @@ function xiTaskTree(ctx,ui,head,tasks,current,labelFor){
   const total=el('span','','',meta),source=el('span','','',meta);
   const lines=el('ol','tt-lines','',content);
   const retry=el('button','tt-retry','重新读取',box);retry.type='button';
-  let disposed=false,selected='',key='',lastCurrent='',generation=0,busy=false;
+  let viewing=false,disposed=false,selected='',key='',lastCurrent='',generation=0,busy=false;
   let lastPaint='',options='',next=0,open=false,expanded=false,failed=false,record=null,lastSecond=-1;
   const sessions=new Map();
   function session(id){
@@ -144,6 +184,7 @@ function xiTaskTree(ctx,ui,head,tasks,current,labelFor){
     if(!fresh&&state===was)return;
     if(fresh||((state==='working'||state==='waiting')&&!['working','waiting'].includes(was))){
       s.periods=[];s.samples=[];s.steps='';s.start=at;s.turn='';
+      if(id===key)clear();
     }
     if(was==='waiting'&&s.periods.length)s.periods.at(-1)[1]=at;
     if(state==='waiting')s.periods.push([at,0]);
@@ -169,19 +210,14 @@ function xiTaskTree(ctx,ui,head,tasks,current,labelFor){
     if(at)el('time','',xiTreeClock(at),li).title=new Date(at).toLocaleString('zh-CN');
   }
   function display(now){
-    const s=sessions.get(key),r=record;
-    const newer=s&&r?.end&&s.start>r.end;
-    let state=r?.state;
-    if(s&&(!state||(!r.end&&s.state==='waiting'&&s.at>=r.start-1500)||(newer&&['working','waiting'].includes(s.state))||
-        (!r.end&&s.at>=r.start&&['complete','interrupted'].includes(s.state))))state=s.state;
-    const live=state==='working'||state==='waiting';
-    const data=r&&!(r.end&&live)?r:null;
-    const start=data?.start||(live?s?.start:0);
-    const end=live?now:data?.end||(state==='inactive'?start:s?.at);
-    const pending=state==='waiting',final=state==='complete',stale=state==='inactive';
+    const reading=xiTaskReading(sessions.get(key),record,failed,now);
+    if(!viewing){
+      progress.render(key,reading,labelFor);
+      return;
+    }
     retry.hidden=!failed;
     empty.hidden=content.hidden=false;
-    if(!key||!start||!state||!end){
+    if(!key||!reading){
       delete box.dataset.state;
       content.hidden=true;
       empty.textContent=!key?'发起任务后，这里会显示进度和用时。':busy?'正在读取本轮记录…':
@@ -189,16 +225,8 @@ function xiTaskTree(ctx,ui,head,tasks,current,labelFor){
       return;
     }
     empty.hidden=true;
-    const windows=(s?.periods||[]).filter(([a,b])=>a>=start-1500&&a<=end&&(!b||b>=start));
-    const activeTime=at=>Math.max(0,at-start-windows.reduce((sum,[a,b])=>sum+Math.max(0,Math.min(b||at,at)-Math.max(a,start)),0));
-    const elapsed=activeTime(end);
-    const livePlan=s?.steps&&s.at>=start-1500&&(!data?.steps||s.samples.at(-1)?.[0]>data.samples.at(-1)?.[0]);
-    const steps=livePlan?s.steps:data?.steps||'';
-    const marks=livePlan?s.samples:data?.samples||[];
-    const done=steps.split('c').length-1;
-    const pct=steps.length?Math.round(done*100/steps.length):0;
-    const actions=data?.actions||0;
-    const label=xiTreeStates[state];
+    const {state,live,start,end,data,pending,final,stale,windows,steps,done,pct,actions,label,
+      used,leftText,hint,extra}=reading;
     box.dataset.state=state;stateEl.textContent=label;
     summary.textContent=steps?'步骤 '+done+' / '+steps.length+' · '+pct+'%':actions?'已记录 '+actions+' 项活动':'暂无分步计划';
     gauge.hidden=!steps;
@@ -207,22 +235,9 @@ function xiTaskTree(ctx,ui,head,tasks,current,labelFor){
       gauge.setAttribute('aria-valuetext',summary.textContent);
     }
     timeLabel.textContent=(live?'已用':'用时')+(data?'':' · 本次观察');
-    time.textContent=stale?'—':xiTreeDuration(elapsed);
+    time.textContent=used;
     leftLabel.textContent=live?'预计剩余':final?'完成时间':'停止时间';
-    left.textContent=live?'估算中':stale?'—':xiTreeClock(end);
-    let hint='',extra='';
-    if(failed){if(live)left.textContent='暂无';hint=data?'读取失败，显示最近记录':'暂时无法读取本机记录'}
-    else if(stale)hint='本轮长时间没有更新，已暂停估时';
-    else if(pending){left.textContent='已暂停';hint='等待你确认后继续估时'}
-    else if(live){
-      const eta=xiTreeEstimate(data||{actions:0,history:[]},elapsed,steps,marks,activeTime);
-      hint=eta.hint;
-      if(eta.left){
-        left.textContent='约 '+xiTreeDuration(eta.left,true);
-        extra='预计共 '+xiTreeDuration(elapsed+eta.left,true);
-      }else left.textContent=done&&done===steps.length?'收尾中':'待估算';
-    }else if(final&&steps.length>done)hint='任务已结束，计划仍有未勾选的步骤';
-    if(windows.length&&!extra)extra='等待 '+xiTreeDuration(Math.max(0,end-start-elapsed));
+    left.textContent=leftText;
     meta.hidden=!extra&&!hint;total.textContent=extra;source.textContent=hint;
     const events=data?.events||[];
     const signature=JSON.stringify([key,state,start,data?.end,steps,events,windows,expanded]);
@@ -244,7 +259,7 @@ function xiTaskTree(ctx,ui,head,tasks,current,labelFor){
     const part=steps.indexOf('a');
     if(live&&part>=0)node('第 '+(part+1)+' 步 · '+(pending?'等待确认':'正在执行'),null,'step');
     node(pending?'等待确认':live?done&&done===steps.length?'等待任务结束':'执行中':label,
-      pending?s?.at:live||stale?null:end,pending?'wait':live?'live':final?'done':'wait');
+      pending?sessions.get(key)?.at:live||stale?null:end,pending?'wait':live?'live':final?'done':'wait');
   }
   async function pull(id,token){
     busy=true;
@@ -260,7 +275,7 @@ function xiTaskTree(ctx,ui,head,tasks,current,labelFor){
     finally{
       if(!disposed&&token===generation){
         busy=false;next=Date.now()+(failed?8000:record?.state==='working'?2200:5000);
-        display(Date.now());
+        lastSecond=-1;update();
       }
     }
   }
@@ -268,29 +283,44 @@ function xiTaskTree(ctx,ui,head,tasks,current,labelFor){
     generation++;busy=failed=expanded=false;record=null;lastPaint='';lastSecond=-1;next=0;
   }
   function update(){
-    if(disposed||document.hidden||page.hidden||page.closest('[hidden]')||!box.isConnected){
-      if(open){open=false;clear()}return;
+    if(disposed)return;
+    const now=Date.now(),id=current();
+    const mounted=!document.hidden&&box.isConnected;
+    const panel=mounted&&!page.hidden&&!page.closest('[hidden]');
+    if(panel!==viewing){
+      viewing=panel;lastSecond=-1;
+      if(panel)progress.hide();
+    }
+    if(id!==lastCurrent){selected='';lastCurrent=id;lastSecond=-1}
+    let target='';
+    if(viewing){
+      const ids=[...new Set([id,...[...tasks.keys()].reverse()].filter(Boolean))];
+      if(!ids.includes(selected))selected=id||ids[0]||'';
+      const sig=JSON.stringify([id,ids]);
+      if(sig!==options){
+        options=sig;select.replaceChildren();
+        for(const k of ids)el('option','',k===id?'当前对话':labelFor(k),select).value=k;
+        select.hidden=!ids.length;
+      }
+      if(select.value!==selected)select.value=selected;
+      target=selected;
+    }else if(mounted)target=progress.target(id,tasks,now);
+    if(!viewing&&!target){
+      if(open){open=false;key='';clear();progress.hide()}
+      return;
     }
     open=true;
-    const id=current();
-    if(id!==lastCurrent){selected='';lastCurrent=id}
-    const ids=[...new Set([id,...[...tasks.keys()].reverse()].filter(Boolean))];
-    if(!ids.includes(selected))selected=id||ids[0]||'';
-    const sig=JSON.stringify([id,ids]);
-    if(sig!==options){
-      options=sig;select.replaceChildren();
-      for(const k of ids)el('option','',k===id?'当前对话':labelFor(k),select).value=k;
-      select.hidden=!ids.length;
-    }
-    if(key!==selected){key=selected;clear()}
-    if(select.value!==key)select.value=key;
-    const now=Date.now(),second=Math.floor(now/1000);
-    if(key&&!busy&&now>=next&&ctx.backend?.call)pull(key,generation);
+    if(key!==target){key=target;clear()}
+    if(key&&!busy&&now>=next&&(viewing||progress.canRead())&&ctx.backend?.call)pull(key,generation);
+    const second=Math.floor(now/1000);
     if(lastSecond!==second){lastSecond=second;display(now)}
   }
+  function refresh(){lastSecond=-1;update()}
   select.onchange=()=>{selected=select.value;update()};
-  retry.onclick=()=>{next=0;lastSecond=-1;update()};
+  retry.onclick=()=>{next=0;refresh()};
   ui.onTaskTree=update;
   content.hidden=retry.hidden=true;
-  return {update,transition,plan,dispose(){disposed=true;generation++;sessions.clear();ui.onTaskTree=null}};
+  return {update,transition,plan,refresh,
+    selectTask(id){lastCurrent=current();selected=id},
+    dispose(){disposed=true;generation++;sessions.clear();progress.dispose();ui.onTaskTree=null}};
 }

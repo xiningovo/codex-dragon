@@ -379,7 +379,7 @@ function xiCompanion(ctx,container,refresh){
   host.setAttribute('data-codex-plus-ext','xining-dragon');
   host.style.setProperty('pointer-events','none','important');host.hidden=true;
   const root=host.attachShadow({mode:'open'});
-  el('style','',xiCompanionCSS+xiDragonCss+xiControlsCss+xiAssistCss+xiPresetCss+xiRimCss+xiShortcutCss+xiStickerCss+xiTaskTreeCss,root);
+  el('style','',xiCompanionCSS+xiDragonCss+xiControlsCss+xiAssistCss+xiPresetCss+xiRimCss+xiShortcutCss+xiStickerCss+xiTaskTreeCss+xiTaskProgressCss,root);
   const dock=el('div','dock','',root);
   const button=(name,label)=>{
     const b=el('button',name,'',dock);b.type='button';b.setAttribute('aria-label',label);return b;
@@ -434,7 +434,8 @@ function xiCompanion(ctx,container,refresh){
   }
   const controls=xiControls(ctx,dock,size,options,layout,save,blocked,
     key=>{if(assist.prefs.updates)motion.updateAction?.(key)});
-  const assist=xiAssistant(ctx,dock,motion,controls,layout,blocked,rim,pal);
+  const area=()=>[anchor?.closest('[data-codex-composer-root]')?.getBoundingClientRect(),anchor?.getBoundingClientRect(),dashboard()];
+  const assist=xiAssistant(ctx,dock,motion,controls,layout,blocked,rim,pal,area);
   controls.ui.warmCue=(row,source)=>motion.warm?.(row,source);
   const center=xiAccountCenter(ctx,bubble,reload,daily,controls,assist,later,refresh,
     now=>xiQuotaRows(limits,now),(slot,i,node)=>showQuota(i,slot,node));
@@ -507,7 +508,7 @@ function xiCompanion(ctx,container,refresh){
     collapsed:()=>options.collapsed,
     toggleBubble:()=>change({collapsed:!options.collapsed}),
     busy:()=>disposed||!showing||!!drag||composing||draggingFile||waitingForUser||blocked()||assist.visible(),
-    obstacles:()=>[anchor?.closest('[data-codex-composer-root]')?.getBoundingClientRect(),anchor?.getBoundingClientRect(),dashboard()]
+    obstacles:area
   });
   function writing(e){
     if(e.type==='compositionstart')composing=true;
@@ -650,6 +651,7 @@ function xiCompanion(ctx,container,refresh){
     check();
     controls.checkUpdate();
     shortcuts.reflow();
+    assist.placeProgress();
   }
   function later(){
     if(disposed||frame||settling)return;

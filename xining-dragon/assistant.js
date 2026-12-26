@@ -235,12 +235,12 @@ function xiDressPeriod(plan,when){
  if(!active)date.setDate(date.getDate()-1);
  return {...slot,id:day(date)+'/'+slot.time,next:(ordered.find(s=>s.at>now)||ordered[0]).time};
 }
-function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal){
+function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,area){
  const {pages,show,flag}=controls.ui;
  const memory=new Map();
  const load=(k,f)=>{try{return ctx.storage?.get(k)??memory.get(k)??f}catch{return memory.get(k)??f}};
  const save=(k,v)=>{memory.set(k,v);try{ctx.storage?.set(k,v)}catch{}};
- const prefs={low:true,tasks:true,warmResult:true,interact:true,outfit:'classic',cycle:false,voice:false,
+ const prefs={progressMode:'full',low:true,tasks:true,warmResult:true,interact:true,outfit:'classic',cycle:false,voice:false,
    idleMoves:true,gaze:true,daySky:true,warmMotion:true,dressClock:false,foxPal:false,catPal:false,bunnyPal:false,duckPal:false,
    scene:'auto',updates:true,stories:true,loop:false,rest:'0',festival:true,birthday:'',edge:false,report:false,...load('assistant-v1',{})};
  xiRimDefaults(prefs);
@@ -262,7 +262,17 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal){
  const events=pages.tasks;
  const head=el('h4','setting-caption','任务动态',events);
  controls.ui.taskTarget=head;
- const tree=xiTaskTree(ctx,controls.ui,head,tasks,()=>visibleId,id=>labelFor(id));
+ if(!['full','compact','off'].includes(prefs.progressMode))prefs.progressMode='full';
+ const progress=xiTaskProgress(dock,controls,prefs,area,blocked);
+ const tree=xiTaskTree(ctx,controls.ui,head,tasks,()=>visibleId,id=>labelFor(id),progress);
+ const progressMode=option('progressMode','实时任务进度条',[['full','完整模式'],['compact','精简模式'],['off','隐藏']],events);
+ progressMode.parentElement.classList.add('tp-pref');
+ events.querySelector('.tt-jump').after(progressMode.parentElement);
+ progress.bind(id=>{
+   if(active)dismiss();
+   tree.selectTask(id);
+   controls.shortcut('tasks');
+ },tree.refresh);
  const list=el('div','tasks','',events),tip=el('small','','',events);
  const badge=el('button','size task-count','',dock);
  badge.type='button';badge.hidden=true;badge.title='查看其他对话的任务';
@@ -827,7 +837,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal){
  for(const k of ['serverRequest/resolved','item/tool/userInputAnswered','item/approval/responded'])
    on(k,p=>{const id=target(p)||requests.get(p?.requestId);requests.delete(p?.requestId);
      if(tasks.get(id)?.state==='waiting'&&![...requests.values()].includes(id))observe(id,'working')});
- return {tick,prefs,visible:()=>!!active&&!controls.panel(),dismiss,
+ return {tick,prefs,placeProgress:progress.position,visible:()=>!!active&&!controls.panel(),dismiss,
    completedAt:(current=false)=>{
      const task=tasks.get(visibleId);
      return current?(task?.finished?task.at:0):completedAt;
