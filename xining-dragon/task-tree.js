@@ -332,6 +332,9 @@ function xiTaskTree(ctx,ui,head,tasks,current,labelFor,progress){
   content.hidden=retry.hidden=true;
   return {update,transition,plan,refresh,
     selectTask(id){lastCurrent=current();selected=id},
+    paused(id,now){
+      return (sessions.get(id)?.periods||[]).reduce((ms,[a,b])=>ms+Math.max(0,(b||now)-a),0);
+    },
     recent(id,now){
       if(id!==key)return null;
       if(record&&!failed&&now-received<6500)return {record,received};

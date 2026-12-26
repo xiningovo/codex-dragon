@@ -1774,7 +1774,7 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=
   return {
     panel:()=>card&&!card.hidden?'update':!history.hidden?'history':!pane.hidden?'size':!notice.hidden?'recap':'',
     checkUpdate,
-    sync(id,data,transition){
+    sync(id,data,transition,silent=false){
       if(thread!==id){
         thread=id;last=null;recent.hidden=true;pending=null;
         if(!notice.hidden)close();
@@ -1785,6 +1785,7 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=
       const bill=data?.recap?.at===data?.phase?.at?data.recap:
         {at:data?.phase?.at,tokens:data?.selected?.[1]??null,quota:[]};
       last=bill;recent.hidden=false;
+      if(silent)return;
       if(!pane.hidden){pending=bill;return}
       display(bill,false);
     },

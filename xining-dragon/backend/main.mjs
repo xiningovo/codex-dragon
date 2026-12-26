@@ -301,8 +301,362 @@ function speak({key}={}){
     p.on('close',code=>{speaking=false;resolve(code===0)});
   });
 }
+// Local Windows notification sender. The script is fixed. Each line contains
+// a random tag, optionally followed by status-only XML and a host-owned receipt.
+// No conversation ID, title, log, executable or path comes from the page.
+const noticeScript=String.raw`$ErrorActionPreference='Stop'
+$ProgressPreference='SilentlyContinue'
+$id='Xining.CodexDragon'
+$reg='Software\Classes\AppUserModelId\'+$id
+$key=[Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($reg)
+try{
+ if(-not $key.GetValue('DisplayName')){$key.SetValue('DisplayName','小白龙 · 任务提醒')}
+}finally{$key.Dispose()}
+$rt=[System.Reflection.Assembly]::Load('System.Runtime, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a').Location
+$ev=[System.Reflection.Assembly]::Load('System.Runtime.InteropServices.WindowsRuntime, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a').Location
+$refs=@("System.dll",$ev,$rt, "$env:SystemRoot\System32\WinMetadata\Windows.UI.winmd","$env:SystemRoot\System32\WinMetadata\Windows.Data.winmd","$env:SystemRoot\System32\WinMetadata\Windows.Foundation.winmd")
+$source=@"
+using System;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using Windows.UI.Notifications;
+using Windows.Data.Xml.Dom;
+public class DragonNotice {
+ [DllImport("user32.dll")] static extern bool IsIconic(IntPtr window);
+ [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr window,int how);
+ [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
+ static void Restore(int pid,long born) {
+  if(pid<=0)return;
+  try {
+   using(var app=Process.GetProcessById(pid)){
+    if(app.ProcessName!="ChatGPT"&&app.ProcessName!="Codex")return;
+    if(Math.Abs((app.StartTime.ToUniversalTime()-new DateTime(1970,1,1,0,0,0,DateTimeKind.Utc)).TotalMilliseconds-born)>8000)return;
+    var hwnd=app.MainWindowHandle;
+    if(hwnd==IntPtr.Zero)return;
+    if(IsIconic(hwnd))ShowWindowAsync(hwnd,9);
+    SetForegroundWindow(hwnd);
+   }
+  }catch{}
+ }
+ static ToastNotification Build(string[] args,string tag){
+  var xml=new XmlDocument();
+  xml.LoadXml(System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(args[1])));
+  int pid=int.Parse(args[2]);long born=long.Parse(args[3]);
+  var toast=new ToastNotification(xml);
+  toast.Tag=tag;
+  toast.Group="dragon-tasks";
+  var activated=new Windows.Foundation.TypedEventHandler<ToastNotification,object>((sender,eventArgs)=>{
+   var a=eventArgs as ToastActivatedEventArgs;
+   Console.WriteLine(tag+"|"+(a!=null&&a.Arguments=="tree"?"tree":"open"));
+   Restore(pid,born);
+  });
+  var failed=new Windows.Foundation.TypedEventHandler<ToastNotification,ToastFailedEventArgs>((sender,e)=>Console.WriteLine(tag+"|failed"));
+  typeof(ToastNotification).GetMethod("add_Activated").Invoke(toast,new object[]{activated});
+  typeof(ToastNotification).GetMethod("add_Failed").Invoke(toast,new object[]{failed});
+  return toast;
+ }
+ public static void Run(string id){
+  var manager=ToastNotificationManager.CreateToastNotifier(id);
+  var live=new System.Collections.Generic.Dictionary<string,ToastNotification>();
+  Console.WriteLine("ready");
+  try{
+   string line;
+   while((line=Console.ReadLine())!=null){
+    var args=line.Split('|');var tag=args[0];
+    if(args.Length==1){
+     if(live.ContainsKey(tag)){try{manager.Hide(live[tag]);}catch{}live.Remove(tag);}
+     continue;
+    }
+    try{
+     var toast=Build(args,tag);
+     live[tag]=toast;
+     manager.Show(toast);
+     System.Threading.Thread.Sleep(100);
+     Console.WriteLine(tag+"|"+(manager.Setting==NotificationSetting.Enabled?"sent":"blocked"));
+    }catch{Console.WriteLine(tag+"|failed");}
+   }
+  }finally{foreach(var toast in live.Values){try{manager.Hide(toast);}catch{}}}
+ }
+}
+"@
+$options=New-Object System.CodeDom.Compiler.CompilerParameters
+$options.GenerateInMemory=$true
+$options.ReferencedAssemblies.AddRange([string[]]$refs)
+$compiler=New-Object Microsoft.CSharp.CSharpCodeProvider
+$out=$compiler.CompileAssemblyFromSource($options,$source)
+if($out.Errors.HasErrors){throw ($out.Errors -join [Environment]::NewLine)}
+$cls=$out.CompiledAssembly.GetType("DragonNotice")
+$cls::Run($id)`;
+const desktopTypes={complete:'任务已完成',fail:'任务执行失败',stall:'任务可能停滞',wait:'任务等待确认'};
+function desktopXml(kind,r,sound){
+  if(!Object.hasOwn(desktopTypes,kind))throw Error('通知类型无效');
+  const sec=Math.max(0,Math.floor(r.ms/1000));
+  const duration=sec>=3600?Math.floor(sec/3600)+' 小时 '+Math.floor(sec%3600/60)+' 分钟':
+    sec>=60?Math.floor(sec/60)+' 分 '+sec%60+' 秒':sec+' 秒';
+  const text=(kind==='complete'||kind==='fail'?'用时 ':'已运行 ')+duration+
+    (r.steps?'　·　步骤 '+(r.steps.split('c').length-1)+'/'+r.steps.length:'');
+  return '<toast launch="open" duration="long"><visual><binding template="ToastGeneric"><text>'+desktopTypes[kind]+
+    '</text><text>'+text+'</text></binding></visual><actions>'+
+    '<action content="返回对话" arguments="open" activationType="foreground"/>'+
+    '<action content="查看时间树" arguments="tree" activationType="foreground"/></actions>'+
+    (sound?'':'<audio silent="true"/>')+'</toast>';
+}
+// One short-lived sender handles concurrent notifications. With no live
+// cards the pipe closes. EOF also clears the cards when the host exits.
+let desktopSender=null;
+function createNoticeSender(){
+  const ps=join(process.env.SYSTEMROOT,'System32','WindowsPowerShell','v1.0','powershell.exe');
+  const child=spawn(ps,['-NoProfile','-NonInteractive','-WindowStyle','Hidden','-Command',noticeScript],
+    {windowsHide:true,shell:false,stdio:['pipe','pipe','ignore']});
+  const cards=new Map();
+  let ready=false;
+  const owner={cards,send,remove};
+  function send(tag){
+    if(!ready)return;
+    const c=cards.get(tag);
+    if(!c)return;
+    if(!c.allowed()){c.stop();return}
+    c.submitted=true;
+    child.stdin.write(tag+'|'+c.line+'\n');
+  }
+  function remove(tag){
+    const c=cards.get(tag);
+    cards.delete(tag);
+    if(c?.submitted&&!child.stdin.destroyed)child.stdin.write(tag+'\n');
+    if(!cards.size){
+      if(desktopSender===owner)desktopSender=null;
+      child.stdin.end();
+      const drain=setTimeout(()=>{if(child.exitCode===null)child.kill()},3500);
+      drain.unref?.();
+    }
+  }
+  const failed=()=>{for(const c of cards.values())c.stop('failed')};
+  child.on('error',failed);child.stdin.on('error',failed);child.on('close',failed);
+  createInterface({input:child.stdout}).on('line',line=>{
+    if(line==='ready'){ready=true;for(const tag of cards.keys())send(tag);return}
+    const [tag,event]=line.split('|');
+    cards.get(tag)?.event(event);
+  });
+  return owner;
+}
+function windowsNotice(dataDir,xml,allowed,clicked,sendResult){
+  if(process.platform!=='win32'){sendResult('unsupported');return ()=>{}}
+  let pid=0,born=0,ended=false,delivered=false;
+  try{
+    const launch=JSON.parse(readFileSync(join(dataDir,'..','launch-step.json'),'utf8'));
+    if(launch.stage==='started'&&Number.isSafeInteger(launch.pid)&&Number.isFinite(Date.parse(launch.time))){
+      pid=launch.pid;born=Date.parse(launch.time);
+    }
+  }catch{}
+  const sender=desktopSender||(desktopSender=createNoticeSender());
+  const tag=randomUUID().replaceAll('-','').slice(0,14);
+  let timer=setTimeout(()=>stop('failed'),14000);
+  function stop(reason='cancelled'){
+    if(ended)return;
+    ended=true;clearTimeout(timer);sender.remove(tag);
+    if(!delivered)sendResult(reason);
+  }
+  function event(value){
+    if(ended)return;
+    if(value==='blocked'||value==='failed')stop(value);
+    else if(value==='sent'||value==='open'||value==='tree'){
+      if(!delivered){
+        delivered=true;clearTimeout(timer);timer=setTimeout(()=>stop(),180000);
+        sendResult('sent');
+      }
+      if(value!=='sent'){clicked(value);setTimeout(()=>stop(),400)}
+    }
+  }
+  const line=Buffer.from(xml).toString('base64')+'|'+pid+'|'+born;
+  sender.cards.set(tag,{line,allowed,stop,event});
+  sender.send(tag);
+  return stop;
+}
+function desktopQuiet(options,now){
+  if(!options.quiet)return false;
+  const time=new Date(now),n=time.getHours()*60+time.getMinutes();
+  return options.from<options.to?n>=options.from&&n<options.to:n>=options.from||n<options.to;
+}
+function desktopOptions(d){
+  const minutes=value=>{
+    if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(value))throw Error('通知时段无效');
+    return Number(value.slice(0,2))*60+Number(value.slice(3));
+  };
+  return {sound:d.sound===true,quiet:d.quiet===true,from:minutes(d.from),to:minutes(d.to),
+    delay:([1,3,5,10].includes(d.minutes)?d.minutes:3)*60000,
+    kinds:new Set(Object.keys(desktopTypes).filter(k=>(k==='wait'?d.waitEnabled:d[k])===true))};
+}
+// The timer belongs to the host, so a minimized document need not keep ticking.
+// A foreground page takes precedence over every background page of the same host.
+function createDesktopWatch(dataDir,readTree,send=windowsNotice,clock=Date.now){
+  const clients=new Map(),jobs=new Map(),receipts=new Map(),senders=new Map();
+  let timer=null,running=false,paused=true,status='ready',lastScan=0;
+  const registry=Symbol.for('xining.dragon.desktop');
+  function stop(){
+    clearTimeout(timer);timer=null;paused=true;
+    for(const {cancel} of senders.values())cancel();
+    senders.clear();clients.clear();jobs.clear();receipts.clear();
+  }
+  function expire(now){
+    for(const [id,c] of clients)if(now-c.at>(c.front?45000:3600000))clients.delete(id);
+    for(const [key,r] of receipts)if(now-r.at>3600000)receipts.delete(key);
+    for(const [key,x] of senders)if(now-x.at>=180000){x.cancel();senders.delete(key)}
+  }
+  function muted(id,kind,now){
+    return [...clients.values()].some(c=>c.muted.some(m=>m.id===id&&m.kind===kind&&m.until>now));
+  }
+  function schedule(ms){
+    if(!timer&&!paused&&!running&&jobs.size) {
+      timer=setTimeout(()=>{timer=null;void scan()},ms);
+      timer.unref?.();
+    }
+  }
+  function inform(j,kind,raw,now,mark){
+    const c=clients.get(j.owner);
+    if(!c||!c.options.kinds.has(kind)||muted(j.id,kind,now)||desktopQuiet(c.options,now))return;
+    const key=[j.id,raw.start,kind,mark].join('/');
+    if(receipts.has(key)){
+      if(kind==='complete'||kind==='fail')j.done=true;
+      return;
+    }
+    if(senders.has(key)||senders.size>=32||now<(j.retry||0))return;
+    const pending={at:now,cancel:()=>{},id:j.id,kind,start:raw.start};
+    senders.set(key,pending);
+    const allowed=()=>!paused&&clients.get(j.owner)?.options.kinds.has(kind)&&jobs.get(j.id)===j&&
+      !desktopQuiet(clients.get(j.owner).options,clock())&&!muted(j.id,kind,clock())&&
+      j.candidate===key&&(kind!=='wait'||clients.get(j.owner).wait.has(j.id))&&
+      (kind!=='stall'||!clients.get(j.owner).wait.has(j.id));
+    j.candidate=key;
+    const ms=Math.max(0,(j.waitAt||raw.end||now)-raw.start-j.waited);
+    const steps=typeof raw.steps==='string'&&/^[acp]{0,100}$/.test(raw.steps)?raw.steps:'';
+    const result=state=>{
+      if(state==='sent'){
+        status='sent';pending.sent=true;
+        receipts.set(key,{id:j.id,kind,start:raw.start,mark,at:clock()});
+        if(receipts.size>128)receipts.delete(receipts.keys().next().value);
+        if(kind==='complete'||kind==='fail')j.done=true;
+      }else{
+        senders.delete(key);
+        if(state!=='cancelled'){j.retry=clock()+60000;status=state}
+      }
+    };
+    try{
+      pending.cancel=send(dataDir,desktopXml(kind,{ms,steps},c.options.sound),allowed,action=>{
+        const target=clients.get(j.owner)||[...clients.values()].at(-1);
+        if(target)target.action={id:j.id,action,at:clock()};
+      },result);
+    }catch{result('failed')}
+  }
+  function measure(j,raw,now){
+    const c=clients.get(j.owner);
+    if(!c)return;
+    // Give a newly submitted turn time to replace the previous log entry.
+    if(!raw||!Number.isSafeInteger(raw.start)||raw.start<1||raw.start>now+3000||
+        (raw.end&&raw.end<j.since)||raw.state==='inactive'){
+      if(!c.running.has(j.id)&&now-j.since>=15000)j.done=true;
+      else if(now-j.since>=30000)j.sleepUntil=now+30000;
+      return;
+    }
+    j.sleepUntil=0;
+    if(j.start!==raw.start){
+      if(j.start&&j.start>raw.start)return;
+      j.candidate='';j.start=raw.start;j.resumed=0;j.waited=c.pauses.get(j.id)||0;
+      j.waitAt=0;j.retry=0;
+    }
+    if(raw.end){
+      j.candidate='';
+      if(raw.end>now+3000||now-raw.end>120000){j.done=true;return}
+      const type=raw.state==='complete'?'complete':raw.failed===true?'fail':'';
+      if(type&&c.options.kinds.has(type)&&!desktopQuiet(c.options,now))inform(j,type,raw,now,raw.end);
+      else j.done=true;
+      return;
+    }
+    if(raw.state!=='working')return;
+    if(c.wait.has(j.id)){
+      if(!j.waitAt)j.waitAt=now;
+      inform(j,'wait',raw,now,j.waitAt);
+    }else{
+      if(j.waitAt){j.waited+=now-j.waitAt;j.waitAt=0;j.resumed=now}
+      const at=Math.max(j.resumed,raw.lastAt||raw.start,raw.events?.at(-1)?.at||0);
+      if(now-at>=c.options.delay)inform(j,'stall',raw,now,at);
+      else j.candidate='';
+    }
+  }
+  async function scan(){
+    if(paused||running)return;
+    running=true;
+    try{
+      const now=clock();expire(now);
+      if(!clients.size){stop();return}
+      const rows=[...jobs.values()].filter(j=>!j.done&&clients.has(j.owner)&&now-j.checked>=3800&&!(j.sleepUntil>now));
+      rows.sort((a,b)=>a.checked-b.checked);
+      const pick=rows.slice(0,4);
+      if(!pick.length)return;
+      lastScan=now;
+      for(const j of pick)j.checked=now;
+      const data=await readTree({monitor:pick.map(j=>j.id),timeline:true});
+      if(paused||!Array.isArray(data))return;
+      pick.forEach((j,i)=>{if(jobs.get(j.id)===j)measure(j,data[i],clock())});
+    }catch{/* A failed read is neither a stalled task nor an execution failure. */}
+    finally{
+      running=false;
+      if(!paused&&[...jobs.values()].some(j=>!j.done))schedule(jobs.size>4?1200:4200);
+    }
+  }
+  function sync(ids,d){
+    if(!d||typeof d.client!=='string'||!/^[a-f0-9-]{36}$/i.test(d.client)||typeof d.front!=='boolean')
+      throw Error('通知请求无效');
+    const now=clock();expire(now);
+    if(d.stop===true){
+      clients.delete(d.client);
+      if(!clients.size)stop();
+      return {status:'off'};
+    }
+    const options=desktopOptions(d);
+    if(!clients.has(d.client)&&clients.size>=8)throw Error('通知窗口过多');
+    if(dataDir){
+      const old=globalThis[registry];
+      if(old?.dir===dataDir&&old.stop!==stop)old.stop();
+      globalThis[registry]={dir:dataDir,stop};
+    }
+    const prior=clients.get(d.client);
+    const c={at:now,front:d.front,ids,options,action:prior?.action,
+      running:new Set(ids.filter(id=>Array.isArray(d.running)&&d.running.includes(id))),
+      wait:new Set(ids.filter(id=>Array.isArray(d.wait)&&d.wait.includes(id))),
+      muted:[],pauses:new Map()};
+    for(const m of Array.isArray(d.cues)?d.cues.slice(0,32):[]){
+      if(!ids.includes(m?.id))continue;
+      if(['wait','stall'].includes(m.kind)&&Number.isSafeInteger(m.until))c.muted.push({id:m.id,kind:m.kind,until:m.until});
+      if(Number.isSafeInteger(m.paused)&&m.paused>=0)c.pauses.set(m.id,m.paused);
+    }
+    clients.set(d.client,c);
+    const before=paused;
+    paused=[...clients.values()].some(it=>it.front);
+    if(paused){
+      clearTimeout(timer);timer=null;jobs.clear();
+    }else{
+      for(const [id,j] of jobs)if(!clients.has(j.owner))jobs.delete(id);
+      for(const [client,entry] of clients){
+        for(const id of entry.ids){
+          const j=jobs.get(id);
+          if(!j){if(jobs.size<32)jobs.set(id,{id,owner:client,since:now,checked:0,done:false})}
+          else if(entry===c&&c.running.has(id)&&!prior?.running.has(id)){
+            j.done=false;j.sleepUntil=0;j.owner=client;
+          }
+        }
+      }
+      if([...jobs.values()].some(j=>!j.done))schedule(before?650:Math.max(100,lastScan+3800-now));
+    }
+    const action=c.front&&c.action&&now-c.action.at<60000?c.action:null;
+    if(action)c.action=null;
+    return {status,action,seen:c.front?[...receipts.values()].slice(-48):[]};
+  }
+  return {sync,stop,scan};
+}
+
 export default function localUsage({dataDir} = {}) {
   const readSummary = createReader(), readBar = createReader(), readTree = createReader();
+  const desktopWatch=createDesktopWatch(dataDir,readTree);
   const pluginUpdate=createUpdater(dataDir);
   const launchCheck=createLaunchCheck(dataDir,pluginUpdate);
   let summary = null, preheatJob = null, warmupJob = null, warmPlanRead = null;
@@ -457,8 +811,9 @@ export default function localUsage({dataDir} = {}) {
   }
   return {
     pluginUpdate,speak,diagnosticExport,stabilityEvent,stabilityHistory,
-    async background({ids,timeline=false}={}){
+    async background({ids,timeline=false,desktop=null}={}){
       if(!Array.isArray(ids)||ids.length>32||ids.some(id=>typeof id!=='string'||!/^[-\w]{1,100}$/.test(id)))throw Error('任务编号不正确');
+      if(desktop)return desktopWatch.sync(ids,desktop);
       if(timeline===true){
         if(ids.length>4)throw Error('单次最多读取四项任务');
         return readTree({monitor:ids,timeline:true});

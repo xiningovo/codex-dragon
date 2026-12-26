@@ -278,6 +278,15 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
    }
  });
  controls.ui.monitorDetail=monitor.detail;
+ const desktopStatus=xiDesktopSettings(prefs,option,events.querySelector('.tm-prefs'),changed);
+ const desktop=xiDesktopWatch(ctx,prefs,tasks,tree,monitor,()=>visibleId,(id,action)=>{
+   if(action==='open'){
+     if(id===visibleId){if(controls.panel())controls.close();return}
+     if(go(id))return;
+   }
+   if(controls.panel())controls.close();
+   openTree(id);
+ },desktopStatus);
  function openTree(id){
    if(active)dismiss();
    tree.selectTask(id);
@@ -304,7 +313,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
  close.onclick=dismiss;
  jump.onclick=()=>{if(go(active?.id))dismiss();else jump.textContent='请先在侧栏展开对应项目'};
  function changed(){
-   save('assistant-v1',{...prefs});dirty=true;
+   save('assistant-v1',{...prefs});dirty=true;desktop.request();
    if(active&&!prefs[active.option])dismiss();
    if(!prefs.low)lowBeforeReset.fill(null);
    queue.splice(0,queue.length,...queue.filter(q=>prefs[q.option]));
@@ -718,7 +727,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
        const after=rows[i];
        if(tasks.get(id)!==t||id===visibleId||!after)continue;
        if(after.state==='inactive'){tasks.delete(id);dirty=true;continue}
-       if(['complete','interrupted'].includes(after.state)&&after.at>=t.at-1000)observe(id,after.state,true,after.failed===true);
+       if(['complete','interrupted'].includes(after.state)&&after.at>=t.at-1000)observe(id,after.state,true,after.failed===true,after.at);
      }
    }catch{}finally{probing=false}
  }
@@ -729,7 +738,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
    if(now>=nextTime||nextTime-now>60000){nextTime=now-now%60000+60000;applyTime()}
    if(dirty)draw();
    tree.update();
-   if(!front()){start=now;return}
+   if(!front()||desktop.waking()){start=now;return}
    if(lastTick&&now-lastTick>60000)start=now;
    lastTick=now;reconcile(now);monitor.tick(now);
    if(+prefs.rest&&now-start>=prefs.rest*60000){
@@ -757,6 +766,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
    let item;
    while((item=monitor.next(now)||queue.shift())){
      if(item.once&&load('last-'+item.option,'')===item.once||!item.issue&&item.id===visibleId)continue;
+     if(item.id&&desktop.covered(item.id,item.issue?.kind||item.voice))continue;
      if(item.once)save('last-'+item.option,item.once);
      if(item.alerts){
        item.alerts=xiAllowance(limits,load('low-alerts',{}),now);
@@ -823,7 +833,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
    tip.textContent=rows.length?'仅列出本次打开后观察到的对话':'暂无任务动态';
  }
  let completedAt=0;
- function observe(id,state,notify=true,failed=false){
+ function observe(id,state,notify=true,failed=false,ended=0){
    if(!id||!/^[\w-]{1,100}$/.test(id)||!names[state])return;
    const old=tasks.get(id);
    if(old?.state===state){
@@ -834,8 +844,10 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
    if(finished)completedAt=at;
    tree.transition(id,state,at,false,failed);
    const observed=old?.state==='working'||old?.state==='waiting';
-   dirty=true;tasks.delete(id);tasks.set(id,{state,at,finished,failed,observed,notify});
+   const since=observed?old.since:at;
+   dirty=true;tasks.delete(id);tasks.set(id,{state,at,finished,failed,observed,notify,since,ended});
    if(tasks.size>32)tasks.delete(tasks.keys().next().value);
+   if(desktop.background())desktop.request();
    for(let i=queue.length-1;i>=0;i--)if(queue[i].id===id)queue.splice(i,1);
    if(active?.id===id)dismiss();
    if(notify&&id!==visibleId&&state!=='working'&&!(prefs.monitor&&['waiting','interrupted'].includes(state))){
@@ -846,7 +858,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
  const target=p=>String(p?.threadId||p?.thread_id||'');
  on('turn/started',p=>{
    const id=target(p);
-   if(p?.turn?.id&&tasks.get(id)?.state==='working'){monitor.reset(id);tree.transition(id,'working',Date.now(),true)}
+   if(p?.turn?.id&&tasks.get(id)?.state==='working'){tasks.get(id).since=Date.now();monitor.reset(id);tree.transition(id,'working',Date.now(),true)}
    observe(id,'working');
  });
  on('turn/plan/updated',p=>tree.plan(target(p),p));
@@ -864,7 +876,8 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
  for(const k of ['serverRequest/resolved','item/tool/userInputAnswered','item/approval/responded'])
    on(k,p=>{const id=target(p)||requests.get(p?.requestId);requests.delete(p?.requestId);
      if(tasks.get(id)?.state==='waiting'&&![...requests.values()].includes(id))observe(id,'working')});
- return {tick,prefs,placeProgress:progress.position,visible:()=>!!active&&!controls.panel(),dismiss,
+ return {tick,prefs,placeProgress:progress.position,
+   silentResult(id,at){return desktop.background()||desktop.waking()||desktop.covered(id,'complete',at)},visible:()=>!!active&&!controls.panel(),dismiss,
    completedAt:(current=false)=>{
      const task=tasks.get(visibleId);
      return current?(task?.finished?task.at:0):completedAt;
@@ -919,10 +932,10 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
      }
      if(transition){
        for(const [k,v] of requests)if(v===id)requests.delete(k);
-       if(phase)observe(id,phase.state,false,phase.failed===true);
-       say(transition);
+       if(phase)observe(id,phase.state,false,phase.failed===true,phase.at);
+       if(!desktop.waking()&&!desktop.covered(id,phase?.failed?'fail':transition,phase?.at))say(transition);
      }
    },
-   dispose(){disposed=true;monitor.dispose();controls.ui.monitorDetail=null;tree.dispose();studio.dispose();controls.ui.openStudio=controls.ui.closeStudio=null;controls.ui.leaveLook=controls.ui.onLook=controls.ui.leaveActions=controls.ui.onActions=null;rimPanel.dispose();motion.onStory?.(null);motion.onFrame?.(null);for(const fn of stops)fn()}
+   dispose(){disposed=true;desktop.dispose();monitor.dispose();controls.ui.monitorDetail=null;tree.dispose();studio.dispose();controls.ui.openStudio=controls.ui.closeStudio=null;controls.ui.leaveLook=controls.ui.onLook=controls.ui.leaveActions=controls.ui.onActions=null;rimPanel.dispose();motion.onStory?.(null);motion.onFrame?.(null);for(const fn of stops)fn()}
  };
 }

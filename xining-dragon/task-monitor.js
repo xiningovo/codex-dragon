@@ -209,6 +209,15 @@ function xiTaskMonitor(ctx,prefs,tasks,current,labelFor,tree,terminal){
       repeat:['stall','wait','over'].includes(kind),later:prefs.quietMinutes+' 分钟后再次提醒'};
   }
   return {tick,next,card,
+    stamp(id){
+      const s=pool.get(id);
+      return s?{start:s.start,last:s.last}:null;
+    },
+    cue(id){
+      const issue=pool.get(id)?.issue;
+      if(!issue)return {};
+      return {kind:issue.kind,until:issue.sent?Number.MAX_SAFE_INTEGER:issue.due};
+    },
     detail(id,now){
       const s=pool.get(id);
       if(!valid(s,now))return;
