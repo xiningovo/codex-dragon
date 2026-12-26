@@ -358,10 +358,10 @@ def _dir_event(line,limit,query):
         if at>0:return at,kind,tid,title,matched,reply
     except (ValueError,KeyError,TypeError,AttributeError,OverflowError,OSError,RecursionError):return
 
-def _recent_events(parts,kinds,parse,cap):
+def _recent_events(parts,kinds,parse,cap,*,remaining=None):
     # Prefer newer segments. Don't allocate a giant line for inline images,
     # or read past a branch's byte / ordinal boundary.
-    budget=_dir_budget
+    budget=_dir_budget if remaining is None else remaining[0]
     limited=parts[0].continued
     events=deque()
     for part in reversed(parts):
@@ -382,6 +382,7 @@ def _recent_events(parts,kinds,parse,cap):
                 line=stream.readline(min(_dir_line,budget,stop-pos if stop is not None else budget))
                 if not line:break
                 pos+=len(line);budget-=len(line)
+                if remaining is not None:remaining[0]=budget
                 whole=line.endswith(b'\n')
                 if skip:
                     skip=not whole
@@ -821,9 +822,208 @@ def _project_log(root,source,plugin):
         return dict(log=body[:8192],logName=name,limited=limited or len(body)>8192,redacted=redacted),mtime
     return dict(log='',logName='',limited=False,redacted=False),0
 
+# Workbench snapshots are read only on an explicit sync request. Only collect
+# task boundaries and structured plans, never messages or free-form outputs.
+_sync_plans=('plan_update','plan_updated','turn_plan_updated','update_plan','functions.update_plan')
+_sync_marks=tuple(b'"'+k.encode()+b'"' for k in (*_tree_phase,*_sync_plans,'PlanUpdate','TurnPlanUpdate','turn_context'))
+_sync_states={'pending':'todo','in_progress':'doing','inProgress':'doing','completed':'done'}
+_sync_max_threads=64
+_sync_max_events=60
+
+def _sync_event(line,limit):
+    try:
+        row=json.loads(line)
+        if limit is not None and row.get('ordinal',-1)>=limit:return
+        p=row['payload']
+        kind=p.get('type')
+        tid=p.get('turn_id') or p.get('turnId') or row.get('turn_id','')
+        if not isinstance(tid,str) or not re.fullmatch(r'[A-Za-z0-9_-]{0,100}',tid):return
+        if row['type']=='turn_context' and 'cwd' in p:
+            return 0,'scope',tid,p['cwd']
+        at=int(datetime.fromisoformat(row['timestamp']).timestamp()*1000)
+        if at<=0:return
+        if row['type']=='event_msg':
+            if kind in _tree_phase:return at,_tree_phase[kind],tid,None
+            if kind in _sync_plans:steps=p.get('plan')
+            elif kind=='item_completed' and p['item']['type'] in ('PlanUpdate','TurnPlanUpdate'):
+                steps=p['item'].get('plan')
+            else:return
+        elif row['type']=='response_item' and kind=='function_call' and p.get('name') in _sync_plans[-2:]:
+            args=p.get('arguments')
+            steps=(json.loads(args) if isinstance(args,str) else args).get('plan')
+        else:return
+        if not isinstance(steps,list) or len(steps)>100:return at,'plan',tid,None
+        result=[]
+        for step in steps:
+            if not isinstance(step,dict) or step.get('status') not in _sync_states:return at,'plan',tid,None
+            name=step.get('step')
+            if (not isinstance(name,str) or not name.strip() or len(name)>180
+                or _ho_sensitive.search(name) or _ho_private_file.search(name)
+                or re.search(r'(?i)[\r\n\u200b-\u200f\ufeff]|<image|<\|image_|!\[|codex-clipboard-|(?<!\d)1[3-9]\d{9}(?!\d)',name)
+                or any(_ho_private_file.search(word) for word in name.split())):
+                # Hide the whole plan so its completion denominator is never
+                # silently reduced by omitting sensitive or ambiguous steps.
+                return at,'plan',tid,None
+            result.append((' '.join(name.split()),_sync_states[step['status']]))
+        return at,'plan',tid,tuple(result)
+    except (TypeError,ValueError,AttributeError,KeyError,RecursionError,OSError,OverflowError):
+        return
+
+def _sync_scopes(events,root):
+    # A turn can change directory independently of its thread. Inspect only
+    # the explicit cwd field and discard the whole turn, even earlier steps.
+    rejected=set();turns=set();opening=None;pending=False
+    for at,kind,tid,value in events:
+        if kind=='working':
+            opening=(at,tid)
+            if pending:rejected.add(opening);pending=False
+        elif kind=='scope':
+            try:
+                if _project_path(value)==root:continue
+            except (TypeError,ValueError):pass
+            if tid:turns.add(tid)
+            if opening and (not tid or not opening[1] or tid==opening[1]):rejected.add(opening)
+            elif not tid:pending=True
+        elif kind!='plan':opening=None
+    return rejected,turns
+
+def _sync_thread(events,now,archived,root):
+    start=plan_at=0;turn='';active=False
+    plan=();seen=set();spans=[];done=[]
+    rejected,foreign=_sync_scopes(events,root)
+    redacted=False;limited=bool(rejected or foreign)
+    for at,kind,tid,steps in events:
+        if kind=='scope':continue
+        if at>now:limited=True;continue
+        if kind=='working':
+            if tid in foreign or (at,tid) in rejected:
+                active=False
+                continue
+            if active and (not tid or turn==tid) and at==start:continue
+            start=at;turn=tid;active=True
+            plan=();plan_at=0;seen.clear()
+            continue
+        if not active:continue
+        if at<start or tid and turn and turn!=tid:
+            limited=True
+            continue
+        if tid and not turn:turn=tid
+        if kind=='plan':
+            if steps is None:redacted=True
+            plan=steps or ();plan_at=at if plan else 0
+            for name,state in plan:
+                if state=='done' and name not in seen:
+                    seen.add(name);done.append((at,name))
+            continue
+        active=False
+        if 0<at-start<7*86400000:spans.append((start,at))
+        elif at!=start:limited=True
+    if archived or not active:
+        plan=tuple((name,'todo' if state=='doing' else state) for name,state in plan)
+    return (start,plan_at,plan),spans,done,limited,redacted
+
+def _sync_totals(spans,now):
+    # Local midnights rather than fixed 24-hour steps also handle DST.
+    from datetime import timedelta
+    today=datetime.fromtimestamp(now/1000).replace(hour=0,minute=0,second=0,microsecond=0)
+    monday=today-timedelta(days=today.weekday())
+    day_start=int(today.timestamp()*1000);week_start=int(monday.timestamp()*1000)
+    if not spans:return None,None,None
+    day=week=total=last=0
+    for start,end in sorted(spans):
+        start=max(last,start)
+        if end<=start:continue
+        day+=max(0,end-max(start,day_start))
+        week+=max(0,end-max(start,week_start))
+        total+=end-start
+        last=end
+    return day,week,total
+
+@lru_cache(maxsize=128)
+def _sync_segment_scope(part,root):
+    # Only the current log has a direct SQLite mapping. An ancestor needs its
+    # own matching session directory; absence of evidence is not a match.
+    with rows_from(part.path) as stream:
+        line=stream.readline(min(_dir_line,part.stop or _dir_line))
+    if b'"session_meta"' not in line[:256]:return part.stop is None
+    try:
+        meta=json.loads(line)['payload']
+        if 'subagent' in str(meta.get('source','')).lower():return False
+        if 'cwd' not in meta:return part.stop is None
+        return _project_path(meta['cwd'])==root
+    except (ValueError,KeyError,TypeError,AttributeError,RecursionError):return False
+
+def _sync_files(db,root):
+    with closing(sqlite3.connect(db.as_uri()+'?mode=ro',uri=True,timeout=1)) as c:
+        cols={row[1] for row in c.execute('PRAGMA table_info(threads)')}
+        if 'rollout_path' not in cols:return (),True
+        archived='archived' if 'archived' in cols else '0'
+        sql=f"""SELECT id,rollout_path,{archived} FROM threads WHERE
+            rtrim(replace(cwd,'/','\\'),'\\') COLLATE NOCASE IN (?,?)"""
+        if 'source' in cols:sql+=" AND coalesce(source,'') NOT LIKE '%subagent%'"
+        if 'updated_at' in cols:sql+=" ORDER BY updated_at DESC,id"
+        else:sql+=" ORDER BY id"
+        rows=c.execute(sql+' LIMIT ?',(str(root),'\\\\?\\'+str(root),_sync_max_threads+1)).fetchall()
+    files=[];limited=len(rows)>_sync_max_threads
+    from segments import header
+    for tid,path,is_archive in rows[:_sync_max_threads]:
+        try:
+            if not isinstance(tid,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,100}',tid):raise ValueError()
+            # Reject non-local or outside paths before resolving a possibly
+            # stale database entry, even when CODEX_HOME is nested deeply.
+            if not isinstance(path,str) or not re.fullmatch(r'(?:\\\\\?\\)?[A-Za-z]:[\\/][^:\x00]+',path):raise ValueError()
+            indexed=Path(path.removeprefix('\\\\?\\'))
+            if '..' in indexed.parts or not any(indexed.is_relative_to(home/d) for d in ('sessions','archived_sessions')):raise ValueError()
+            file=log_file(path)
+            st=file.stat()
+            owner=header(file,st.st_size,st.st_mtime_ns)[0]
+            if owner and owner!=tid:raise ValueError()
+            parts=lineage(file,tid)
+            for i in reversed(range(len(parts))):
+                if not _sync_segment_scope(parts[i],root):
+                    parts=parts[i+1:]
+                    limited=True
+                    break
+            stale=bool(is_archive) or file.suffix=='.zst' or indexed.is_relative_to(home/'archived_sessions') or time.time()-st.st_mtime>1800
+            if parts:files.append((parts,stale))
+        except (OSError,ValueError,TypeError,zstd.ZstdError,RecursionError):
+            limited=True
+    return tuple(files),limited
+
+@lru_cache(maxsize=2)
+def _sync_summary(files,byte_cap,root):
+    # Cache at most two sets of normalized aggregates by immutable segment
+    # signatures. Appends, truncation and branch changes invalidate the key.
+    latest=(0,0,());spans=[];done=set();remaining=[byte_cap]
+    redacted=limited=False
+    now=int(time.time()*1000)
+    for parts,archived in files:
+        if not remaining[0]:
+            limited=True
+            break
+        try:
+            rows,partial=_recent_events(parts,_sync_marks,_sync_event,8192,remaining=remaining)
+        except (OSError,ValueError,zstd.ZstdError):
+            limited=True
+            continue
+        state,times,steps,incomplete,hidden=_sync_thread(rows,now,archived,root)
+        if state[:2]>latest[:2]:latest=state
+        spans.extend(times);done.update(steps)
+        limited|=partial or incomplete;redacted|=hidden
+    return latest,spans,sorted(done,reverse=True)[:_sync_max_events],limited,redacted
+
+def _project_sync(db,root):
+    files,partial=_sync_files(db,root)
+    (_,at,plan),spans,done,limited,redacted=_sync_summary(files,_dir_budget,root)
+    day,week,total=_sync_totals(spans,int(time.time()*1000))
+    return dict(plan=[dict(name=name,state=state) for name,state in plan],planAt=at,
+        todayMs=day,weekMs=week,totalMs=total,
+        events=[dict(at=when,kind='done',name=name) for when,name in done],
+        limited=limited or partial,redacted=redacted)
+
 def project(db,target,arg):
     action=arg['project']
-    if (action not in ('info','log','open') or set(arg)-{'id','project','cwd'}
+    if (action not in ('info','log','open','sync') or set(arg)-{'id','project','cwd'}
         or (not target or action!='info') and not arg.get('cwd')):raise ValueError()
     root,mtime=_project_root(db,target,arg.get('cwd'))
     data=dict(cwd=str(root),version='',source='')
@@ -834,6 +1034,8 @@ def project(db,target,arg):
     else:
         data['version'],data['source'],stamp,plugin=_project_manifest(root)
         mtime=max(mtime,stamp)
+        if action=='sync':
+            data['sync']=_project_sync(db,root)
         if action=='log':
             log,stamp=_project_log(root,data['source'],plugin)
             data.update(log)

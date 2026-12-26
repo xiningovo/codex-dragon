@@ -211,7 +211,7 @@ function createReader() {
   }
   return async function read({id = '', home = false, monitor=null, timeline=false,query='',cursor=0,favorites,at,turnId,project,cwd} = {},mode='') {
       const directory=mode==='directory',handoff=mode==='handoff';
-      if(mode==='project'&&(!['info','log','open'].includes(project)||
+      if(mode==='project'&&(!['info','log','open','sync'].includes(project)||
         (cwd!==undefined&&(typeof cwd!=='string'||!cwd||cwd.length>520))||
         (!id||project!=='info')&&!cwd))throw Error('无效的项目请求');
       if(handoff&&!id)throw Error('请先打开要交接的对话');
