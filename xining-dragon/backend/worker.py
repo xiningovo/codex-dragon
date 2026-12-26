@@ -303,11 +303,176 @@ def task_tree(db,target):
         if sum(1 for row in rows if row[1]=='working')>=33 or len(rows)>4096:break
     return _tree_summary(rows,f.suffix=='.zst' or time.time()-st.st_mtime>1800)
 
+# Only the opt-in conversation directory reads user_message events. Cache a
+# page source of short labels and match flags, never complete prompts or replies.
+from functools import lru_cache
+_dir_budget=64*1024*1024
+_dir_line=512*1024
+_dir_kinds=tuple(b'"'+name.encode()+b'"' for name in (
+    *_tree_phase,'user_message','agent_message','item_completed','turn_context'))
+_dir_request=re.compile(r'(?im)^[ \t]*##[ \t]+My request(?: for Codex)?[ \t]*:[ \t]*')
+
+def _dir_text(value):
+    if not isinstance(value,str):return ''
+    text=value.strip()
+    if text.startswith(('# AGENTS.md instructions','<environment_context>','<INSTRUCTIONS>',
+        '<permissions instructions>','<send_user_message_question_reply>','<response-annotations>',
+        '<app-context>','<developer_instructions>')):return ''
+    # Desktop attachments, selections and IDE context precede the typed query.
+    request=_dir_request.search(text)
+    if request:text=text[request.end():].strip()
+    elif text.startswith(('# Files mentioned by the user:', '# Response annotations:', '# Context from my IDE')):return ''
+    text=re.split(r'(?i)<(?:environment_context|response-annotations|INSTRUCTIONS|permissions instructions)>|<image[\s>]',text,1)[0]
+    text=re.sub(r'<\|image_\d+\|>',' ',text)
+    return ' '.join(text.split())
+
+def _dir_event(line,limit,query):
+    try:
+        row=json.loads(line)
+        if limit is not None and row.get('ordinal',-1)>=limit:return
+        p=row['payload']
+        tid=p.get('turn_id') or p.get('turnId') or row.get('turn_id','')
+        if not isinstance(tid,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,100}',tid):tid=''
+        title='';matched=reply=False
+        if row['type']=='turn_context':
+            if not tid:return
+            kind='context'
+        elif row['type']=='event_msg':
+            k=p.get('type')
+            if k in _tree_phase:
+                kind=_tree_phase[k]
+                reply=bool(p.get('last_agent_message'))
+            elif k=='user_message':
+                kind='user'
+                text=_dir_text(p.get('message'))
+                title=text if len(text)<=50 else text[:49]+'…'
+                matched=bool(query and query in text.casefold())
+            elif k=='agent_message' or k=='item_completed' and p['item'].get('type')=='AgentMessage':
+                if (p if k=='agent_message' else p['item']).get('phase') in ('commentary','analysis'):return
+                kind='reply';reply=True
+            else:return
+        else:return
+        at=int(datetime.fromisoformat(row['timestamp']).timestamp()*1000)
+        if at>0:return at,kind,tid,title,matched,reply
+    except (ValueError,KeyError,TypeError,AttributeError,OverflowError,OSError,RecursionError):return
+
+def _dir_events(parts,query):
+    # Prefer newer segments. Don't allocate a giant line for inline images,
+    # or read past a branch's byte / ordinal boundary.
+    budget=_dir_budget
+    limited=parts[0].continued
+    events=deque()
+    for part in reversed(parts):
+        if not budget or len(events)>=32768:
+            limited=True
+            break
+        packed=part.path.suffix=='.zst'
+        stop=part.stop if part.stop is not None else None if packed else part.size
+        rows=deque(maxlen=32768-len(events))
+        with rows_from(part.path) as stream:
+            pos=0;skip=False
+            if not packed and stop>budget:
+                pos=stop-budget
+                stream.seek(pos-1)
+                skip=stream.read(1)!=b'\n'
+                limited=True
+            while budget and (stop is None or pos<stop):
+                line=stream.readline(min(_dir_line,budget,stop-pos if stop is not None else budget))
+                if not line:break
+                pos+=len(line);budget-=len(line)
+                whole=line.endswith(b'\n')
+                if skip:
+                    skip=not whole
+                    continue
+                skip=not whole
+                head=line[:384]
+                if b'"event_msg"' not in head and b'"turn_context"' not in head:continue
+                if not any(key in head for key in _dir_kinds):continue
+                if skip:
+                    limited=True
+                    continue
+                event=_dir_event(line,part.ordinal,query)
+                if event:
+                    if len(rows)==rows.maxlen:limited=True
+                    rows.append(event)
+            if not budget and (stop is None or pos<stop):limited=True
+        events.extendleft(reversed(rows))
+    return events,limited
+
+@lru_cache(maxsize=1)
+def _dir_index(parts,query,stale):
+    events,limited=_dir_events(parts,query)
+    rows=[]
+    task=None
+    def finish():
+        if task and (started or user or task['end']) and (not query or matched):
+            if not task['title']:task['title']='未命名任务'
+            rows.append(task)
+    for at,kind,tid,title,hit,reply in events:
+        if task and (kind=='working' and started and (not tid or task['turnId']!=tid)
+                     or tid and task['turnId'] and task['turnId']!=tid):
+            if kind not in ('context','working','user'):continue
+            task['state']='inactive'
+            finish();task=None
+        if task is None:
+            if kind not in ('working','context','user'):continue
+            task=dict(turnId=tid,start=at,end=0,state='working',title='',hasReply=False)
+            started=user=matched=False
+        if tid and not task['turnId']:task['turnId']=tid
+        if kind=='working' and not started:
+            task['start']=at
+            started=True
+        if kind=='user':
+            user=True
+            if not task['title']:task['title']=title
+            matched=matched or hit
+        if reply:task['hasReply']=True
+        if kind in ('complete','interrupted','failed'):
+            task.update(end=max(at,task['start']),state=kind)
+            finish();task=None
+    if task:
+        if stale:task['state']='inactive'
+        finish()
+    rows.sort(key=lambda r:r['start'],reverse=True)
+    return rows,limited
+
+def directory(db,target,arg):
+    query=arg.get('query','')
+    cursor=arg.get('cursor',0)
+    favorites=arg.get('favorites')
+    at=arg.get('at')
+    turn_id=arg.get('turnId')
+    if at is not None and (type(at) is not int or at<=0):raise ValueError()
+    if turn_id is not None and (not isinstance(turn_id,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,100}',turn_id)):
+        raise ValueError()
+    if not target or not isinstance(query,str) or len(query)>256 or type(cursor) is not int or cursor<0:
+        raise ValueError()
+    if favorites is not None:
+        if not isinstance(favorites,list) or len(favorites)>1024 or any(
+                not isinstance(v,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,100}',v) for v in favorites):
+            raise ValueError()
+        favorites=set(favorites)
+    rows=[];limited=False
+    if favorites is None or favorites:
+        with closing(sqlite3.connect(db.as_uri()+'?mode=ro',uri=True,timeout=1)) as c:
+            entry=c.execute('SELECT rollout_path FROM threads WHERE id=?',(target,)).fetchone()
+        if entry:
+            file=log_file(entry[0])
+            stale=file.suffix=='.zst' or time.time()-file.stat().st_mtime>1800
+            rows,limited=_dir_index(lineage(file,target),' '.join(query.split()).casefold(),stale)
+            if at is not None or turn_id is not None:
+                exact=[r for r in rows if (at is None or r['start']==at) and (turn_id is None or r['turnId']==turn_id)]
+                rows=exact if len(exact)==1 else []
+            if favorites is not None:
+                rows=[r for r in rows if (r['turnId'] or str(r['start'])) in favorites]
+    return dict(rows=rows[cursor:cursor+40],total=len(rows),more=cursor+40<len(rows),limited=limited)
+
 def request(arg):
     target = arg.get('id','')
     if not isinstance(target,str) or not re.fullmatch(r'[A-Za-z0-9_-]{0,100}',target):
         raise ValueError()
     db = max(home.glob('state_*.sqlite'), key=lambda p:p.stat().st_mtime)
+    if arg.get('directory') is True:return {'directory':directory(db,target,arg)}
     if arg.get('timeline') is True:
         ids=arg.get('monitor')
         if isinstance(ids,list):
@@ -325,7 +490,7 @@ def request(arg):
     return bar(db,target)
 
 if __name__ == '__main__':
-    for line in sys.stdin:
+    for line in sys.stdin.buffer:
         try:
             response = request(json.loads(line))
             print(json.dumps(response,allow_nan=False,separators=(',',':')),flush=True)

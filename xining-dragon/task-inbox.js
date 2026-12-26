@@ -9,7 +9,7 @@ const xiInboxCss=`
 .dock .task-count[data-inbox]:hover{background:#89204c}
 .dock .task-count[data-inbox][data-small]{padding:0 4px;min-width:21px}
 .task-count[data-small] svg{display:none}
-.settings-page[data-inbox]>:not(.ib-panel){display:none!important}
+.settings-page[data-inbox]:not([data-directory])>:not(.ib-panel){display:none!important}
 .ib-panel{container:ib / inline-size;line-height:1.45;font-size:12px;color:#3f335b}
 .ib-panel button{min-height:29px;color:#60429b;font-weight:600;text-align:center;touch-action:manipulation;border-radius:7px}
 .ib-panel button:is(:hover,:focus-visible){background:#ede6fd;color:#462978}
@@ -212,7 +212,11 @@ function xiTaskInbox(ctx,controls,prefs,badge,tasks,current,labelFor,go,tree,cha
   const analysisMode={};
   function history(parent,r){
     const box=el('div','ib-history','',parent);
-    if(r.steps)el('div','ib-when','步骤 '+(r.steps.split('c').length-1)+' / '+r.steps.length,box);
+    const tools=el('div','cn-history','',box);
+    if(r.steps)el('div','ib-when','步骤 '+(r.steps.split('c').length-1)+' / '+r.steps.length,tools);
+    if(!r.approx){
+      const origin=button(tools,'origin','定位原文',()=>ui.navLocate?.(r.id,r.start,origin));
+    }
     if(r.end)xiStepPanel(box,analysisMode).show(r.id,r,rows.filter(item=>item.id===r.id));
     const lines=el('ol','tt-lines','',box);
     line(lines,r.approx?'开始观察':'任务开始',r.start,'done');

@@ -226,7 +226,8 @@ function xiTaskBoard(controls,tasks,current,labelFor,go,tree,monitor,inbox,dismi
   function tick(now){
     if(page.hidden||page.closest('[hidden]'))return;
     const activeIds=[...tasks].filter(([,t])=>active(t)).map(([id])=>id);
-    put(count,activeIds.length?activeIds.length+' 项活跃':'查看任务');
+    put(count,activeIds.length?String(activeIds.length):'');
+    entry.setAttribute('aria-label','多任务实时看板'+(activeIds.length?' · '+activeIds.length+' 项活跃':''));
     if(panel.hidden||document.hidden)return;
     const ids=activeIds.map(id=>({id,priority:rank(id,now)}));
     ids.sort((a,b)=>a.priority-b.priority||Number(b.id===current())-Number(a.id===current())||

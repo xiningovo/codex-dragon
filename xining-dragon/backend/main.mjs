@@ -209,7 +209,12 @@ function createReader() {
     });
     return proc;
   }
-  return async function read({id = '', home = false, monitor=null, timeline=false} = {}) {
+  return async function read({id = '', home = false, monitor=null, timeline=false,query='',cursor=0,favorites,at,turnId} = {},directory=false) {
+      if(directory&&(!id||typeof query!=='string'||query.length>256||
+        !Number.isSafeInteger(cursor)||cursor<0||at!==undefined&&(!Number.isSafeInteger(at)||at<=0)||
+        turnId!==undefined&&(typeof turnId!=='string'||!/^[-a-zA-Z0-9_]{1,100}$/.test(turnId))||
+        favorites!==undefined&&(!Array.isArray(favorites)||favorites.length>1024||
+          !favorites.every(k=>typeof k==='string'&&/^[-a-zA-Z0-9_]{1,100}$/.test(k)))))throw Error('无效的目录请求');
       if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{0,100}$/.test(id) || queue.length >= 6)
         throw new Error('无效的用量请求');
       clearTimeout(idle);
@@ -217,7 +222,8 @@ function createReader() {
       return new Promise((resolve,reject) => {
         const timer = setTimeout(() => {end(proc); proc.kill();}, 16000);
         queue.push({resolve,reject,timer});
-        proc.stdin.write(JSON.stringify({id,home:!!home && !id,monitor,timeline:timeline===true})+'\n');
+        const input=directory?{id,directory,query,cursor,favorites,at,turnId}:{id,home:!!home&&!id,monitor,timeline:timeline===true};
+        proc.stdin.write(JSON.stringify(input)+'\n');
       });
   };
 }
@@ -955,6 +961,8 @@ function createTaskInbox(dataDir,readTree,clock=Date.now){
 
 export default function localUsage({dataDir} = {}) {
   const readSummary = createReader(), readBar = createReader(), readTree = createReader();
+  // Keep directory searches off the real-time monitor's worker queue.
+  const readDirectory=createReader();
   const inbox=createTaskInbox(dataDir,readTree);
   const desktopWatch=createDesktopWatch(dataDir,readTree,windowsNotice,Date.now,inbox);
   const pluginUpdate=createUpdater(dataDir);
@@ -1205,6 +1213,7 @@ export default function localUsage({dataDir} = {}) {
       return true;
     },
     async snapshot(args = {}) {
+      if(args.directory===true)return readDirectory(args,true);
       if(args.timeline===true&&args.id)return readTree({id:args.id,timeline:true});
       if (!args.home || args.id) return readBar(args);
       // A full history scan and the selected chat never share a busy pipe.

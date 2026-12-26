@@ -178,6 +178,9 @@ function xiTaskTree(ctx,ui,head,tasks,current,labelFor,progress,prefs){
   const title=el('div','tt-head','',box);
   el('strong','','时间树',title);
   const select=el('select','tt-select','',title);select.setAttribute('aria-label','查看对话的时间树');
+  const origin=el('button','cn-origin','定位原文',title);
+  origin.type='button';origin.hidden=true;
+  origin.onclick=()=>{if(record?.start)ui.navLocate?.(key,record.start,origin)};
   const empty=el('div','tt-empty','',box);
   const content=el('div','tt-content','',box);
   const top=el('div','tt-title','',content),stateEl=el('b','tt-state','',top);
@@ -258,6 +261,7 @@ function xiTaskTree(ctx,ui,head,tasks,current,labelFor,progress,prefs){
       return;
     }
     retry.hidden=!failed;
+    origin.hidden=!key||!reading?.data||failed;
     empty.hidden=content.hidden=false;
     if(!key||!reading){
       delete box.dataset.state;
@@ -338,6 +342,9 @@ function xiTaskTree(ctx,ui,head,tasks,current,labelFor,progress,prefs){
     if(disposed)return;
     const now=Date.now(),id=current();
     const mounted=!document.hidden&&box.isConnected;
+    // This subview covers the tree only temporarily. Preserve the selected
+    // record and its focus target until the user returns to the tree.
+    if(page.hasAttribute('data-directory')){lastSecond=-1;return}
     const panel=mounted&&!page.hidden&&!page.closest('[hidden]')&&!page.hasAttribute('data-inbox')&&!page.hasAttribute('data-board');
     if(panel!==viewing){
       viewing=panel;lastSecond=-1;
