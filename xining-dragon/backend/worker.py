@@ -109,6 +109,10 @@ from datetime import datetime
 from segments import lineage
 from metrics import rows_from,_PHASE
 
+# Keep the compatibility phase ('interrupted') for the host. Only explicit
+# task-level failures get a distinct flag in the timeline and monitor.
+_tree_phase={**_PHASE,'task_failed':'failed','turn_failed':'failed'}
+
 _tree_cache=OrderedDict()
 _tree_kinds={
     'CommandExecution':'command','FileChange':'change','WebSearch':'search',
@@ -128,7 +132,7 @@ def _tree_event(line,limit=None):
             if not m or limit is not None or not line.endswith(b'\n'):return
             kind=m[2].decode()
             at=int(datetime.fromisoformat(m[1].decode()).timestamp()*1000)
-            if kind in _PHASE:return (at,_PHASE[kind],None)
+            if kind in _tree_phase:return (at,_tree_phase[kind],None)
             if kind=='item_completed':
                 t=re.search(rb'"item"\s*:\s*\{\s*"type"\s*:\s*"([a-zA-Z]+)"',head)
                 if t and t[1].decode() in _tree_kinds:return (at,_tree_kinds[t[1].decode()],None)
@@ -139,9 +143,15 @@ def _tree_event(line,limit=None):
         p=row['payload']
         kind=p['type']
         if row['type']=='event_msg':
-            if kind in _PHASE:
+            if kind in _tree_phase:
                 duration=p.get('duration_ms')
-                return (at,_PHASE[kind],duration if type(duration) is int and 0<duration<604800000 else None)
+                return (at,_tree_phase[kind],duration if type(duration) is int and 0<duration<604800000 else None)
+            if kind=='item_started':
+                name=p['item'].get('type')
+                if name in _tree_kinds:return (at,'activity',_tree_kinds[name])
+                return
+            if kind in ('exec_command_begin','patch_apply_begin','web_search_begin'):
+                return (at,'activity',{'exec_command_begin':'command','patch_apply_begin':'change','web_search_begin':'search'}[kind])
             if kind=='item_completed':
                 item=p['item']
                 name=item.get('type')
@@ -205,16 +215,22 @@ def _tree_summary(rows,stale):
         if kind=='working':
             turn=dict(start=at,state='working',end=None,events=[],steps='',samples=[],actions=0)
             continue
-        if kind in ('interrupted','complete'):
+        if kind in ('interrupted','complete','failed'):
             if not turn or turn['end'] is not None:
                 if not value:continue
                 turn=dict(start=at-value,state='working',end=None,events=[],steps='',samples=[],actions=0)
+            if kind=='failed':
+                turn['failed']=True
+                kind='interrupted'
             turn.update(state=kind,end=max(at,turn['start']))
             if kind=='complete':
                 ms=at-turn['start']
                 if 1000<=ms<=86400000:prior.append([ms,turn['actions']])
             continue
         if not turn or turn['end'] is not None or at<turn['start']:continue
+        if at>=turn.get('lastAt',0):
+            turn.update(lastAt=at,activity=value if kind=='activity' else kind)
+        if kind=='activity':continue
         if kind=='plan':
             old=turn['steps']
             if old==value:continue
@@ -256,7 +272,17 @@ def request(arg):
     if not isinstance(target,str) or not re.fullmatch(r'[A-Za-z0-9_-]{0,100}',target):
         raise ValueError()
     db = max(home.glob('state_*.sqlite'), key=lambda p:p.stat().st_mtime)
-    if arg.get('timeline') is True:return {'timeline':task_tree(db,target)}
+    if arg.get('timeline') is True:
+        ids=arg.get('monitor')
+        if isinstance(ids,list):
+            if len(ids)>4 or any(not isinstance(k,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,100}',k) for k in ids):
+                raise ValueError()
+            result=[]
+            for tid in ids:
+                try:result.append(task_tree(db,tid))
+                except (OSError,ValueError,sqlite3.Error,zstd.ZstdError):result.append(None)
+            return result
+        return {'timeline':task_tree(db,target)}
     if isinstance(arg.get('monitor'),list):return phases(db,arg['monitor'][:32])
     if arg.get('home') is True and not target:
         return summary(db)

@@ -25,7 +25,9 @@ def _read_marker(line):
         if kind=='token_count':
             return kind,p.get('info')
         if kind in _PHASE:
-            return kind,dict(state=_PHASE[kind],at=int(datetime.fromisoformat(e['timestamp']).timestamp()*1000))
+            phase=dict(state=_PHASE[kind],at=int(datetime.fromisoformat(e['timestamp']).timestamp()*1000))
+            if kind in ('task_failed','turn_failed'):phase['failed']=True
+            return kind,phase
     except (ValueError,KeyError,TypeError,AttributeError,OverflowError):pass
     return None
 

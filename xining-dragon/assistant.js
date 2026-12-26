@@ -240,7 +240,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
  const memory=new Map();
  const load=(k,f)=>{try{return ctx.storage?.get(k)??memory.get(k)??f}catch{return memory.get(k)??f}};
  const save=(k,v)=>{memory.set(k,v);try{ctx.storage?.set(k,v)}catch{}};
- const prefs={progressMode:'full',low:true,tasks:true,warmResult:true,interact:true,outfit:'classic',cycle:false,voice:false,
+ const prefs={progressMode:'full',monitor:true,quietMinutes:'3',low:true,tasks:true,warmResult:true,interact:true,outfit:'classic',cycle:false,voice:false,
    idleMoves:true,gaze:true,daySky:true,warmMotion:true,dressClock:false,foxPal:false,catPal:false,bunnyPal:false,duckPal:false,
    scene:'auto',updates:true,stories:true,loop:false,rest:'0',festival:true,birthday:'',edge:false,report:false,...load('assistant-v1',{})};
  xiRimDefaults(prefs);
@@ -268,11 +268,22 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
  const progressMode=option('progressMode','实时任务进度条',[['full','完整模式'],['compact','精简模式'],['off','隐藏']],events);
  progressMode.parentElement.classList.add('tp-pref');
  events.querySelector('.tt-jump').after(progressMode.parentElement);
- progress.bind(id=>{
+ xiMonitorSettings(prefs,option,progressMode.parentElement);
+ const monitor=xiTaskMonitor(ctx,prefs,tasks,()=>visibleId,id=>labelFor(id),tree,(id,t,failed)=>{
+   if(tasks.get(id)!==t)return;
+   if(failed){
+     t.failed=true;dirty=true;tree.transition(id,'interrupted',t.at,false,true);
+   }else if(t.notify&&id!==visibleId){
+     enqueue('tasks','其他对话有新进展',labelFor(id)+' · 已停止',id,null,'interrupted');
+   }
+ });
+ controls.ui.monitorDetail=monitor.detail;
+ function openTree(id){
    if(active)dismiss();
    tree.selectTask(id);
    controls.shortcut('tasks');
- },tree.refresh);
+ }
+ progress.bind(openTree,tree.refresh);
  const list=el('div','tasks','',events),tip=el('small','','',events);
  const badge=el('button','size task-count','',dock);
  badge.type='button';badge.hidden=true;badge.title='查看其他对话的任务';
@@ -286,7 +297,10 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
  const close=el('button','dismiss','×',row);close.type='button';close.setAttribute('aria-label','收起本条提醒');
  const body=el('div','alert-body','',box);
  const jump=el('button','jump','前往对话',box);jump.type='button';
- function dismiss(){if(!active)return;active=null;box.hidden=true;delete dock.dataset.alert;layout()}
+ const card=xiMonitorCard(box,()=>{if(active?.issue)openTree(active.id)},()=>{
+   if(active?.issue){monitor.snooze(active,Date.now());dismiss()}
+ });
+ function dismiss(){if(!active)return;active=null;card(null);box.hidden=true;delete dock.dataset.alert;layout()}
  close.onclick=dismiss;
  jump.onclick=()=>{if(go(active?.id))dismiss();else jump.textContent='请先在侧栏展开对应项目'};
  function changed(){
@@ -306,6 +320,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
    input.dataset.option=k;
    input.onchange=()=>{prefs[k]=choices?input.value:input.checked;
      if(k==='rest')start=Date.now();
+     if(k==='monitor'||k==='quietMinutes'){monitor.reset();if(active?.issue)dismiss();tree.refresh()}
      if(k==='outfit')return wear(input.value);
      if(['dressClock','cycle','festival'].includes(k))prefs.manualSpan='';
      changed();if(k==='voice'&&prefs.voice)say('hello')};
@@ -703,7 +718,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
        const after=rows[i];
        if(tasks.get(id)!==t||id===visibleId||!after)continue;
        if(after.state==='inactive'){tasks.delete(id);dirty=true;continue}
-       if(['complete','interrupted'].includes(after.state)&&after.at>=t.at-1000)observe(id,after.state);
+       if(['complete','interrupted'].includes(after.state)&&after.at>=t.at-1000)observe(id,after.state,true,after.failed===true);
      }
    }catch{}finally{probing=false}
  }
@@ -716,14 +731,19 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
    tree.update();
    if(!front()){start=now;return}
    if(lastTick&&now-lastTick>60000)start=now;
-   lastTick=now;reconcile(now);
+   lastTick=now;reconcile(now);monitor.tick(now);
    if(+prefs.rest&&now-start>=prefs.rest*60000){
      start=now;enqueue('rest','休息一下吧','已连续使用 '+prefs.rest+' 分钟，起来走走、看看远处吧。',null,null,'rest');
    }
    if(blocked()){box.hidden=true;return}
    if(active){
      if(controls.panel()){box.hidden=true;return}
-     if(now>=active.end||active.id===visibleId){dismiss();return}
+     if(now>=active.end||(!active.issue&&active.id===visibleId)){dismiss();return}
+     if(active.issue){
+       const data=monitor.card(active,now);
+       if(!data){dismiss();return}
+       if(active.second!==Math.floor(now/1000)){active.second=Math.floor(now/1000);card(data)}
+     }
      box.hidden=false;return;
    }
    if(controls.panel()||!dock.isConnected||dock.parentNode?.host?.hidden)return;
@@ -735,8 +755,8 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
    const alerts=prefs.low&&limits.some(r=>r?.left!=null&&r.left<=20)?xiAllowance(limits,load('low-alerts',{}),now):[];
    if(alerts.length)enqueue('low','额度提醒',alerts.map(a=>(a.i?'每周':'5 小时')+'剩余 '+a.left+'%').join('\n'),null,null,'low',alerts);
    let item;
-   while((item=queue.shift())){
-     if(item.once&&load('last-'+item.option,'')===item.once||item.id===visibleId)continue;
+   while((item=monitor.next(now)||queue.shift())){
+     if(item.once&&load('last-'+item.option,'')===item.once||!item.issue&&item.id===visibleId)continue;
      if(item.once)save('last-'+item.option,item.once);
      if(item.alerts){
        item.alerts=xiAllowance(limits,load('low-alerts',{}),now);
@@ -746,9 +766,10 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
        for(const a of item.alerts)seen[a.i]={level:a.level,reset:a.reset};
        save('low-alerts',seen);motion.react?.('worried');
      }
-     active={...item,end:now+(item.option==='report'?18000:9500)};
-     title.textContent=item.label;body.textContent=item.text;
-     jump.hidden=!item.id;jump.textContent='前往对话';
+     active={...item,end:now+(item.issue?.kind==='back'?4500:item.issue?14000:item.option==='report'?18000:9500)};
+     title.textContent=item.label;body.hidden=!!item.issue;body.textContent=item.text||'';
+     jump.hidden=!!item.issue||!item.id;jump.textContent='前往对话';
+     card(item.issue?monitor.card(item,now):null);
      dock.dataset.alert=item.option;box.hidden=false;
      if(item.voice==='recovered')motion.react?.('happy');
      if(item.voice)say(item.voice);
@@ -789,7 +810,8 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
      if(id!==visibleId&&['working','waiting'].includes(t.state)){count++;if(t.state==='waiting')waiting++}
      const b=el('button','','',list);b.type='button';b.dataset.state=t.state;
      el('span','',id===visibleId?'当前对话':labelFor(id),b);
-     el('b','',names[t.state],b);
+     b.toggleAttribute('data-failed',!!t.failed);
+     el('b','',t.failed?'执行失败':names[t.state],b);
      b.onclick=()=>{if(id===visibleId){controls.close();return}
        if(!go(id))tip.textContent='请先在侧栏展开对应项目。'};
    }
@@ -801,18 +823,22 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
    tip.textContent=rows.length?'仅列出本次打开后观察到的对话':'暂无任务动态';
  }
  let completedAt=0;
- function observe(id,state,notify=true){
+ function observe(id,state,notify=true,failed=false){
    if(!id||!/^[\w-]{1,100}$/.test(id)||!names[state])return;
    const old=tasks.get(id);
-   if(old?.state===state)return;
+   if(old?.state===state){
+     if(failed&&!old.failed){old.failed=true;dirty=true;tree.transition(id,state,old.at,false,true)}
+     return;
+   }
    const at=Date.now(),finished=state==='complete'&&(old?.state==='working'||old?.state==='waiting');
    if(finished)completedAt=at;
-   tree.transition(id,state,at);
-   dirty=true;tasks.delete(id);tasks.set(id,{state,at,finished});
+   tree.transition(id,state,at,false,failed);
+   const observed=old?.state==='working'||old?.state==='waiting';
+   dirty=true;tasks.delete(id);tasks.set(id,{state,at,finished,failed,observed,notify});
    if(tasks.size>32)tasks.delete(tasks.keys().next().value);
    for(let i=queue.length-1;i>=0;i--)if(queue[i].id===id)queue.splice(i,1);
    if(active?.id===id)dismiss();
-   if(notify&&id!==visibleId&&state!=='working'){
+   if(notify&&id!==visibleId&&state!=='working'&&!(prefs.monitor&&['waiting','interrupted'].includes(state))){
      enqueue('tasks',state==='waiting'?'有任务需要确认':'其他对话有新进展',labelFor(id)+' · '+names[state],id,null,state);
    }
  }
@@ -820,7 +846,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
  const target=p=>String(p?.threadId||p?.thread_id||'');
  on('turn/started',p=>{
    const id=target(p);
-   if(p?.turn?.id&&tasks.get(id)?.state==='working')tree.transition(id,'working',Date.now(),true);
+   if(p?.turn?.id&&tasks.get(id)?.state==='working'){monitor.reset(id);tree.transition(id,'working',Date.now(),true)}
    observe(id,'working');
  });
  on('turn/plan/updated',p=>tree.plan(target(p),p));
@@ -831,7 +857,8 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
  });
  on('turn/completed',p=>{const id=target(p);
    for(const [k,v] of requests)if(v===id)requests.delete(k);
-   observe(id,['failed','interrupted','cancelled'].includes(p?.turn?.status)?'interrupted':'complete')});
+   const status=p?.turn?.status;
+   observe(id,['failed','interrupted','cancelled'].includes(status)?'interrupted':'complete',true,status==='failed')});
  for(const k of ['item/tool/requestUserInput','item/commandExecution/requestApproval','item/fileChange/requestApproval','item/permissions/requestApproval','mcpServer/elicitation/request'])
    on(k,p=>{const id=target(p);if(id){if(p.requestId!=null)requests.set(p.requestId,id);observe(id,'waiting')}});
  for(const k of ['serverRequest/resolved','item/tool/userInputAnswered','item/approval/responded'])
@@ -888,14 +915,14 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
      if(waiting||outstanding)observe(id,'waiting',false);
      else if(phase?.state==='working'||transition||tasks.get(id)?.state==='working'||tasks.get(id)?.state==='waiting'){
        const t=tasks.get(id);
-       if(phase&&(!t||phase.at>=t.at-1500||t.state==='waiting'))observe(id,phase.state,false);
+       if(phase&&(!t||phase.at>=t.at-1500||t.state==='waiting'))observe(id,phase.state,false,phase.failed===true);
      }
      if(transition){
        for(const [k,v] of requests)if(v===id)requests.delete(k);
-       if(phase)observe(id,phase.state,false);
+       if(phase)observe(id,phase.state,false,phase.failed===true);
        say(transition);
      }
    },
-   dispose(){disposed=true;tree.dispose();studio.dispose();controls.ui.openStudio=controls.ui.closeStudio=null;controls.ui.leaveLook=controls.ui.onLook=controls.ui.leaveActions=controls.ui.onActions=null;rimPanel.dispose();motion.onStory?.(null);motion.onFrame?.(null);for(const fn of stops)fn()}
+   dispose(){disposed=true;monitor.dispose();controls.ui.monitorDetail=null;tree.dispose();studio.dispose();controls.ui.openStudio=controls.ui.closeStudio=null;controls.ui.leaveLook=controls.ui.onLook=controls.ui.leaveActions=controls.ui.onActions=null;rimPanel.dispose();motion.onStory?.(null);motion.onFrame?.(null);for(const fn of stops)fn()}
  };
 }

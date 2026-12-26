@@ -121,10 +121,11 @@ function xiTaskReading(s,r,failed,now){
   const done=steps.split('c').length-1;
   const pct=steps.length?Math.round(done*100/steps.length):0;
   const actions=data?.actions||0;
-  const label=xiTreeStates[state];
+  const taskFailed=state==='interrupted'&&(data?.failed===true||s?.taskFailed===true);
+  const label=taskFailed?'执行失败':xiTreeStates[state];
   const used=stale?'—':xiTreeDuration(elapsed);
   let leftText=live?'估算中':stale?'—':xiTreeClock(end);
-  let hint='',extra='';
+  let hint='',extra='',estimate=0;
   if(failed){if(live)leftText='暂无';hint=data?'读取失败，显示最近记录':'暂时无法读取本机记录'}
   else if(stale)hint='本轮长时间没有更新，已暂停估时';
   else if(pending){leftText='已暂停';hint='等待你确认后继续估时'}
@@ -132,13 +133,19 @@ function xiTaskReading(s,r,failed,now){
     const eta=xiTreeEstimate(data||{actions:0,history:[]},elapsed,steps,marks,activeTime);
     hint=eta.hint;
     if(eta.left){
+      estimate=elapsed+eta.left;
       leftText='约 '+xiTreeDuration(eta.left,true);
       extra='预计共 '+xiTreeDuration(elapsed+eta.left,true);
     }else leftText=done&&done===steps.length?'收尾中':'待估算';
   }else if(final&&steps.length>done)hint='任务已结束，计划仍有未勾选的步骤';
   if(windows.length&&!extra)extra='等待 '+xiTreeDuration(Math.max(0,end-start-elapsed));
   return {state,live,start,end,data,pending,final,stale,windows,steps,done,pct,actions,label,
-    used,leftText,hint,extra,observed:!data};
+    elapsed,estimate,taskFailed,used,leftText,hint,extra,observed:!data};
+}
+function xiTaskRecord(t){
+  return t&&Object.hasOwn(xiTreeStates,t.state)&&Number.isSafeInteger(t.start)&&
+    typeof t.steps==='string'&&/^[pac]{0,100}$/.test(t.steps)&&Array.isArray(t.samples)&&
+    Array.isArray(t.history)&&Array.isArray(t.events)?t:null;
 }
 function xiTaskTree(ctx,ui,head,tasks,current,labelFor,progress){
   const page=ui.pages.tasks,box=el('div','task-tree','',page);
@@ -166,9 +173,10 @@ function xiTaskTree(ctx,ui,head,tasks,current,labelFor,progress){
   const [timeLabel,time]=metric(),[leftLabel,left]=metric();
   const meta=el('div','tt-meta','',content);
   const total=el('span','','',meta),source=el('span','','',meta);
+  const monitorNote=el('div','tm-note','',content);monitorNote.hidden=true;
   const lines=el('ol','tt-lines','',content);
   const retry=el('button','tt-retry','重新读取',box);retry.type='button';
-  let viewing=false,disposed=false,selected='',key='',lastCurrent='',generation=0,busy=false;
+  let received=0,viewing=false,disposed=false,selected='',key='',lastCurrent='',generation=0,busy=false;
   let lastPaint='',options='',next=0,open=false,expanded=false,failed=false,record=null,lastSecond=-1;
   const sessions=new Map();
   function session(id){
@@ -178,12 +186,13 @@ function xiTaskTree(ctx,ui,head,tasks,current,labelFor,progress){
     }
     return sessions.get(id);
   }
-  function transition(id,state,at=Date.now(),fresh=false){
+  function transition(id,state,at=Date.now(),fresh=false,taskFailed=false){
     if(!id||!Object.hasOwn(xiTreeStates,state))return;
     const s=session(id),was=s.state;
+    if(state==='interrupted'&&taskFailed)s.taskFailed=true;
     if(!fresh&&state===was)return;
     if(fresh||((state==='working'||state==='waiting')&&!['working','waiting'].includes(was))){
-      s.periods=[];s.samples=[];s.steps='';s.start=at;s.turn='';
+      s.periods=[];s.samples=[];s.steps='';s.start=at;s.turn='';s.taskFailed=false;
       if(id===key)clear();
     }
     if(was==='waiting'&&s.periods.length)s.periods.at(-1)[1]=at;
@@ -228,6 +237,9 @@ function xiTaskTree(ctx,ui,head,tasks,current,labelFor,progress){
     const {state,live,start,end,data,pending,final,stale,windows,steps,done,pct,actions,label,
       used,leftText,hint,extra}=reading;
     box.dataset.state=state;stateEl.textContent=label;
+    const note=ui.monitorDetail?.(key,now);
+    monitorNote.hidden=!note;
+    if(note){monitorNote.dataset.tone=note.kind;monitorNote.textContent=note.text}
     summary.textContent=steps?'步骤 '+done+' / '+steps.length+' · '+pct+'%':actions?'已记录 '+actions+' 项活动':'暂无分步计划';
     gauge.hidden=!steps;
     if(steps){
@@ -240,7 +252,7 @@ function xiTaskTree(ctx,ui,head,tasks,current,labelFor,progress){
     left.textContent=leftText;
     meta.hidden=!extra&&!hint;total.textContent=extra;source.textContent=hint;
     const events=data?.events||[];
-    const signature=JSON.stringify([key,state,start,data?.end,steps,events,windows,expanded]);
+    const signature=JSON.stringify([key,state,label,start,data?.end,steps,events,windows,expanded]);
     if(signature===lastPaint)return;
     lastPaint=signature;lines.replaceChildren();
     node(data?'任务开始':'开始观察',start,'done');
@@ -266,10 +278,8 @@ function xiTaskTree(ctx,ui,head,tasks,current,labelFor,progress){
     try{
       const result=await ctx.backend.call('snapshot',{id,timeline:true},{timeout:9000});
       if(disposed||token!==generation)return;
-      const t=result?.timeline;
-      record=t&&Object.hasOwn(xiTreeStates,t.state)&&Number.isSafeInteger(t.start)&&
-        typeof t.steps==='string'&&/^[pac]{0,100}$/.test(t.steps)&&Array.isArray(t.samples)&&
-        Array.isArray(t.history)&&Array.isArray(t.events)?t:null;
+      record=xiTaskRecord(result?.timeline);
+      received=Date.now();
       failed=false;
     }catch{if(token===generation)failed=true}
     finally{
@@ -322,5 +332,14 @@ function xiTaskTree(ctx,ui,head,tasks,current,labelFor,progress){
   content.hidden=retry.hidden=true;
   return {update,transition,plan,refresh,
     selectTask(id){lastCurrent=current();selected=id},
+    recent(id,now){
+      if(id!==key)return null;
+      if(record&&!failed&&now-received<6500)return {record,received};
+      return busy?{busy:true}:null;
+    },
+    reading(id,raw,now){
+      const r=xiTaskRecord(raw);
+      return r?xiTaskReading(sessions.get(id),r,false,now):null;
+    },
     dispose(){disposed=true;generation++;sessions.clear();progress.dispose();ui.onTaskTree=null}};
 }

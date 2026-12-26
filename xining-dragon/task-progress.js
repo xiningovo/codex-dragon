@@ -104,14 +104,14 @@ function xiTaskProgress(dock,controls,prefs,area,blocked){
   function paint(){
     const {state,steps,done,pct,actions,used,leftText,hint,observed,title,live}=latest;
     const index=steps.indexOf('a'),background=shown!==lastCurrent;
-    const status=labels[state],known=!!steps,detail=index>=0&&live?'第 '+(index+1)+'/'+steps.length+' 步':
+    const status=latest.taskFailed?'执行失败':labels[state],known=!!steps,detail=index>=0&&live?'第 '+(index+1)+'/'+steps.length+' 步':
       known?done+'/'+steps.length+' 步':actions?actions+' 项活动':'';
     const task=background?'后台':'当前对话';
     const time=(observed?'观察 ':live?'已用 ':'用时 ')+used;
     const eta=state==='working'?(leftText.startsWith('约 ')?'还需'+leftText:leftText==='待估算'?'暂无估时':leftText):
       state==='waiting'?'估时暂停':leftText+' 结束';
     const many=available.length>1,pos=available.indexOf(shown)+1;
-    const sig=[shown,small,state,detail,pct,time,eta,hint,background,title,available.length,pos].join('|');
+    const sig=[shown,small,state,status,detail,pct,time,eta,hint,background,title,available.length,pos].join('|');
     if(sig===signature)return;
     signature=sig;
     box.dataset.state=state;

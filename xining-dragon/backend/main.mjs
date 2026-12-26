@@ -457,8 +457,12 @@ export default function localUsage({dataDir} = {}) {
   }
   return {
     pluginUpdate,speak,diagnosticExport,stabilityEvent,stabilityHistory,
-    async background({ids}={}){
+    async background({ids,timeline=false}={}){
       if(!Array.isArray(ids)||ids.length>32||ids.some(id=>typeof id!=='string'||!/^[-\w]{1,100}$/.test(id)))throw Error('任务编号不正确');
+      if(timeline===true){
+        if(ids.length>4)throw Error('单次最多读取四项任务');
+        return readTree({monitor:ids,timeline:true});
+      }
       return readSummary({monitor:ids});
     },
     async startupUpdate(args){
