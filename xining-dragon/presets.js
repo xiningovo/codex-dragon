@@ -273,10 +273,28 @@ function xiStyleShelf({parent,action,load,save,cards,scenes,readCurrent,apply,un
     }
     return saved.length;
   }
+  const reduced=window.matchMedia?.('(prefers-reduced-motion: reduce)');
+  const motionChanged=()=>refresh(new Date());
+  function refreshScene(s,now,replay){
+    const sky=s.scene==='auto'?xiNewLooks[s.outfit].sky:s.scene==='daylight'?xiDaylight(now.getHours()):s.scene;
+    const play=sky!=='off'&&!reduced?.matches;
+    if(!replay&&fx.dataset.sky===sky&&fx.hasChildNodes()===play)return;
+    fx.replaceChildren();fx.dataset.sky=sky;
+    if(!play)return;
+    const rising=['foxfire','clouds','firefly','pearls','dream','foam'].includes(sky);
+    for(let i=0;i<6;i++){
+      const n=el('i','',xiSceneGlyph(sky,i),fx);
+      n.style.setProperty('--delay',i*85+'ms');n.style.setProperty('--start',i*16+'%');
+      n.style.left=[10,78,3,85,14,67][i]+'%';
+      n.style.top=((rising?62:0)+i*7%23)+'%';
+    }
+  }
   let lastTheme='';
-  function refresh(now){
+  function refresh(now,replay=false){
     if(!item||box.closest('[hidden]')||document.hidden)return;
     const s=item;
+    // The character scene also belongs to legacy presets without a landscape.
+    refreshScene(s,now,replay);
     strip.hidden=!s.landscape;
     if(s.landscape===undefined){
       weather.textContent='保留当前风景与散步设置';return;
@@ -302,29 +320,23 @@ function xiStyleShelf({parent,action,load,save,cards,scenes,readCurrent,apply,un
   function preview(s){
     item=s;
     setEditor(false);describe();selection();
-    const p=s.pal?xiPartners[s.outfit]:null,costume=xiNewLooks[s.outfit];
-    const sky=s.scene==='auto'?costume.sky:s.scene==='daylight'?xiDaylight(new Date().getHours()):s.scene;
+    const p=s.pal?xiPartners[s.outfit]:null;
     sample.style.setProperty('--wash',p?.wash||'#eee7fa');
     sample.style.setProperty('--tone',p?.tone||'#6f5399');
     details.textContent=sceneMap.get(s.scene);
     dimensions.textContent=s.size+' px'+(p?' · '+p.trick:'');
-    portrait();refresh(new Date());
+    portrait();refresh(new Date(),true);
     companion.hidden=!p;
     if(p)xiPalPainter(companion,s.outfit)?.('idle',0,'',0);
-    fx.replaceChildren();fx.dataset.sky=sky;
-    if(sky!=='off'&&!window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches){
-      for(let i=0;i<6;i++){
-        const n=el('i','',({rain:'╱',snow:'❄',stars:'✦',osmanthus:'✿',meadow:'❀',sugar:'♡',sunrise:'☀',petals:'❀'})[sky]||'',fx);
-        n.style.setProperty('--delay',i*85+'ms');n.style.setProperty('--start',i*16+'%');
-        n.style.left=[10,78,3,85,14,67][i]+'%';
-        n.style.top=((['foxfire','clouds','firefly','pearls','dream','foam'].includes(sky)?62:0)+i*7%23)+'%';
-      }
-    }
     note('「保存当前」记录身上的搭配，最多 6 套。');
   }
   function show(yes){
     box.hidden=!yes;
-    if(!yes){confirm=false;fx.replaceChildren();return}
+    if(!yes){
+      reduced?.removeEventListener?.('change',motionChanged);
+      confirm=false;fx.replaceChildren();return;
+    }
+    reduced?.addEventListener?.('change',motionChanged);
     if(!tabs.childElementCount){
       for(const [i,s] of samples.entries()){
         const p=xiPartners[s.outfit],b=action(tabs,'','',()=>preview(s));

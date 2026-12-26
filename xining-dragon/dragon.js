@@ -102,6 +102,10 @@ function xiSheetRows(key){
 function xiDaylight(hour){
   return hour>=6&&hour<11?'sunrise':hour>=11&&hour<18?'meadow':'firefly';
 }
+// The other scenes draw shapes in CSS. Keep the wardrobe and live bursts in sync.
+function xiSceneGlyph(sky,i){
+  return ({sunrise:i%2?'✦':'☀',meadow:i%2?'✿':'❀',stars:'✦',rain:'╱',petals:'❀',breeze:'➤',sugar:i%2?'♡':'✧',osmanthus:'✿',snow:i%2?'❅':'❄'})[sky]||'';
+}
 // Iris centres in the 252px idle cel, including the costume registration offset.
 const xiIris={
  fox:[106,125,144,115],rose:[105,122,144,114],tide:[105,128,146,118],luna:[106,123,143,114],
@@ -653,7 +657,7 @@ function xiDragon(ctx,dock,face,photo,button,onSurface,pal){
     const rising=['foxfire','pearls','clouds','dream','foam','firefly'].includes(sky);
     const sides=rising||['roses','osmanthus','fortune','snow','orbit','drizzle','blossom'].includes(sky);
     for(let i=0;i<(sides?6:9);i++){
-      const spark=el('i','',({sunrise:i%2?'✦':'☀',meadow:i%2?'✿':'❀',stars:'✦',rain:'╱',petals:'❀',breeze:'➤',sugar:i%2?'♡':'✧',osmanthus:'✿',snow:i%2?'❅':'❄'})[sky]||'',fx);
+      const spark=el('i','',xiSceneGlyph(sky,i),fx);
       if(sky==='orbit'){
         // Transforming the whole element also shrinks its motion path.
         spark.style.setProperty('--start',i*100/6+'%');
