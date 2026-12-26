@@ -120,7 +120,33 @@ _tree_kinds={
     'CollabAgentToolCall':'delegate','CollabToolCall':'delegate',
     'AgentMessage':'report','ImageGeneration':'image','ContextCompaction':'compact'
 }
-def _tree_event(line,limit=None):
+# Classify explicit actions only. The cache never contains plan text or a
+# fingerprint of it. Mixed actions and unrecognized verbs remain unclassified.
+_step_actions=tuple((code,re.compile(pattern,re.I)) for code,pattern in (
+    ('a',r'分析|梳理|评估|审查|调研|(?:analyse|analyze|review|assess|investigate)\b'),
+    ('s',r'搜索|检索|查找|查阅|搜集|收集资料|(?:search|find|lookup|look up|gather)\b'),
+    ('t',r'(?:(?:执行|运行|编写|补充|添加)?(?:单元|集成|回归|自动化)?测试)|验证|校验|复测|(?:test|verify|validate|retest|(?:run|write|add) (?:unit |integration |regression )?tests?)\b'),
+    ('b',r'构建|打包|编译|(?:build|package|bundle|compile)\b'),
+    ('d',r'(?:(?:编写|撰写|更新|补充|修改|整理|完善|写)?(?:文档|说明书|使用说明|README\b))|(?:document|(?:write|update|edit) (?:the )?(?:docs?|documentation|readme))\b'),
+    ('r',r'发布|部署|上线|(?:publish|deploy|release)\b'),
+    ('c',r'编写|修改|实现|修复|重构|开发|调整|优化|编辑|新增|添加|(?:write|edit|change|fix|refactor|implement|develop|modify|optimize|add)\b')
+))
+def _step_kind(step):
+    name=step.get('step')
+    if not isinstance(name,str) or not 0<len(name)<=256:return 'u'
+    actions=re.split(r'(?:并且|然后|[与和并及、，,；;＋+&]|(?:\band\b)|\s+/\s+)',name.strip())
+    kinds=set()
+    for action in actions:
+        text=action.strip()
+        for code,pattern in _step_actions:
+            match=pattern.match(text)
+            if match and text[match.end():match.end()+1] not in ('.','/','\\','_'):
+                kinds.add(code)
+                break
+        else:return 'u'
+    return next(iter(kinds)) if len(kinds)==1 else 'u'
+
+def _tree_event(line,limit=None,*,include_kinds=False):
     head=line[:384]
     if b'"event_msg"' not in head and b'"update_plan"' not in head and b'"functions.update_plan"' not in head:
         return
@@ -173,7 +199,10 @@ def _tree_event(line,limit=None):
         if isinstance(steps,list) and 0<len(steps)<=100:
             states={'pending':'p','in_progress':'a','inProgress':'a','completed':'c'}
             # Step names, descriptions, paths and tool inputs stay out of the response.
-            return (at,'plan',''.join(states[s['status']] for s in steps))
+            plan=''.join(states[s['status']] for s in steps)
+            if include_kinds:
+                return (at,'plan',(plan,''.join(_step_kind(s) for s in steps)))
+            return (at,'plan',plan)
     except (ValueError,TypeError,KeyError,AttributeError,OverflowError,OSError):return
 
 def _tree_rows(part):
@@ -201,7 +230,7 @@ def _tree_rows(part):
             if end is not None and after>end:break
             if not packed and not line.endswith(b'\n'):break
             pos=after
-            event=_tree_event(line,part.ordinal)
+            event=_tree_event(line,part.ordinal,include_kinds=True)
             if event:rows.append(event)
     _tree_cache[key]=(part.size,part.modified,pos,rows)
     while len(_tree_cache)>8:_tree_cache.popitem(last=False)
@@ -232,8 +261,15 @@ def _tree_summary(rows,stale):
             turn.update(lastAt=at,activity=value if kind=='activity' else kind)
         if kind=='activity':continue
         if kind=='plan':
+            if isinstance(value,tuple):value,kinds=value
+            else:kinds='u'*len(value)
+            turn['stepKinds']=kinds
             old=turn['steps']
             if old==value:continue
+            # Count-only samples miss handovers and pauses with no completions.
+            marks=turn.setdefault('planMarks',[])
+            marks.append([at,value])
+            del marks[:-256]
             if len(old)!=len(value) or value.count('c')<old.count('c'):turn['samples']=[]
             turn['steps']=value
             done=value.count('c')

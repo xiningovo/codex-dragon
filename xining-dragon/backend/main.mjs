@@ -680,6 +680,39 @@ function createTaskInbox(dataDir,readTree,clock=Date.now){
   const duration=v=>Number.isFinite(v)&&v>0&&v<=86400000*14?Math.round(v):0;
   const key=r=>r.id+'/'+r.start;
   const steps=s=>typeof s==='string'&&/^[cap]{0,100}$/.test(s)?s:'';
+  // Keep only bounded state changes, categorical codes and closed waits.
+  // Do not persist labels or arbitrary keys from a plan or renderer message.
+  function planData(raw,start,end){
+    const plan=steps(raw.steps),planMarks=[];
+    const kinds=raw.stepKinds;
+    const stepKinds=typeof kinds==='string'&&kinds.length===plan.length&&/^[asctbdru]*$/.test(kinds)?kinds:'';
+    if(plan&&Array.isArray(raw.planMarks)){
+      for(const item of raw.planMarks.slice(-256)){
+        if(!Array.isArray(item))continue;
+        const [at,value]=item;
+        if(!stamp(at)||at<start||end&&at>end||!steps(value))continue;
+        const last=planMarks.at(-1);
+        if(last&&at<last[0])continue;
+        if(!last||last[1]!==value)planMarks.push([at,value]);
+      }
+    }
+    return {planMarks,stepKinds};
+  }
+  function extendPlan(earlier,later){
+    if(!earlier?.length||!later?.length)return later;
+    const prefix=earlier.filter(([at])=>at<later[0][0]);
+    if(prefix.at(-1)?.[1]===later[0][1])later=later.slice(1);
+    return [...prefix,...later].slice(-256);
+  }
+  function periods(raw,start,end){
+    const out=[];
+    if(Array.isArray(raw))for(const item of raw.slice(-128)){
+      if(!Array.isArray(item))continue;
+      const [a,b]=item;
+      if(stamp(a)&&stamp(b)&&a>=start&&b>a&&(!end||b<=end)&&(!out.length||a>=out.at(-1)[1]))out.push([a,b]);
+    }
+    return out;
+  }
   const events=values=>(Array.isArray(values)?values:[]).slice(-18)
     .filter(e=>e&&kinds.includes(e.kind)&&stamp(e.at))
     .map(e=>({kind:e.kind,at:e.at,count:Number.isSafeInteger(e.count)&&e.count>0?e.count:1}));
@@ -701,7 +734,8 @@ function createTaskInbox(dataDir,readTree,clock=Date.now){
           if(!!end!==['complete','failed','interrupted'].includes(v.state))continue;
           items.set(key(v),{id:v.id,start:v.start,at:v.at,state:v.state,end,
             read:v.read===true,pin:v.pin===true,estimate:duration(v.estimate),base:duration(v.base),paused:duration(v.paused),
-            wait:stamp(v.wait)?v.wait:0,approx:v.approx===true,steps:steps(v.steps),events:events(v.events)});
+            wait:stamp(v.wait)?v.wait:0,approx:v.approx===true,steps:steps(v.steps),events:events(v.events),
+            periods:periods(v.periods,v.start,end),...planData(v,v.start,end)});
         }
       }catch{broken=true}
     }
@@ -741,15 +775,32 @@ function createTaskInbox(dataDir,readTree,clock=Date.now){
           other.state='inactive';other.read=true;
         }
       }
-      row={id,start,estimate:0,base:0,pin:false,paused:0,wait:0,events:[],steps:'',approx:false};
+      row={id,start,estimate:0,base:0,pin:false,paused:0,wait:0,events:[],steps:'',approx:false,periods:[],planMarks:[],stepKinds:''};
       items.set(k,row);
     }
     const before=JSON.stringify(row);
+    const transition=stamp(info.at)&&info.at>=start?info.at:now;
     if(row.wait&&state!=='waiting'){
-      row.paused+=Math.max(0,(end||now)-row.wait);row.wait=0;
+      const until=end||transition;
+      if(until>row.wait){
+        row.paused+=until-row.wait;
+        row.periods.push([row.wait,until]);
+        if(row.periods.length>128)row.periods.shift();
+      }
+      row.wait=0;
+    }
+    // A renderer may know the exact approval bounds even when background
+    // polling observed only part of that wait. Replace overlapping estimates.
+    const precise=periods(info.periods,start,end);
+    if(precise.length){
+      const old=row.periods.filter(([a,b])=>!precise.some(([x,y])=>a<y&&x<b));
+      const missing=Math.max(0,row.paused-row.periods.reduce((sum,[a,b])=>sum+b-a,0));
+      row.periods=[...old,...precise].sort((a,b)=>a[0]-b[0]).slice(-128);
+      const measured=row.periods.reduce((sum,[a,b])=>sum+b-a,0);
+      row.paused=Math.max(measured,Math.min(row.paused,missing+measured));
     }
     row.paused=Math.max(row.paused,duration(info.paused));
-    if(state==='waiting'&&!row.wait)row.wait=now;
+    if(state==='waiting'&&!row.wait)row.wait=transition;
     if(!row.estimate&&duration(info.estimate)){
       row.estimate=duration(info.estimate);row.base=duration(info.base)||row.estimate;
     }
@@ -760,7 +811,12 @@ function createTaskInbox(dataDir,readTree,clock=Date.now){
     row.state=state;row.end=end;
     if(end)row.at=end;
     if(!was||info.approx!==true)row.approx=info.approx===true;
-    if(raw.steps)row.steps=steps(raw.steps);
+    if(steps(raw.steps)){
+      const data=planData(raw,start,end);
+      if(data.planMarks.length)row.planMarks=extendPlan(row.planMarks,data.planMarks);
+      if(data.stepKinds||raw.steps.length!==row.steps.length)row.stepKinds=data.stepKinds;
+      row.steps=raw.steps;
+    }
     if(raw.events?.length)row.events=events(raw.events);
     if(JSON.stringify(row)!==before){change();void flush()}
   }
@@ -783,8 +839,15 @@ function createTaskInbox(dataDir,readTree,clock=Date.now){
     }
     const start=exact||d.since;
     const state=raw?.failed===true&&done?'failed':d.state;
-    note(id,{start,end:done?raw?.end||ended:0,steps:raw?.steps||d.steps,events:raw?.events||d.events},state,
-      {estimate:d.estimate,base:d.base,paused:d.paused,approx:!exact||!raw?.start&&!d.start&&prior?.approx});
+    const end=done?raw?.end||ended:0;
+    const incoming=planData(d,start,end);
+    const newer=incoming.planMarks.length&&(!raw?.steps||!raw.end&&raw.steps!==d.steps&&
+      incoming.planMarks.at(-1)[0]>(raw.planMarks?.at(-1)?.[0]||0));
+    const marks=newer?extendPlan(raw?.planMarks,incoming.planMarks):raw?.planMarks||incoming.planMarks;
+    note(id,{start,end,steps:newer?d.steps:raw?.steps||d.steps,planMarks:marks,
+      stepKinds:raw?.stepKinds||incoming.stepKinds,events:raw?.events||d.events},state,
+      {at:d.lookup===true?d.end:0,estimate:d.estimate,base:d.base,paused:d.paused,periods:d.periods,
+        approx:!exact||!raw?.start&&!d.start&&prior?.approx});
   }
   // When the host was closed, recover only turns already in the inbox.
   // A newer turn must never be substituted for a previous one.
@@ -810,16 +873,17 @@ function createTaskInbox(dataDir,readTree,clock=Date.now){
   }
   // Keep model inputs numeric. Score the first displayed total, but learn
   // correction factors from the original, unadjusted total to avoid feedback.
-  function calibration(ids){
+  function calibration(ids,focus){
     const now=clock(),peers=new Map(ids.filter(valid).map(id=>[id,{samples:[],active:null}]));
     const days=Array.from({length:7},(_,i)=>{
       const d=new Date(now);d.setHours(0,0,0,0);d.setDate(d.getDate()-6+i);
       return {start:+d,total:0,hits:0};
     });
-    const errors=[];
+    const errors=[],timings=[];
     let short=0,long=0;
     for(const r of items.values()){
       const group=peers.get(r.id);
+      if(group&&r.id===focus)timings.push(r);
       if(!r.end&&group&&r.state!=='inactive'&&!r.approx){
         if(!group.active||r.start>group.active.start)group.active={
           start:r.start,estimate:r.estimate,base:r.base||r.estimate,paused:r.paused,wait:r.wait
@@ -840,6 +904,13 @@ function createTaskInbox(dataDir,readTree,clock=Date.now){
       group.samples.sort((a,b)=>b[0]-a[0]);
       group.samples=group.samples.slice(0,48);
     }
+    if(timings.length){
+      // Only the conversation displayed in the tree needs the step history.
+      peers.get(focus).timings=timings.sort((a,b)=>b.start-a.start).slice(0,33).map(r=>({
+        start:r.start,end:r.end,state:r.state,approx:r.approx,paused:r.paused,periods:r.periods,wait:r.wait,
+        steps:r.steps,stepKinds:r.stepKinds,planMarks:r.planMarks
+      }));
+    }
     errors.sort((a,b)=>a-b);
     const n=errors.length;
     const median=n?Math.round((errors[(n-1)>>1]+errors[n>>1])/2):0;
@@ -852,7 +923,7 @@ function createTaskInbox(dataDir,readTree,clock=Date.now){
     switch(d.op){
       case 'note':await observe(ids[0],d);break;
       case 'list':break;
-      case 'calibration':await flush();return calibration(ids);
+      case 'calibration':await flush();return calibration(ids,d.focus);
       case 'resume':await resume();break;
       case 'pin':if(r){r.pin=d.value===true;change()}break;
       case 'read':if(r&&!r.read){r.read=true;change()}break;

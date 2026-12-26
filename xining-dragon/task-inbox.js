@@ -143,7 +143,7 @@ function xiTaskInbox(ctx,controls,prefs,badge,tasks,current,labelFor,go,tree,cha
       try{
         const result=await ctx.backend.call('background',{ids,inbox},{timeout:10000});
         if(disposed)return;
-        if(['clear','delete','resume'].includes(op)||op==='note'&&r.state==='complete')ui.etaChanged?.();
+        if(['clear','delete','resume'].includes(op)||op==='note'&&['complete','interrupted','failed'].includes(r.state))ui.etaChanged?.();
         if(inbox.countOnly&&Number.isInteger(result?.unread)){
           totals=result.today||null;
           showMessage(result.broken?'暂时无法保存历史，请检查本机存储。':'');
@@ -209,9 +209,11 @@ function xiTaskInbox(ctx,controls,prefs,badge,tasks,current,labelFor,go,tree,cha
     el('span','',title,item);
     const time=el('time','',xiTreeClock(at),item);time.title=new Date(at).toLocaleString('zh-CN');
   }
+  const analysisMode={};
   function history(parent,r){
     const box=el('div','ib-history','',parent);
     if(r.steps)el('div','ib-when','步骤 '+(r.steps.split('c').length-1)+' / '+r.steps.length,box);
+    if(r.end)xiStepPanel(box,analysisMode).show(r.id,r,rows.filter(item=>item.id===r.id));
     const lines=el('ol','tt-lines','',box);
     line(lines,r.approx?'开始观察':'任务开始',r.start,'done');
     for(const e of r.events)line(lines,xiTreeEvents[e.kind]+(e.count>1?' × '+e.count:''),e.at);
@@ -292,12 +294,13 @@ function xiTaskInbox(ctx,controls,prefs,badge,tasks,current,labelFor,go,tree,cha
     const base=(same&&old.base)||Math.round(r.firstBase||r.baseEstimate)||estimate;
     const stalled=!r.pending&&ui.monitorDetail?.(id,Date.now())?.kind==='stall';
     const state=r.pending?'waiting':stalled?'stall':'working';
-    const mark=[r.start,state,estimate,r.steps,r.actions].join('/');
+    const mark=[r.start,state,estimate,r.steps,r.actions,r.planMarks?.at(-1)?.[0],r.stepKinds].join('/');
     if(same&&mark===old.mark)return;
     if(observed.size>48)observed.delete(observed.keys().next().value);
     observed.set(id,{start:r.start,mark,estimate,base});
     void call('note',{id,state,since:t.since,start:r.start,estimate,base,lookup:false,
-      steps:r.steps,events:r.data.events?.map(e=>({at:e.at,kind:e.kind,count:e.count})),
+      steps:r.steps,planMarks:r.planMarks,stepKinds:r.stepKinds,periods:r.windows?.filter(([,b])=>b).slice(-128),
+      events:r.data.events?.map(e=>({at:e.at,kind:e.kind,count:e.count})),
       paused:state==='waiting'?0:tree.paused(id,Date.now())});
   }
   function transition(id,t,previous){
@@ -307,7 +310,7 @@ function xiTaskInbox(ctx,controls,prefs,badge,tasks,current,labelFor,go,tree,cha
     const old=observed.get(id);
     const state=t.failed?'failed':t.state;
     void call('note',{id,state,since:t.since,start:old?.start,estimate:old?.estimate,base:old?.base,
-      lookup:true,end:t.ended||t.at,paused:state==='waiting'?0:tree.paused(id,Date.now())});
+      ...tree.planData(id),lookup:true,end:t.ended||t.at,paused:state==='waiting'?0:tree.paused(id,Date.now())});
   }
   function wake(){if(!document.hidden)refresh()}
   ui.inboxLeave=leave;ui.inboxReading=reading;

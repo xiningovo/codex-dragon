@@ -140,10 +140,10 @@ function xiEtaModel(ctx,ui,tasks,current,refresh){
   function invalidate(){revision++}
   ui.etaChanged=invalidate;
   stats.box.ontoggle=()=>{if(stats.box.open){invalidate();refresh()}};
-  async function query(ids,sig){
+  async function query(ids,sig,focus){
     busy=true;
     try{
-      const result=await ctx.backend.call('background',{ids,inbox:{op:'calibration'}},{timeout:5000});
+      const result=await ctx.backend.call('background',{ids,inbox:{op:'calibration',focus}},{timeout:5000});
       if(disposed)return;
       model=Array.isArray(result?.stats?.days)&&result.peers&&!result.broken?result:null;
     }catch{model=null}
@@ -156,14 +156,14 @@ function xiEtaModel(ctx,ui,tasks,current,refresh){
       }
     }
   }
-  function tick(now,visible){
+  function tick(now,visible,focus){
     if(disposed||busy||!ctx.backend?.call)return;
     const active=[];
     for(const [id,t] of tasks)if(t.state==='working'||t.state==='waiting')active.push(id);
     if(!active.length&&!visible)return;
-    const ids=[...new Set([current(),...active].filter(id=>id&&/^[-\w]{1,100}$/.test(id)))].slice(0,32);
-    const sig=[day(new Date(now)),revision,...ids].join('|');
-    if(sig!==signature||now>=next&&(!model||visible&&stats.box.open))void query(ids,sig);
+    const ids=[...new Set([focus,current(),...active].filter(id=>id&&/^[-\w]{1,100}$/.test(id)))].slice(0,32);
+    const sig=[day(new Date(now)),revision,focus,...ids].join('|');
+    if(sig!==signature||now>=next&&(!model||visible&&stats.box.open))void query(ids,sig,focus);
   }
   function saved(id,start){
     const item=model?.peers[id]?.active;
@@ -188,7 +188,7 @@ function xiEtaModel(ctx,ui,tasks,current,refresh){
     }
     return r;
   }
-  return {apply,saved,tick,dispose(){
+  return {apply,saved,tick,history:id=>model?.peers[id]?.timings,dispose(){
     disposed=true;stats.box.ontoggle=ui.etaChanged=null;firsts.clear();
   }};
 }

@@ -130,9 +130,12 @@ function xiTaskReading(s,r,failed,now,past){
     return Math.max(0,span-restored*Math.min(1,span/tracked));
   };
   const elapsed=activeTime(end);
-  const livePlan=s?.steps&&s.at>=start-1500&&(!data?.steps||s.samples.at(-1)?.[0]>data.samples.at(-1)?.[0]);
+  const livePlan=s?.steps&&!data?.end&&s.at>=start-1500&&(!data?.steps||
+    s.steps!==data.steps&&s.planMarks?.at(-1)?.[0]>(data.planMarks?.at(-1)?.[0]||data.samples.at(-1)?.[0]||0));
   const steps=livePlan?s.steps:data?.steps||'';
   const marks=livePlan?s.samples:data?.samples||[];
+  const planMarks=livePlan?xiStepMerge(data?.planMarks,s.planMarks):data?.planMarks;
+  const stepKinds=data?.stepKinds?.length===steps.length?data.stepKinds:'';
   const done=steps.split('c').length-1;
   const pct=steps.length?Math.round(done*100/steps.length):0;
   const actions=data?.actions||0;
@@ -156,7 +159,7 @@ function xiTaskReading(s,r,failed,now,past){
   if(windows.length&&!extra)extra='等待 '+xiTreeDuration(Math.max(0,end-start-elapsed));
   return {state,live,start,end,data,pending,final,stale,windows,steps,done,pct,actions,label,
     lastActive:activeTime(Math.min(end,Math.max(start,data?.lastAt||0,data?.events.at(-1)?.at||0,marks.at(-1)?.[0]||0))),
-    elapsed,estimate,byHistory,taskFailed,used,leftText,hint,extra,observed:!data};
+    elapsed,estimate,byHistory,planMarks,stepKinds,taskFailed,used,leftText,hint,extra,observed:!data};
 }
 function xiTaskRecord(t){
   return t&&Object.hasOwn(xiTreeStates,t.state)&&Number.isSafeInteger(t.start)&&
@@ -192,6 +195,7 @@ function xiTaskTree(ctx,ui,head,tasks,current,labelFor,progress,prefs){
   const meta=el('div','tt-meta','',content);
   const total=el('span','','',meta),source=el('span','','',meta);
   const monitorNote=el('div','tm-note','',content);monitorNote.hidden=true;
+  const analysis=xiStepPanel(content);
   const lines=el('ol','tt-lines','',content);
   const retry=el('button','tt-retry','重新读取',box);retry.type='button';
   let received=0,viewing=false,disposed=false,selected='',key='',lastCurrent='',generation=0,busy=false;
@@ -199,13 +203,15 @@ function xiTaskTree(ctx,ui,head,tasks,current,labelFor,progress,prefs){
   const sessions=new Map();
   const predictions=xiEtaModel(ctx,ui,tasks,current,refresh);
   function read(id,raw,failed,now){
-    const reading=xiTaskReading(sessions.get(id),raw,failed,now,predictions.saved(id,raw?.start));
+    const saved=predictions.history(id)?.find(row=>row.start===raw?.start);
+    const past=saved?.end?{...saved,at:saved.end}:predictions.saved(id,raw?.start);
+    const reading=xiTaskReading(sessions.get(id),raw,failed,now,past);
     return failed?reading:predictions.apply(id,reading,now);
   }
   function session(id){
     if(!sessions.has(id)){
       if(sessions.size>=40)sessions.delete(sessions.keys().next().value);
-      sessions.set(id,{periods:[],state:'',at:0,start:0,steps:'',samples:[],turn:''});
+      sessions.set(id,{periods:[],state:'',at:0,start:0,steps:'',samples:[],planMarks:[],turn:''});
     }
     return sessions.get(id);
   }
@@ -215,7 +221,7 @@ function xiTaskTree(ctx,ui,head,tasks,current,labelFor,progress,prefs){
     if(state==='interrupted'&&taskFailed)s.taskFailed=true;
     if(!fresh&&state===was)return;
     if(fresh||((state==='working'||state==='waiting')&&!['working','waiting'].includes(was))){
-      s.periods=[];s.samples=[];s.steps='';s.start=at;s.turn='';s.taskFailed=false;
+      s.periods=[];s.samples=[];s.planMarks=[];s.steps='';s.start=at;s.turn='';s.taskFailed=false;
       if(id===key)clear();
     }
     if(was==='waiting'&&s.periods.length)s.periods.at(-1)[1]=at;
@@ -232,7 +238,10 @@ function xiTaskTree(ctx,ui,head,tasks,current,labelFor,progress,prefs){
     if(!steps||steps.length!==p.plan.length||steps===s.steps)return;
     const count=steps.split('c').length-1;
     if(steps.length!==s.steps.length||count<(s.samples.at(-1)?.[1]||0))s.samples=[];
-    if(s.samples.at(-1)?.[1]!==count)s.samples.push([Date.now(),count]);
+    const at=Date.now();
+    if(s.samples.at(-1)?.[1]!==count)s.samples.push([at,count]);
+    s.planMarks.push([at,steps]);
+    if(s.planMarks.length>256)s.planMarks.shift();
     s.steps=steps;if(p.turnId)s.turn=p.turnId;
     lastSecond=-1;
   }
@@ -281,6 +290,9 @@ function xiTaskTree(ctx,ui,head,tasks,current,labelFor,progress,prefs){
     confidence.textContent=reading.confidence?'可信度 '+reading.confidence:'';
     reference.textContent=reading.reference||'';
     meta.hidden=!extra&&!hint;total.textContent=extra;source.textContent=hint;
+    const records=predictions.history(key);
+    const saved=records?.find(item=>item.start===start);
+    analysis.show(key,failed||stale?null:xiStepSnapshot(reading,saved),records);
     const events=data?.events||[];
     const signature=JSON.stringify([key,state,label,start,data?.end,steps,events,windows,expanded]);
     if(signature===lastPaint)return;
@@ -327,7 +339,6 @@ function xiTaskTree(ctx,ui,head,tasks,current,labelFor,progress,prefs){
     const now=Date.now(),id=current();
     const mounted=!document.hidden&&box.isConnected;
     const panel=mounted&&!page.hidden&&!page.closest('[hidden]')&&!page.hasAttribute('data-inbox')&&!page.hasAttribute('data-board');
-    if(mounted&&(panel||page.hasAttribute('data-board')||prefs.monitor||prefs.progressMode!=='off'))predictions.tick(now,panel);
     if(panel!==viewing){
       viewing=panel;lastSecond=-1;
       if(panel)progress.hide();
@@ -346,6 +357,9 @@ function xiTaskTree(ctx,ui,head,tasks,current,labelFor,progress,prefs){
       if(select.value!==selected)select.value=selected;
       target=selected;
     }else if(mounted)target=progress.target(id,tasks,now);
+    if(mounted&&(panel||page.hasAttribute('data-board')||prefs.monitor||prefs.progressMode!=='off')){
+      predictions.tick(now,panel,panel?target:'');
+    }
     if(!viewing&&!target){
       if(open){open=false;key='';clear();progress.hide()}
       return;
@@ -363,6 +377,11 @@ function xiTaskTree(ctx,ui,head,tasks,current,labelFor,progress,prefs){
   content.hidden=retry.hidden=true;
   return {update,transition,plan,refresh,
     selectTask(id){lastCurrent=current();selected=id},
+    planData(id){
+      const s=sessions.get(id);
+      return {periods:s?.periods.filter(([,b])=>b).slice(-128),
+        ...(s?.steps?{steps:s.steps,planMarks:s.planMarks.slice()}:{})};
+    },
     paused(id){
       // The inbox tracks its open wait separately, including in the background.
       return (sessions.get(id)?.periods||[]).reduce((ms,[a,b])=>ms+(b?Math.max(0,b-a):0),0);
