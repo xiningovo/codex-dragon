@@ -301,6 +301,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
  const handoff=xiHandoff(ctx,controls,()=>visibleId);
  const directory=xiConversationNav(ctx,controls,()=>visibleId,taskNode);
  const workbench=xiProjectWorkbench(ctx,controls,()=>visibleId,handoff,taskNode);
+ const dailyCenter=xiTodayCenter({ctx,controls,dock,blocked,area});
  progress.bind((id,live)=>live?board.open(id):openTree(id),tree.refresh,board.rank);
  badge.onclick=()=>{
    if(inbox.unread()){if(active)dismiss();inbox.open();return}
@@ -316,7 +317,12 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
  });
  function dismiss(){if(!active)return;active=null;card(null);box.hidden=true;delete dock.dataset.alert;layout()}
  close.onclick=dismiss;
- jump.onclick=()=>{if(go(active?.id))dismiss();else jump.textContent='请先在侧栏展开对应项目'};
+ jump.onclick=()=>{
+   if(active?.daily){
+     const tab=active.daily;dismiss();controls.shortcut('tasks');dailyCenter.open(tab);return;
+   }
+   if(go(active?.id))dismiss();else jump.textContent='请先在侧栏展开对应项目';
+ };
  function changed(){
    save('assistant-v1',{...prefs});dirty=true;desktop.request();
    if(active&&!prefs[active.option])dismiss();
@@ -745,7 +751,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
    const now=Date.now();
    if(now>=nextTime||nextTime-now>60000){nextTime=now-now%60000+60000;applyTime()}
    if(dirty)draw();
-   inbox.tick(now);tree.update();
+   inbox.tick(now);tree.update();dailyCenter.tick(now);
    if(!front()||desktop.waking()){start=now;return}
    if(lastTick&&now-lastTick>60000)start=now;
    lastTick=now;reconcile(now);monitor.tick(now);board.tick(now);
@@ -755,7 +761,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
    if(blocked()){box.hidden=true;return}
    if(active){
      if(controls.panel()){box.hidden=true;return}
-     if(now>=active.end||(!active.issue&&active.id===visibleId)){dismiss();return}
+     if(now>=active.end||(!active.daily&&!active.issue&&active.id===visibleId)){dismiss();return}
      if(active.issue){
        const data=monitor.card(active,now);
        if(!data){dismiss();return}
@@ -772,8 +778,8 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
    const alerts=prefs.low&&limits.some(r=>r?.left!=null&&r.left<=20)?xiAllowance(limits,load('low-alerts',{}),now):[];
    if(alerts.length)enqueue('low','额度提醒',alerts.map(a=>(a.i?'每周':'5 小时')+'剩余 '+a.left+'%').join('\n'),null,null,'low',alerts);
    let item;
-   while((item=monitor.next(now)||queue.shift())){
-     if(item.once&&load('last-'+item.option,'')===item.once||!item.issue&&item.id===visibleId)continue;
+   while((item=monitor.next(now)||queue.shift()||dailyCenter.remind(now))){
+     if(item.once&&load('last-'+item.option,'')===item.once||!item.daily&&!item.issue&&item.id===visibleId)continue;
      if(item.id&&desktop.covered(item.id,item.issue?.kind||item.voice))continue;
      if(item.once)save('last-'+item.option,item.once);
      if(item.alerts){
@@ -786,7 +792,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
      }
      active={...item,end:now+(item.issue?.kind==='back'?4500:item.issue?14000:item.option==='report'?18000:9500)};
      title.textContent=item.label;body.hidden=!!item.issue;body.textContent=item.text||'';
-     jump.hidden=!!item.issue||!item.id;jump.textContent='前往对话';
+     jump.hidden=!!item.issue||!item.id&&!item.daily;jump.textContent=item.daily?'查看任务':'前往对话';
      card(item.issue?monitor.card(item,now):null);
      dock.dataset.alert=item.option;box.hidden=false;
      if(item.voice==='recovered')motion.react?.('happy');
@@ -946,6 +952,6 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
        if(!desktop.waking()&&!desktop.covered(id,phase?.failed?'fail':transition,phase?.at))say(transition);
      }
    },
-   dispose(){disposed=true;workbench.dispose();handoff.dispose();directory.dispose();board.dispose();inbox.dispose();desktop.dispose();monitor.dispose();controls.ui.monitorDetail=null;tree.dispose();studio.dispose();controls.ui.openStudio=controls.ui.closeStudio=null;controls.ui.leaveLook=controls.ui.onLook=controls.ui.leaveActions=controls.ui.onActions=null;rimPanel.dispose();motion.onStory?.(null);motion.onFrame?.(null);for(const fn of stops)fn()}
+   dispose(){disposed=true;dailyCenter.dispose();workbench.dispose();handoff.dispose();directory.dispose();board.dispose();inbox.dispose();desktop.dispose();monitor.dispose();controls.ui.monitorDetail=null;tree.dispose();studio.dispose();controls.ui.openStudio=controls.ui.closeStudio=null;controls.ui.leaveLook=controls.ui.onLook=controls.ui.leaveActions=controls.ui.onActions=null;rimPanel.dispose();motion.onStory?.(null);motion.onFrame?.(null);for(const fn of stops)fn()}
  };
 }
