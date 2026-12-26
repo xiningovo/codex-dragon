@@ -1335,7 +1335,7 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=
     leaveUpdate();
     clearTimeout(timer);pending=null;leaveHistory(false);
     save();
-    pane.hidden=notice.hidden=true;dock.removeAttribute('data-panel');
+    pane.hidden=notice.hidden=true;dock.removeAttribute('data-panel');ui.onTaskTree?.();
     size.setAttribute('aria-expanded','false');
     if(!closing)layout();
     if(bill&&!closing)display(bill,false);
@@ -1680,6 +1680,7 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=
   const seenPages=new Set();
   let sizeQueued=false,lastSize='';
   ui.onShow=()=>{
+    ui.onTaskTree?.();
     if(settingsRoot.dataset.active==='tasks'&&!pane.hidden)taskLoad=plan?.load();
     else plan?.pause();
     report('size',pane);

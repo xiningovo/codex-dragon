@@ -102,11 +102,161 @@ def phases(db,ids):
             result.append(phase)
     return result
 
+# Task-tree requests have their own reader process. Cache only normalized
+# timestamps, plan statuses and coarse activity kinds, never the source log.
+from collections import OrderedDict, deque
+from datetime import datetime
+from segments import lineage
+from metrics import rows_from,_PHASE
+
+_tree_cache=OrderedDict()
+_tree_kinds={
+    'CommandExecution':'command','FileChange':'change','WebSearch':'search',
+    'McpToolCall':'tool','DynamicToolCall':'tool','ImageView':'image',
+    'CollabAgentToolCall':'delegate','CollabToolCall':'delegate',
+    'AgentMessage':'report','ImageGeneration':'image','ContextCompaction':'compact'
+}
+def _tree_event(line,limit=None):
+    head=line[:384]
+    if b'"event_msg"' not in head and b'"update_plan"' not in head and b'"functions.update_plan"' not in head:
+        return
+    if b'"token_count"' in head or b'"Reasoning"' in head or b'"UserMessage"' in head:return
+    try:
+        # Very large tool output can follow the marker. Only inspect its prefix.
+        if len(line)>256*1024:
+            m=re.match(rb'^\s*\{\s*"timestamp"\s*:\s*"([^"]+)".{0,140}?"type"\s*:\s*"event_msg"\s*,\s*"payload"\s*:\s*\{\s*"type"\s*:\s*"([a-z_]+)"',head)
+            if not m or limit is not None or not line.endswith(b'\n'):return
+            kind=m[2].decode()
+            at=int(datetime.fromisoformat(m[1].decode()).timestamp()*1000)
+            if kind in _PHASE:return (at,_PHASE[kind],None)
+            if kind=='item_completed':
+                t=re.search(rb'"item"\s*:\s*\{\s*"type"\s*:\s*"([a-zA-Z]+)"',head)
+                if t and t[1].decode() in _tree_kinds:return (at,_tree_kinds[t[1].decode()],None)
+            return
+        row=json.loads(line)
+        if limit is not None and row.get('ordinal',-1)>=limit:return
+        at=int(datetime.fromisoformat(row['timestamp']).timestamp()*1000)
+        p=row['payload']
+        kind=p['type']
+        if row['type']=='event_msg':
+            if kind in _PHASE:
+                duration=p.get('duration_ms')
+                return (at,_PHASE[kind],duration if type(duration) is int and 0<duration<604800000 else None)
+            if kind=='item_completed':
+                item=p['item']
+                name=item.get('type')
+                if name in _tree_kinds:
+                    return (at,_tree_kinds[name],None)
+                if name not in ('PlanUpdate','TurnPlanUpdate'):return
+                steps=item.get('plan')
+            elif kind in ('plan_updated','turn_plan_updated','plan_update'):
+                steps=p.get('plan')
+            elif kind=='agent_message':return (at,'report',None)
+            elif kind=='exec_command_end':return (at,'command',None)
+            elif kind=='patch_apply_end':return (at,'change',None)
+            elif kind=='web_search_end':return (at,'search',None)
+            else:return
+        elif row['type']=='response_item' and kind=='function_call' and p.get('name') in ('update_plan','functions.update_plan'):
+            data=p.get('arguments')
+            steps=(json.loads(data) if isinstance(data,str) else data).get('plan')
+        else:return
+        if isinstance(steps,list) and 0<len(steps)<=100:
+            states={'pending':'p','in_progress':'a','inProgress':'a','completed':'c'}
+            # Step names, descriptions, paths and tool inputs stay out of the response.
+            return (at,'plan',''.join(states[s['status']] for s in steps))
+    except (ValueError,TypeError,KeyError,AttributeError,OverflowError,OSError):return
+
+def _tree_rows(part):
+    key=(part.path,part.stop,part.ordinal)
+    item=_tree_cache.pop(key,None)
+    packed=part.path.suffix=='.zst'
+    if item and item[:2]==(part.size,part.modified):_tree_cache[key]=item;return item[3]
+    if item and not packed and item[0]<part.size and part.modified>=item[1]:
+        pos,rows=item[2:]
+    else:
+        pos=0
+        rows=deque(maxlen=4096)
+    with rows_from(part.path) as src:
+        if not packed:
+            end=part.stop if part.stop is not None else part.size
+            # Do not scan an entire multi-gigabyte thread to open the panel.
+            if end-pos>24*1024*1024:
+                src.seek(end-24*1024*1024)
+                src.readline()
+                pos=src.tell()
+            else:src.seek(pos)
+        else:end=part.stop
+        for line in src:
+            after=pos+len(line)
+            if end is not None and after>end:break
+            if not packed and not line.endswith(b'\n'):break
+            pos=after
+            event=_tree_event(line,part.ordinal)
+            if event:rows.append(event)
+    _tree_cache[key]=(part.size,part.modified,pos,rows)
+    while len(_tree_cache)>8:_tree_cache.popitem(last=False)
+    return rows
+
+def _tree_summary(rows,stale):
+    prior=deque(maxlen=32)
+    turn=None
+    for at,kind,value in rows:
+        if at<1:continue
+        if kind=='working':
+            turn=dict(start=at,state='working',end=None,events=[],steps='',samples=[],actions=0)
+            continue
+        if kind in ('interrupted','complete'):
+            if not turn or turn['end'] is not None:
+                if not value:continue
+                turn=dict(start=at-value,state='working',end=None,events=[],steps='',samples=[],actions=0)
+            turn.update(state=kind,end=max(at,turn['start']))
+            if kind=='complete':
+                ms=at-turn['start']
+                if 1000<=ms<=86400000:prior.append([ms,turn['actions']])
+            continue
+        if not turn or turn['end'] is not None or at<turn['start']:continue
+        if kind=='plan':
+            old=turn['steps']
+            if old==value:continue
+            if len(old)!=len(value) or value.count('c')<old.count('c'):turn['samples']=[]
+            turn['steps']=value
+            done=value.count('c')
+            if not turn['samples'] or done!=turn['samples'][-1][1]:
+                turn['samples'].append([at,done])
+            continue
+        events=turn['events']
+        turn['actions']+=1
+        if events and events[-1]['kind']==kind and at-events[-1]['at']<60000:
+            events[-1].update(at=at,count=events[-1]['count']+1)
+        else:
+            events.append(dict(kind=kind,at=at,count=1))
+            del events[:-18]
+    if not turn:return {}
+    if stale and turn['state']=='working':turn['state']='inactive'
+    if turn['state']=='complete' and 1000<=turn['end']-turn['start']<=86400000 and prior:prior.pop()
+    turn['history']=list(prior)
+    return turn
+
+def task_tree(db,target):
+    if not target:return {}
+    with closing(sqlite3.connect(db.as_uri()+'?mode=ro',uri=True,timeout=1)) as c:
+        entry=c.execute('SELECT rollout_path FROM threads WHERE id=?',(target,)).fetchone()
+    if not entry:return {}
+    f=log_file(entry[0])
+    st=f.stat()
+    pieces=lineage(f,target)
+    rows=[]
+    for part in reversed(pieces):
+        rows[:0]=_tree_rows(part)
+        if sum(1 for row in rows if row[1]=='working')>=33 or len(rows)>4096:break
+    return _tree_summary(rows,f.suffix=='.zst' or time.time()-st.st_mtime>1800)
+
 def request(arg):
     target = arg.get('id','')
     if not isinstance(target,str) or not re.fullmatch(r'[A-Za-z0-9_-]{0,100}',target):
         raise ValueError()
     db = max(home.glob('state_*.sqlite'), key=lambda p:p.stat().st_mtime)
+    if arg.get('timeline') is True:return {'timeline':task_tree(db,target)}
     if isinstance(arg.get('monitor'),list):return phases(db,arg['monitor'][:32])
     if arg.get('home') is True and not target:
         return summary(db)

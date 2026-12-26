@@ -262,6 +262,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal){
  const events=pages.tasks;
  const head=el('h4','setting-caption','任务动态',events);
  controls.ui.taskTarget=head;
+ const tree=xiTaskTree(ctx,controls.ui,head,tasks,()=>visibleId,id=>labelFor(id));
  const list=el('div','tasks','',events),tip=el('small','','',events);
  const badge=el('button','size task-count','',dock);
  badge.type='button';badge.hidden=true;badge.title='查看其他对话的任务';
@@ -702,6 +703,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal){
    const now=Date.now();
    if(now>=nextTime||nextTime-now>60000){nextTime=now-now%60000+60000;applyTime()}
    if(dirty)draw();
+   tree.update();
    if(!front()){start=now;return}
    if(lastTick&&now-lastTick>60000)start=now;
    lastTick=now;reconcile(now);
@@ -795,6 +797,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal){
    if(old?.state===state)return;
    const at=Date.now(),finished=state==='complete'&&(old?.state==='working'||old?.state==='waiting');
    if(finished)completedAt=at;
+   tree.transition(id,state,at);
    dirty=true;tasks.delete(id);tasks.set(id,{state,at,finished});
    if(tasks.size>32)tasks.delete(tasks.keys().next().value);
    for(let i=queue.length-1;i>=0;i--)if(queue[i].id===id)queue.splice(i,1);
@@ -805,7 +808,12 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal){
  }
  const on=(k,fn)=>{const stop=ctx.on?.('codex/'+k,p=>{if(!disposed)fn(p)});if(typeof stop==='function')stops.push(stop)};
  const target=p=>String(p?.threadId||p?.thread_id||'');
- on('turn/started',p=>observe(target(p),'working'));
+ on('turn/started',p=>{
+   const id=target(p);
+   if(p?.turn?.id&&tasks.get(id)?.state==='working')tree.transition(id,'working',Date.now(),true);
+   observe(id,'working');
+ });
+ on('turn/plan/updated',p=>tree.plan(target(p),p));
  on('thread/tokenUsage/updated',p=>{
    const id=target(p),item=tasks.get(id);
    if(!item)observe(id,'working',false);
@@ -878,6 +886,6 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal){
        say(transition);
      }
    },
-   dispose(){disposed=true;studio.dispose();controls.ui.openStudio=controls.ui.closeStudio=null;controls.ui.leaveLook=controls.ui.onLook=controls.ui.leaveActions=controls.ui.onActions=null;rimPanel.dispose();motion.onStory?.(null);motion.onFrame?.(null);for(const fn of stops)fn()}
+   dispose(){disposed=true;tree.dispose();studio.dispose();controls.ui.openStudio=controls.ui.closeStudio=null;controls.ui.leaveLook=controls.ui.onLook=controls.ui.leaveActions=controls.ui.onActions=null;rimPanel.dispose();motion.onStory?.(null);motion.onFrame?.(null);for(const fn of stops)fn()}
  };
 }

@@ -209,7 +209,7 @@ function createReader() {
     });
     return proc;
   }
-  return async function read({id = '', home = false, monitor=null} = {}) {
+  return async function read({id = '', home = false, monitor=null, timeline=false} = {}) {
       if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{0,100}$/.test(id) || queue.length >= 6)
         throw new Error('无效的用量请求');
       clearTimeout(idle);
@@ -217,7 +217,7 @@ function createReader() {
       return new Promise((resolve,reject) => {
         const timer = setTimeout(() => {end(proc); proc.kill();}, 16000);
         queue.push({resolve,reject,timer});
-        proc.stdin.write(JSON.stringify({id,home:!!home && !id,monitor})+'\n');
+        proc.stdin.write(JSON.stringify({id,home:!!home && !id,monitor,timeline:timeline===true})+'\n');
       });
   };
 }
@@ -302,7 +302,7 @@ function speak({key}={}){
   });
 }
 export default function localUsage({dataDir} = {}) {
-  const readSummary = createReader(), readBar = createReader();
+  const readSummary = createReader(), readBar = createReader(), readTree = createReader();
   const pluginUpdate=createUpdater(dataDir);
   const launchCheck=createLaunchCheck(dataDir,pluginUpdate);
   let summary = null, preheatJob = null, warmupJob = null, warmPlanRead = null;
@@ -545,6 +545,7 @@ export default function localUsage({dataDir} = {}) {
       return true;
     },
     async snapshot(args = {}) {
+      if(args.timeline===true&&args.id)return readTree({id:args.id,timeline:true});
       if (!args.home || args.id) return readBar(args);
       // A full history scan and the selected chat never share a busy pipe.
       if (!summary) summary=readSummary({home:true}).finally(()=>{summary=null});
