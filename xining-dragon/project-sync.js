@@ -135,7 +135,9 @@ function xiProjectReport(raw){
 function xiProjectSync({meta,summary,tasks,scroll,get,replace,applyInfo,renderTasks,request,valid,icon,fmt,vLabel,origin,restore,allowContinue}){
   let alive=true,timer=0,busy=false,revision=0,report=null,failed=false,tab='',lastSource='manual';
   let selectedId=restore?.id||'',picking=false,point=null,restoring=!!restore;
+  let anchor=restore?.anchor;
   if(selectedId)tab='checkpoints';
+  else if(restore?.source==='manual'||restore?.source==='plan')tab=restore.source;
   const enabled=()=>get().syncEnabled!==false;
   const current=()=>alive&&valid();
   function button(box,key,label,fn){
@@ -146,7 +148,7 @@ function xiProjectSync({meta,summary,tasks,scroll,get,replace,applyInfo,renderTa
     const next={...get(),syncEnabled:!enabled()};
     if(!replace(next))return;
     clearTimeout(timer);revision++;report=null;tab='';busy=failed=false;
-    selectedId='';picking=restoring=false;
+    selectedId='';anchor='';picking=restoring=false;
     scroll.scrollTop=0;
     draw();
     if(enabled())pull();
@@ -161,7 +163,7 @@ function xiProjectSync({meta,summary,tasks,scroll,get,replace,applyInfo,renderTa
   const tabs=el('div','ps-tabs','',zone);tabs.setAttribute('role','group');tabs.setAttribute('aria-label','项目进度来源和动态');
   const pages=[['plan','自动计划'],['manual','手动清单'],['activity','近期动态'],['checkpoints','历史断点']].map(([id,label])=>{
     const b=button(tabs,id,label,()=>{
-      tab=id;picking=restoring=false;
+      tab=id;anchor='';picking=restoring=false;
       draw();
       b.scrollIntoView({block:'nearest'});
     });return [id,b];
@@ -224,7 +226,8 @@ function xiProjectSync({meta,summary,tasks,scroll,get,replace,applyInfo,renderTa
     const fromCheckpoint=lastSource==='checkpoints';
     const steps=fromCheckpoint?(point?.plan||[]):lastSource==='plan'?plan:get().tasks;
     summary.hidden=source==='activity'||history&&(picking||!point);
-    allowContinue(!picking&&(!fromCheckpoint||!!point));
+    const pendingPlan=lastSource==='plan'&&(!report&&!failed||!!anchor);
+    allowContinue(!picking&&!pendingPlan&&(!fromCheckpoint||!!point));
     toggle.textContent=on?'自动同步':'同步已关';
     toggle.setAttribute('aria-pressed',String(on));toggle.toggleAttribute('data-error',failed);
     toggle.title=on?'关闭本项目自动同步':'开启本项目自动同步';
@@ -291,7 +294,15 @@ function xiProjectSync({meta,summary,tasks,scroll,get,replace,applyInfo,renderTa
       const previous=get(),book=xiCheckpointObserve(xiProjectVersion(previous,value,Date.now()),
         next,previous.manual?previous.version:value.version);
       if(book!==previous)replace(book);
-      applyInfo(value,false);
+      // If a newer task arrived during navigation, keep the clicked turn.
+      if(anchor){
+        const first=next.checkpoints[0];
+        if(!first||xiCheckpointId(first)!==anchor||first.at!==next.planAt){
+          selectedId=anchor;tab='checkpoints';
+        }
+        anchor='';
+      }
+      applyInfo(value,false,next);
       const changed=failed||JSON.stringify(next)!==JSON.stringify(report)||book!==previous;
       failed=false;report=next;
       if(changed)draw();
@@ -310,6 +321,9 @@ function xiProjectSync({meta,summary,tasks,scroll,get,replace,applyInfo,renderTa
   draw();
   if(enabled())pull();
   return {
+    bookmark(){
+      return lastSource==='checkpoints'&&point?{source:lastSource,id:xiCheckpointId(point)}:{source:lastSource};
+    },
     selection(){
       if(!enabled()||lastSource==='manual')return {items:get().tasks};
       if(lastSource==='checkpoints')return point&&!picking?{items:point.plan,point}:null;

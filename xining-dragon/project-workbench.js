@@ -156,6 +156,7 @@ function xiProjectWorkbench(ctx,controls,current,handoff,taskNode){
   const paths={
     refresh:'M20 11a8 8 0 1 0-2 6 M20 5v6h-6',
     clock:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 7v5l3 2',
+    chart:'M4 19V5 M4 19h16 M8 15v-4 M13 15V6 M18 15V9',
     box:'M3 4h7v7H3z M14 4h7v7h-7z M3 15h7v5H3z M14 15h7v5h-7z',
     folder:'M3 6a1 1 0 0 1 1-1h6l2 2h8a1 1 0 0 1 1 1v11H3z M3 10h18',
     star:'m12 2.5 3 6.1 6.8 1-4.9 4.8 1.1 6.8-6-3.2-6 3.2 1.1-6.8-4.9-4.8 6.8-1z',
@@ -179,15 +180,31 @@ function xiProjectWorkbench(ctx,controls,current,handoff,taskNode){
   }
   grid.appendChild(page.querySelector('.ho-open'));
   const entry=btn(grid,'open','项目工作台',open,'box',17);
+  const overviewEntry=el('button','po-open','项目总览',grid);
+  overviewEntry.type='button';overviewEntry.onclick=()=>enter(false,null,true);
+  icon(overviewEntry,'chart',17);
+  el('span','','跨项目查看进度与待办',overviewEntry);
+  grid.prepend(overviewEntry);
   const panel=el('section','pw-panel','',page);panel.hidden=true;panel.setAttribute('aria-label','项目工作台');
   const header=el('div','pw-top','',panel);
   const back=btn(header,'back','任务',goBack,'back'),title=el('h4','','项目工作台',header);
-  const add=btn(header,'add','添加',()=>edit(null),'add');
+  const tools=el('div','pw-header-tools','',header);
+  const all=btn(tools,'all','总览',()=>{
+    if(!visit){
+      startVisit(false);
+      visit.origin={project:selected,offset:scroll.scrollTop,...sync?.bookmark()};
+    }else if(visit.pending){
+      visit.pending=false;visit.scroll=visit.y||0;
+    }
+    showOverview();
+  });
+  all.setAttribute('aria-label','打开项目总览');
+  const add=btn(tools,'add','添加',()=>edit(null),'add');
   const scroll=el('div','pw-scroll','',panel);scroll.tabIndex=0;
   const foot=el('div','pw-foot','',panel),note=el('div','pw-note','',foot),actions=el('div','pw-actions','',foot);
   note.setAttribute('role','status');
   let books=[],selected='',mode='',thread='',stamp=0,origin=0,top=0,stored='',blocked=false,fromHistory=false;
-  let metadata=null,readFailed=false,sync=null;
+  let metadata=null,readFailed=false,sync=null,visit=null,addingFromOverview=false;
   const focus=node=>node?.focus({preventScroll:true});
   const where=()=>books.find(item=>folderId(item.cwd)===selected);
   const tell=(msg='',warn=false)=>{
@@ -229,16 +246,19 @@ function xiProjectWorkbench(ctx,controls,current,handoff,taskNode){
   function layout(next,label){
     sync?.stop();sync=null;
     mode=next;stamp++;title.textContent=label;
-    back.lastChild.textContent=next==='main'?'任务':'返回';
-    back.setAttribute('aria-label',next==='main'?'返回任务设置':'返回上一页');
-    add.hidden=next!=='main'||blocked;
+    const toSettings=next==='main'?!visit:next==='overview'&&visit.direct&&!visit.pending;
+    back.lastChild.textContent=toSettings?'任务':'返回';
+    back.setAttribute('aria-label',toSettings?'返回任务设置':'返回上一页');
+    all.hidden=blocked||next!=='main';
+    add.hidden=blocked||next!=='main'&&next!=='overview';
     scroll.replaceChildren();actions.replaceChildren();scroll.scrollTop=0;tell();
     return stamp;
   }
   function open(){enter(true)}
-  async function enter(match,restore){
+  async function enter(match,restore,portfolio=false){
     origin=page.scrollTop;thread=current();page.dataset.workbench='';panel.hidden=false;
     ui.onTaskTree?.();page.scrollTop=0;read();top=0;
+    if(portfolio){startVisit(true);showOverview();return}
     // Match before reading the plan. Never flash another project's data.
     if(match&&thread&&books.length>1&&books.some(p=>p.syncEnabled!==false)){
       const t=layout('matching','项目工作台');focus(back);
@@ -258,10 +278,20 @@ function xiProjectWorkbench(ctx,controls,current,handoff,taskNode){
     sync?.stop();sync=null;
     stamp++;panel.hidden=true;delete page.dataset.workbench;scroll.replaceChildren();actions.replaceChildren();
     page.scrollTop=origin;thread=mode=selected=stored='';books=[];metadata=null;
-    if(restore){ui.onTaskTree?.();focus(entry)}
+    const trigger=visit?.direct?overviewEntry:entry;
+    visit=null;addingFromOverview=false;
+    if(restore){ui.onTaskTree?.();focus(trigger)}
   }
   function goBack(){
     if(sync?.back())return;
+    if(mode==='overview'){
+      if(visit.direct){close(true);return}
+      const previous=visit.origin?.project===selected?visit.origin:null;
+      top=previous?.offset||0;visit=null;main(previous);focus(all);return;
+    }
+    if(visit&&(mode==='main'||mode==='add'&&addingFromOverview)){
+      showOverview();return;
+    }
     if(mode==='main'||mode==='matching'){close(true);return}
     if(mode==='edit'&&fromHistory){const y=top;archives();top=y;return}
     const target=mode==='choose'?'.pw-select':mode==='history'?'.pw-history':mode==='log'?'.pw-log':mode==='add'?'.pw-add':'.pw-edit';
@@ -278,6 +308,33 @@ function xiProjectWorkbench(ctx,controls,current,handoff,taskNode){
   function blank(hint,msg){
     const empty=el('div','pw-empty','',scroll);
     icon(empty,'folder',32);el('b','',hint,empty);el('div','pw-small',msg,empty);
+  }
+  function startVisit(direct){
+    visit={direct,filter:'all',sort:'recent',pending:false,cache:new Map(),expanded:new Set(),scroll:0};
+  }
+  function showOverview(){
+    const state=visit;
+    addingFromOverview=false;
+    const t=layout('overview','项目总览');focus(back);
+    if(blocked){blank('项目记录暂时无法读取','已保留原有记录。请稍后重试。');return}
+    function heading(pending){
+      title.textContent=pending?'待办汇总':'项目总览';
+      add.hidden=pending;
+      const exits=state.direct&&!pending;
+      back.lastChild.textContent=exits?'任务':'返回';
+      back.setAttribute('aria-label',exits?'返回任务设置':pending?'返回项目总览':'返回项目工作台');
+      if(pending)focus(back);
+    }
+    heading(state.pending);
+    sync=xiProjectOverview({books,state,scroll,request,icon,fmt,vLabel,folderId,heading,valid:()=>live(t),
+      open(row){
+        const id=folderId(row.book.cwd);
+        if(!live(t)||!save(books,id))return;
+        top=0;
+        main({source:row.source,id:row.id,anchor:row.anchor,offset:0});
+        focus(back);
+      }
+    });
   }
   function projectList(parent,items){
     for(const other of [...items].sort((a,b)=>Number(b.star)-Number(a.star)||b.at-a.at)){
@@ -351,7 +408,8 @@ function xiProjectWorkbench(ctx,controls,current,handoff,taskNode){
         function update(state,source){
           const list=p.tasks.slice();list[i]={name:task.name,state};
           if(state==='done')list[i].before=task.state;
-          const next={...p,tasks:list,at:Date.now()};
+          const at=Date.now();
+          const next={...p,tasks:list,at,tasksAt:at};
           const rows=books.map(b=>b===p?next:b);
           if(!save(rows,selected))return;
           p=next;
@@ -387,7 +445,14 @@ function xiProjectWorkbench(ctx,controls,current,handoff,taskNode){
         if(!live(t)||!save(books.map(b=>b===p?next:b),selected))return false;
         p=next;return true;
       },
-      applyInfo(value,failed){metadata=value;readFailed=failed;showInfo()}
+      applyInfo(value,failed,report){
+        metadata=value;readFailed=failed;showInfo();
+        if(!visit)return;
+        const key=folderId(p.cwd);
+        if(report)visit.cache.set(key,xiOverviewRead(value,report));
+        else if(failed)visit.cache.set(key,{failed:true});
+        else visit.cache.delete(key);
+      }
     });
     const others=books.filter(item=>item!==p);
     if(others.length)el('div','pw-sub','其他项目',overview);
@@ -426,6 +491,8 @@ function xiProjectWorkbench(ctx,controls,current,handoff,taskNode){
   // Edit and import share the same draft; nothing is written until Apply.
   function edit(p,record=null,field='name'){
     if(!p&&books.length>=limit){tell('已添加 24 个项目，请先移除不再需要的项目。',true);return}
+    addingFromOverview=mode==='overview';
+    if(addingFromOverview)visit.scroll=scroll.scrollTop;
     fromHistory=mode==='history';
     if(mode==='main')top=scroll.scrollTop;
     const ticket=layout(p?'edit':'add',record?'导入任务':p?'编辑项目':'添加项目');
@@ -466,7 +533,10 @@ function xiProjectWorkbench(ctx,controls,current,handoff,taskNode){
           tell('将移除本机清单、备忘和版本记录，保留文件、任务日志和交接存档。',true);return;
         }
         const remaining=books.filter(b=>b!==p);
-        if(save(remaining,folderId(remaining[0]?.cwd))){top=0;main();focus(back)}
+        if(save(remaining,folderId(remaining[0]?.cwd))){
+          visit?.cache.delete(folderId(p.cwd));top=0;
+          if(visit){visit.focus=null;showOverview()}else{main();focus(back)}
+        }
       });
     }
     btn(actions,'cancel','取消',goBack);
@@ -489,7 +559,12 @@ function xiProjectWorkbench(ctx,controls,current,handoff,taskNode){
       if(list.some(task=>xiHandoffClean({goal:task.name}).redacted))
         return issue(tasks,'清单中可能含有敏感信息，请核对。');
       const item={...p,name:n,cwd:path,tasks:list,memo:m,version:v,manual:!!v&&(v!==baseline||id!==folderId(found)),star:p?.star||false,at:Date.now()};
+      item.tasksAt=p&&xiProjectLines(p.tasks)===xiProjectLines(list)?p.tasksAt??p.at:item.at;
       if(!save(p?books.map(b=>b===p?item:b):[...books,item],id))return;
+      if(addingFromOverview){
+        visit.filter='all';visit.scroll=0;visit.focus=null;
+        showOverview();return;
+      }
       top=0;main();focus(back);
     });
     if(record){
@@ -561,14 +636,15 @@ function xiProjectWorkbench(ctx,controls,current,handoff,taskNode){
   }
   function review(record,archived,point){
     const prev=thread,which=selected,offset=scroll.scrollTop;
-    const restore=point?{project:which,id:xiCheckpointId(point),offset}:null;
+    const restore=point?{project:which,id:xiCheckpointId(point),offset}:
+      visit&&mode==='main'?{project:which,...sync.bookmark(),offset}:null;
     const source=panel.getRootNode().activeElement;
     const index=Array.from(panel.querySelectorAll('.pw-restore')).indexOf(source);
-    const before=origin,keep=top;
+    const before=origin,keep=top,returnVisit=visit;
     close();
     handoff.fromProject(record,archived,()=>{
       if(current()!==prev||page.hidden||!entry.isConnected)return;
-      enter(false,restore);origin=before;top=keep;
+      visit=returnVisit;enter(false,restore);origin=before;top=keep;
       if(selected!==which)return;
       if(archived){archives();top=keep}
       scroll.scrollTop=offset;
