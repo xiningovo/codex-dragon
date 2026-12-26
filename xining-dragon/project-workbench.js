@@ -150,7 +150,7 @@ function xiProjectProgress(items){
   const done=items.filter(t=>t.state==='done').length,doing=items.filter(t=>t.state==='doing').length;
   return {done,doing,todo:items.length-done-doing,percent:items.length?Math.round(done*100/items.length):null};
 }
-function xiProjectWorkbench(ctx,controls,current,handoff){
+function xiProjectWorkbench(ctx,controls,current,handoff,taskNode){
   const ui=controls.ui,page=ui.pages.tasks,grid=page.querySelector('.ib-nav');
   const key='project-workbench-v1',limit=24,folderId=path=>xiProjectPath(path).toLowerCase();
   const paths={
@@ -236,7 +236,7 @@ function xiProjectWorkbench(ctx,controls,current,handoff){
     return stamp;
   }
   function open(){enter(true)}
-  async function enter(match){
+  async function enter(match,restore){
     origin=page.scrollTop;thread=current();page.dataset.workbench='';panel.hidden=false;
     ui.onTaskTree?.();page.scrollTop=0;read();top=0;
     // Match before reading the plan. Never flash another project's data.
@@ -251,7 +251,7 @@ function xiProjectWorkbench(ctx,controls,current,handoff){
         if(!save(books,matchId))selected=matchId;
       }
     }
-    main();focus(back);
+    main(restore?.project===selected?restore:null);focus(back);
   }
   function close(restore=false){
     if(panel.hidden)return;
@@ -261,6 +261,7 @@ function xiProjectWorkbench(ctx,controls,current,handoff){
     if(restore){ui.onTaskTree?.();focus(entry)}
   }
   function goBack(){
+    if(sync?.back())return;
     if(mode==='main'||mode==='matching'){close(true);return}
     if(mode==='edit'&&fromHistory){const y=top;archives();top=y;return}
     const target=mode==='choose'?'.pw-select':mode==='history'?'.pw-history':mode==='log'?'.pw-log':mode==='add'?'.pw-add':'.pw-edit';
@@ -291,7 +292,7 @@ function xiProjectWorkbench(ctx,controls,current,handoff){
       if(other.version)el('span','pw-version',vLabel(other.version),switcher);
     }
   }
-  function main(){
+  function main(restore){
     const t=layout('main','项目工作台');
     let p=where();
     if(blocked){blank('项目记录暂时无法读取','已保留原有记录。请稍后重试。');return}
@@ -368,7 +369,20 @@ function xiProjectWorkbench(ctx,controls,current,handoff){
         }
       });
     }
-    sync=xiProjectSync({meta,summary,tasks,scroll,icon,fmt,vLabel,request,renderTasks,get:()=>p,valid:()=>live(t),
+    let ready=true,proceed;
+    sync=xiProjectSync({meta,summary,tasks,scroll,icon,fmt,vLabel,request,renderTasks,get:()=>p,valid:()=>live(t),restore,
+      allowContinue(ok){ready=ok;if(proceed)proceed.disabled=!ok},
+      origin(point){
+        if(!live(t))return;
+        if(point.thread!==thread){
+          const node=taskNode(point.thread);
+          if(!node||node.closest('[data-codex-plus-ext]')){
+            tell('请先在侧栏展开原对话所在的项目。',true);return;
+          }
+        }
+        close();
+        ui.navLocate(point.thread,point.start,entry);
+      },
       replace(next){
         if(!live(t)||!save(books.map(b=>b===p?next:b),selected))return false;
         p=next;return true;
@@ -389,14 +403,24 @@ function xiProjectWorkbench(ctx,controls,current,handoff){
     },'folder');
     btn(actions,'log','更新日志',()=>showLog(p),'log');
     btn(actions,'history','历史存档',archives,'history');
-    btn(actions,'continue pw-primary','继续开发',()=>{
+    proceed=btn(actions,'continue pw-primary','继续开发',()=>{
+      if(!live(t)||!ready)return;
+      const selection=sync.selection();
+      if(!selection)return;
+      const {items,point}=selection;
       const done=[],todo=[];
-      for(const task of sync.items()){
+      // Keep the next actionable item visible even when a long handoff
+      // is shortened to fit the existing preview and composer limits.
+      const ordered=point?[...items].sort((a,b)=>Number(b.state==='doing')-Number(a.state==='doing')):items;
+      for(const task of ordered){
         if(task.state==='done')done.push(task.name);
         else todo.push((task.state==='doing'?'进行中 · ':'')+task.name);
       }
-      review({goal:'继续开发「'+p.name+'」'+(p.memo?'\n项目备忘\n'+p.memo:''),cwd:p.cwd,version:activeVersion(p),done,todo},false);
+      const goal=point?xiCheckpointGoal(p,point,vLabel(xiCheckpointVersion(p,point)),fmt):
+        '继续开发「'+p.name+'」'+(p.memo?'\n项目备忘\n'+p.memo:'');
+      review({goal,cwd:p.cwd,version:activeVersion(p),done,todo},false,point);
     },'next');
+    proceed.disabled=!ready;
     foot.hidden=false;scroll.scrollTop=top;
   }
   // Edit and import share the same draft; nothing is written until Apply.
@@ -439,7 +463,7 @@ function xiProjectWorkbench(ctx,controls,current,handoff){
       const remove=btn(scroll,'remove','移除项目',()=>{
         if(!remove.hasAttribute('data-confirm')){
           remove.dataset.confirm='';remove.textContent='确认移除';
-          tell('将移除本机清单和备忘，保留文件和交接存档。',true);return;
+          tell('将移除本机清单、备忘和版本记录，保留文件、任务日志和交接存档。',true);return;
         }
         const remaining=books.filter(b=>b!==p);
         if(save(remaining,folderId(remaining[0]?.cwd))){top=0;main();focus(back)}
@@ -535,15 +559,16 @@ function xiProjectWorkbench(ctx,controls,current,handoff){
     }
     tell('点标题恢复预览，点「导入任务」合并清单。');
   }
-  function review(record,archived){
+  function review(record,archived,point){
     const prev=thread,which=selected,offset=scroll.scrollTop;
+    const restore=point?{project:which,id:xiCheckpointId(point),offset}:null;
     const source=panel.getRootNode().activeElement;
     const index=Array.from(panel.querySelectorAll('.pw-restore')).indexOf(source);
     const before=origin,keep=top;
     close();
     handoff.fromProject(record,archived,()=>{
       if(current()!==prev||page.hidden||!entry.isConnected)return;
-      enter(false);origin=before;top=keep;
+      enter(false,restore);origin=before;top=keep;
       if(selected!==which)return;
       if(archived){archives();top=keep}
       scroll.scrollTop=offset;

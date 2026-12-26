@@ -829,6 +829,7 @@ _sync_marks=tuple(b'"'+k.encode()+b'"' for k in (*_tree_phase,*_sync_plans,'Plan
 _sync_states={'pending':'todo','in_progress':'doing','inProgress':'doing','completed':'done'}
 _sync_max_threads=64
 _sync_max_events=60
+_sync_max_checkpoints=12
 
 def _sync_event(line,limit):
     try:
@@ -850,12 +851,16 @@ def _sync_event(line,limit):
             else:return
         elif row['type']=='response_item' and kind=='function_call' and p.get('name') in _sync_plans[-2:]:
             args=p.get('arguments')
-            steps=(json.loads(args) if isinstance(args,str) else args).get('plan')
+            try:
+                if isinstance(args,str):args=json.loads(args)
+            except (ValueError,RecursionError):args=None
+            steps=args.get('plan') if isinstance(args,dict) else None
         else:return
         if not isinstance(steps,list) or len(steps)>100:return at,'plan',tid,None
         result=[]
         for step in steps:
-            if not isinstance(step,dict) or step.get('status') not in _sync_states:return at,'plan',tid,None
+            if not isinstance(step,dict) or not isinstance(step.get('status'),str) or step['status'] not in _sync_states:
+                return at,'plan',tid,None
             name=step.get('step')
             if (not isinstance(name,str) or not name.strip() or len(name)>180
                 or _ho_sensitive.search(name) or _ho_private_file.search(name)
@@ -872,34 +877,55 @@ def _sync_event(line,limit):
 def _sync_scopes(events,root):
     # A turn can change directory independently of its thread. Inspect only
     # the explicit cwd field and discard the whole turn, even earlier steps.
-    rejected=set();turns=set();opening=None;pending=False
+    rejected=set();turns=set();opening=None;pending=None
     for at,kind,tid,value in events:
         if kind=='working':
             opening=(at,tid)
-            if pending:rejected.add(opening);pending=False
+            if pending is not None and (not pending or not tid or pending==tid):rejected.add(opening)
+            pending=None
         elif kind=='scope':
             try:
-                if _project_path(value)==root:continue
+                if _project_path(value)==root:
+                    pending=None
+                    continue
             except (TypeError,ValueError):pass
             if tid:turns.add(tid)
             if opening and (not tid or not opening[1] or tid==opening[1]):rejected.add(opening)
-            elif not tid:pending=True
+            else:pending=tid
         elif kind!='plan':opening=None
     return rejected,turns
 
 def _sync_thread(events,now,archived,root):
     start=plan_at=0;turn='';active=False
     plan=();seen=set();spans=[];done=[]
+    # Keep only the final explicit plan within each task. A new task without
+    # a plan must not replace a previous checkpoint or become its source.
+    saved={};by_turn={};starts=set();ambiguous=set()
+    def remember():
+        if not start:return
+        if turn:
+            saved.pop(by_turn.get(turn),None)
+            by_turn[turn]=start
+        if plan:saved[start]=(plan_at,plan)
+        else:saved.pop(start,None)
+    def stopped(items):
+        return tuple((name,'todo' if state=='doing' else state) for name,state in items)
     rejected,foreign=_sync_scopes(events,root)
     redacted=False;limited=bool(rejected or foreign)
     for at,kind,tid,steps in events:
         if kind=='scope':continue
         if at>now:limited=True;continue
         if kind=='working':
+            # The directory uses (thread, start) to locate the original
+            # prompt. Never offer a return link to two distinct tasks.
+            if at in starts and not (active and tid and turn==tid and start==at):
+                ambiguous.add(at);limited=True
+            starts.add(at)
             if tid in foreign or (at,tid) in rejected:
                 active=False
                 continue
             if active and (not tid or turn==tid) and at==start:continue
+            remember()
             start=at;turn=tid;active=True
             plan=();plan_at=0;seen.clear()
             continue
@@ -918,9 +944,14 @@ def _sync_thread(events,now,archived,root):
         active=False
         if 0<at-start<7*86400000:spans.append((start,at))
         elif at!=start:limited=True
-    if archived or not active:
-        plan=tuple((name,'todo' if state=='doing' else state) for name,state in plan)
-    return (start,plan_at,plan),spans,done,limited,redacted
+    remember()
+    for stamp in ambiguous:saved.pop(stamp,None)
+    if archived or not active:plan=stopped(plan)
+    history=[]
+    for stamp in sorted(saved,reverse=True)[:_sync_max_checkpoints]:
+        when,items=saved[stamp]
+        history.append((stamp,when,plan if stamp==start else stopped(items)))
+    return (start,plan_at,plan),spans,done,limited,redacted,history
 
 def _sync_totals(spans,now):
     # Local midnights rather than fixed 24-hour steps also handle DST.
@@ -985,7 +1016,9 @@ def _sync_files(db,root):
                     limited=True
                     break
             stale=bool(is_archive) or file.suffix=='.zst' or indexed.is_relative_to(home/'archived_sessions') or time.time()-st.st_mtime>1800
-            if parts:files.append((parts,stale))
+            # Continuation segments have their own file keys. Only the stable
+            # session identifier can open the corresponding conversation.
+            if parts:files.append((tid,parts,stale))
         except (OSError,ValueError,TypeError,zstd.ZstdError,RecursionError):
             limited=True
     return tuple(files),limited
@@ -994,10 +1027,10 @@ def _sync_files(db,root):
 def _sync_summary(files,byte_cap,root):
     # Cache at most two sets of normalized aggregates by immutable segment
     # signatures. Appends, truncation and branch changes invalidate the key.
-    latest=(0,0,());spans=[];done=set();remaining=[byte_cap]
+    latest=(0,0,());spans=[];done=set();remaining=[byte_cap];history=[]
     redacted=limited=False
     now=int(time.time()*1000)
-    for parts,archived in files:
+    for thread,parts,archived in files:
         if not remaining[0]:
             limited=True
             break
@@ -1006,17 +1039,22 @@ def _sync_summary(files,byte_cap,root):
         except (OSError,ValueError,zstd.ZstdError):
             limited=True
             continue
-        state,times,steps,incomplete,hidden=_sync_thread(rows,now,archived,root)
+        state,times,steps,incomplete,hidden,points=_sync_thread(rows,now,archived,root)
         if state[:2]>latest[:2]:latest=state
+        history.extend((start,at,thread,plan) for start,at,plan in points)
+        history.sort(key=lambda point:point[:2],reverse=True)
+        del history[_sync_max_checkpoints:]
         spans.extend(times);done.update(steps)
         limited|=partial or incomplete;redacted|=hidden
-    return latest,spans,sorted(done,reverse=True)[:_sync_max_events],limited,redacted
+    return latest,spans,sorted(done,reverse=True)[:_sync_max_events],limited,redacted,history
 
 def _project_sync(db,root):
     files,partial=_sync_files(db,root)
-    (_,at,plan),spans,done,limited,redacted=_sync_summary(files,_dir_budget,root)
+    (_,at,plan),spans,done,limited,redacted,history=_sync_summary(files,_dir_budget,root)
     day,week,total=_sync_totals(spans,int(time.time()*1000))
-    return dict(plan=[dict(name=name,state=state) for name,state in plan],planAt=at,
+    def steps(items):return [dict(name=name,state=state) for name,state in items]
+    return dict(plan=steps(plan),planAt=at,
+        checkpoints=[dict(thread=thread,start=start,at=when,plan=steps(items)) for start,when,thread,items in history],
         todayMs=day,weekMs=week,totalMs=total,
         events=[dict(at=when,kind='done',name=name) for when,name in done],
         limited=limited or partial,redacted=redacted)

@@ -300,7 +300,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
  const board=xiTaskBoard(controls,tasks,()=>visibleId,id=>labelFor(id),go,tree,monitor,inbox,dismiss);
  const handoff=xiHandoff(ctx,controls,()=>visibleId);
  const directory=xiConversationNav(ctx,controls,()=>visibleId,taskNode);
- const workbench=xiProjectWorkbench(ctx,controls,()=>visibleId,handoff);
+ const workbench=xiProjectWorkbench(ctx,controls,()=>visibleId,handoff,taskNode);
  progress.bind((id,live)=>live?board.open(id):openTree(id),tree.refresh,board.rank);
  badge.onclick=()=>{
    if(inbox.unread()){if(active)dismiss();inbox.open();return}
