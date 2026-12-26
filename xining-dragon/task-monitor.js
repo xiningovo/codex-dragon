@@ -65,7 +65,7 @@ function xiMonitorCard(box,show,later){
 // Background reads are bounded and a stale response cannot replace a new turn.
 function xiTaskMonitor(ctx,prefs,tasks,current,labelFor,tree,terminal){
   const pool=new Map();
-  let busy=false,disposed=false,scanAt=0,requestAt=0;
+  let busy=false,disposed=false,scanAt=0,requestAt=0,board=false;
   const delay=()=>Number(prefs.quietMinutes)*60000;
   const running=state=>state==='working'||state==='waiting';
   const enabled=id=>prefs.monitor&&(id===current()||prefs.tasks);
@@ -81,7 +81,7 @@ function xiTaskMonitor(ctx,prefs,tasks,current,labelFor,tree,terminal){
     const was=s.task?.state;
     const resumed=was==='waiting'&&t.state==='working';
     const recovered=resumed&&s.issue?.seen;
-    s.task=t;s.next=0;s.received=0;s.issue=null;
+    s.task=t;s.next=0;s.received=0;s.issue=null;s.sample=null;
     if(t.state==='waiting')set(s,'wait',now);
     if(resumed){
       s.resumed=now;
@@ -90,6 +90,8 @@ function xiTaskMonitor(ctx,prefs,tasks,current,labelFor,tree,terminal){
     if(t.state==='interrupted'&&t.failed)set(s,'fail',now);
   }
   function apply(s,raw,now){
+    s.sample=raw?{raw,at:now}:null;
+    if(!enabled(s.id))return;
     const reading=tree.reading(s.id,raw,now);
     if(!reading||!reading.data||reading.stale)return;
     const t=s.task;
@@ -132,25 +134,25 @@ function xiTaskMonitor(ctx,prefs,tasks,current,labelFor,tree,terminal){
       if(disposed||!Array.isArray(rows)||document.hidden)return;
       const now=Date.now();
       for(const [i,{s,t}] of batch.entries()){
-        if(pool.get(s.id)!==s||tasks.get(s.id)!==t||!enabled(s.id)||s.at>requestAt)continue;
+        if(pool.get(s.id)!==s||tasks.get(s.id)!==t||(!board&&!enabled(s.id))||s.at>requestAt)continue;
         apply(s,rows[i],now);
       }
     }catch{/* Missing data cannot establish a failure or a stall. */}
     finally{busy=false}
   }
   function tick(now){
-    if(disposed||!prefs.monitor||document.hidden||now<scanAt)return;
+    if(disposed||(!prefs.monitor&&!board)||document.hidden||now<scanAt)return;
     scanAt=now+750;
     for(const [id,s] of pool){
       const t=tasks.get(id);
-      if(!t||!enabled(id)||t.state==='complete'||(t.state==='interrupted'&&now-t.at>90000)){
+      if(!t||(!enabled(id)&&!board)||t.state==='complete'||(t.state==='interrupted'&&now-t.at>90000)){
         pool.delete(id);continue;
       }
       if(t!==s.task&&running(t.state)&&!running(s.task.state))pool.delete(id);
     }
     const pending=[];
     for(const [id,t] of tasks){
-      if(!enabled(id)||t.state==='complete')continue;
+      if((!enabled(id)&&(!board||!running(t.state)))||t.state==='complete')continue;
       let s=pool.get(id);
       if(!s){
         if(!running(t.state)&&!((t.failed||t.observed)&&now-t.at<15000))continue;
@@ -162,6 +164,7 @@ function xiTaskMonitor(ctx,prefs,tasks,current,labelFor,tree,terminal){
       const item=tree.recent(id,now);
       if(item){
         if(item.record&&s.received!==item.received){
+          s.next=item.received+2200;
           s.received=item.received;
           apply(s,item.record,now);
         }
@@ -170,7 +173,7 @@ function xiTaskMonitor(ctx,prefs,tasks,current,labelFor,tree,terminal){
     if(busy||!pending.length||!ctx.backend?.call||now-requestAt<1000)return;
     requestAt=now;
     const batch=pending.sort((a,b)=>a.next-b.next).slice(0,4).map(s=>{
-      s.next=now+(s.task.state==='interrupted'?2400:6500);
+      s.next=now+(s.task.state==='interrupted'?2400:board?2700:6500);
       return {s,t:s.task};
     });
     void fetchBatch(batch);
@@ -209,6 +212,17 @@ function xiTaskMonitor(ctx,prefs,tasks,current,labelFor,tree,terminal){
       repeat:['stall','wait','over'].includes(kind),later:prefs.quietMinutes+' 分钟后再次提醒'};
   }
   return {tick,next,card,
+    board(on){
+      if(on===board)return;
+      board=on;scanAt=0;
+      if(on)for(const s of pool.values())s.next=Math.min(s.next,(s.sample?.at||0)+2600);
+      else for(const [id] of pool)if(!enabled(id))pool.delete(id);
+    },
+    preview(id,now){
+      const s=pool.get(id);
+      const sample=s&&s.task===tasks.get(id)?s.sample:null;
+      return tree.preview(id,sample&&now-sample.at<20000?sample.raw:null,now);
+    },
     stamp(id){
       const s=pool.get(id);
       return s?{start:s.start,last:s.last}:null;

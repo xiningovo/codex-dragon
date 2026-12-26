@@ -594,7 +594,7 @@ function xiSettingPages(parent,btn,version,done,history,restartAction,preheatAct
   }
   function show(id,focus=false){
     if(!tabs.has(id))id='look';
-    if(parent.dataset.active==='tasks')ui.inboxLeave?.();
+    if(parent.dataset.active==='tasks'){ui.boardLeave?.();ui.inboxLeave?.()}
     if(parent.dataset.active==='look'&&id!=='look')ui.leaveLook?.();
     if(parent.dataset.active==='actions'&&id!=='actions')ui.leaveActions?.();
     for(const [key,tab] of tabs){
@@ -1330,7 +1330,7 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=
     returnFocus=null;
     const bill=pending;
     plan?.close();
-    ui.inboxLeave?.();
+    ui.boardLeave?.();ui.inboxLeave?.();
     ui.leaveLook?.();
     ui.leaveActions?.();
     releaseSlider();
@@ -1765,6 +1765,7 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=
     if(e.key==='Escape'&&(!pane.hidden||!notice.hidden)){
       e.stopPropagation();e.preventDefault();
       if(!history.hidden)leaveHistory(true);
+      else if(ui.pages.tasks.hasAttribute('data-board'))ui.boardLeave?.(true);
       else if(ui.pages.tasks.hasAttribute('data-inbox'))ui.inboxLeave?.(true);
       else {
         const restore=returnFocus;

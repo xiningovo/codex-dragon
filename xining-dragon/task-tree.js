@@ -297,7 +297,7 @@ function xiTaskTree(ctx,ui,head,tasks,current,labelFor,progress){
     if(disposed)return;
     const now=Date.now(),id=current();
     const mounted=!document.hidden&&box.isConnected;
-    const panel=mounted&&!page.hidden&&!page.closest('[hidden]')&&!page.hasAttribute('data-inbox');
+    const panel=mounted&&!page.hidden&&!page.closest('[hidden]')&&!page.hasAttribute('data-inbox')&&!page.hasAttribute('data-board');
     if(panel!==viewing){
       viewing=panel;lastSecond=-1;
       if(panel)progress.hide();
@@ -340,6 +340,10 @@ function xiTaskTree(ctx,ui,head,tasks,current,labelFor,progress){
       if(id!==key)return null;
       if(record&&!failed&&now-received<6500)return {record,received};
       return busy?{busy:true}:null;
+    },
+    // A board redraw must not enqueue another inbox update.
+    preview(id,raw,now){
+      return xiTaskReading(sessions.get(id),xiTaskRecord(raw),false,now);
     },
     reading(id,raw,now){
       const r=xiTaskRecord(raw);

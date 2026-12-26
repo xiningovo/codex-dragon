@@ -116,7 +116,7 @@ function xiTaskInbox(ctx,controls,prefs,badge,tasks,current,labelFor,go,tree,cha
   const list=el('div','ib-list','',panel);
   const footer=el('div','ib-footer','',panel);
   const observed=new Map();
-  let rows=[],revision=-1,unread=0,expanded='',pending='',limit=12,disposed=false,loading=true;
+  let totals=null,rows=[],revision=-1,unread=0,expanded='',pending='',limit=12,disposed=false,loading=true;
   let scroll=0,refreshAt=0,chain=Promise.resolve(),lastDay='',today=day(new Date());
   const key=r=>r.id+'/'+r.start;
   function paintBadge(){
@@ -144,6 +144,7 @@ function xiTaskInbox(ctx,controls,prefs,badge,tasks,current,labelFor,go,tree,cha
         const result=await ctx.backend.call('background',{ids,inbox},{timeout:10000});
         if(disposed)return;
         if(inbox.countOnly&&Number.isInteger(result?.unread)){
+          totals=result.today||null;
           showMessage(result.broken?'暂时无法保存历史，请检查本机存储。':'');
           if(unread!==result.unread){unread=result.unread;changed();paintBadge()}
           return;
@@ -156,6 +157,9 @@ function xiTaskInbox(ctx,controls,prefs,badge,tasks,current,labelFor,go,tree,cha
           return;
         }
         revision=result.revision;rows=result.rows;
+        const midnight=new Date().setHours(0,0,0,0);
+        totals={at:Date.now(),complete:0,failed:0};
+        for(const item of rows)if(item.end>=midnight&&['complete','failed'].includes(item.state))totals[item.state]++;
         unread=rows.filter(v=>!v.read).length;
         changed();paintBadge();
         if(!panel.hidden)draw();
@@ -308,12 +312,12 @@ function xiTaskInbox(ctx,controls,prefs,badge,tasks,current,labelFor,go,tree,cha
   const start=setTimeout(()=>void call(prefs.monitor?'resume':'list'),350);
   window.addEventListener('focus',wake);
   document.addEventListener('visibilitychange',wake);
-  return {paintBadge,transition,leave,unread:()=>unread,open,
+  return {paintBadge,transition,leave,unread:()=>unread,open,refresh,totals:()=>totals,
     tick(now){
       if(document.hidden||now<refreshAt)return;
       refreshAt=now+7000;
       const date=day(new Date(now));
-      if(!panel.hidden||today!==date)refresh();
+      if(!panel.hidden||page.hasAttribute('data-board')||today!==date)refresh();
       today=date;
     },
     dispose(){

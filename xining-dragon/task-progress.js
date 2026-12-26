@@ -41,6 +41,11 @@ const xiTaskProgressCss=`
 .dock.dragging~.task-progress,.dock[data-panel]:not([data-panel=recap])~.task-progress{display:none}
 .settings-page .tp-pref{margin:-4px 0 9px;padding:0 8px;gap:6px}
 .tp-pref .pref-label{font-weight:600;color:#574376}
+.task-progress[data-focus] .tp-body{padding-block:0}
+.task-progress[data-focus] .tp-top{padding:0}
+.task-progress[data-focus] .tp-top:before{display:none}
+.task-progress[data-focus] .tp-number{order:-1;flex:none;margin:0;font-size:11px;padding:3px 7px;background:var(--soft);border-radius:7px}
+.task-progress[data-attention]{--ink:#8f4812;--accent:#d88123;--soft:#ffedcf;--edge:#eec88a}
 `;
 function xiTaskProgress(dock,controls,prefs,area,blocked){
   const root=dock.getRootNode(),box=el('div','task-progress','',root);
@@ -57,7 +62,7 @@ function xiTaskProgress(dock,controls,prefs,area,blocked){
   const next=el('button','tp-next','',box),counter=el('span','','',next);
   next.type='button';next.hidden=true;
   let pinned='',shown='',lastCurrent='',available=[],latest=null,signature='',small=false;
-  let open,change;
+  let open,change,priority,important='',liveCount=0;
   const bubble=dock.querySelector('.bubble');
   function reserve(value){
     if(bubble.style.getPropertyValue('--account-room')!==value)bubble.style.setProperty('--account-room',value);
@@ -76,6 +81,12 @@ function xiTaskProgress(dock,controls,prefs,area,blocked){
       hide();return '';
     }
     const running=[...tasks.keys()].filter(id=>active(tasks.get(id)));
+    const compact=prefs.progressMode==='compact';
+    liveCount=running.length;
+    if(compact){
+      pinned='';
+      running.sort((a,b)=>priority(a,now)-priority(b,now)||Number(b===current)-Number(a===current));
+    }
     const recent=tasks.get(shown);
     // Only linger for the task the user was following. Opening an old chat
     // must never replay its last completion as a new notification.
@@ -84,8 +95,9 @@ function xiTaskProgress(dock,controls,prefs,area,blocked){
     const ids=new Set(running);
     if(ending)ids.add(shown);
     available=[...ids].sort((a,b)=>a===current?-1:b===current?1:a.localeCompare(b));
-    const focus=pinned||(ids.has(current)?current:ids.has(shown)?shown:
+    const focus=(compact&&running[0])||pinned||(ids.has(current)?current:ids.has(shown)?shown:
       running.find(id=>tasks.get(id).state==='waiting')||running[0]||'');
+    important=compact&&focus?(['待确认','可能停滞','已超时'][priority(focus,now)]||''):'';
     if(!focus&&latest)hide();
     if(shown!==focus){signature='';latest=null;shown=focus}
     return focus;
@@ -94,7 +106,7 @@ function xiTaskProgress(dock,controls,prefs,area,blocked){
     if(!shown||box.hidden||blocked())return;
     const id=shown;
     if(controls.panel()==='recap')controls.close();
-    open(id);
+    open(id,latest?.live);
   };
   next.onclick=()=>{
     if(available.length<2)return;
@@ -110,11 +122,14 @@ function xiTaskProgress(dock,controls,prefs,area,blocked){
     const time=(observed?'观察 ':live?'已用 ':'用时 ')+used;
     const eta=state==='working'?(leftText.startsWith('约 ')?'还需'+leftText:leftText==='待估算'?'暂无估时':leftText):
       state==='waiting'?'估时暂停':leftText+' 结束';
-    const many=available.length>1,pos=available.indexOf(shown)+1;
-    const sig=[shown,small,state,status,detail,pct,time,eta,hint,background,title,available.length,pos].join('|');
+    const compact=prefs.progressMode==='compact'&&live;
+    const many=available.length>1&&!compact,pos=available.indexOf(shown)+1;
+    const sig=[shown,small,state,status,detail,pct,time,eta,hint,background,title,available.length,pos,compact,liveCount,important].join('|');
     if(sig===signature)return;
     signature=sig;
     box.dataset.state=state;
+    box.toggleAttribute('data-focus',compact);
+    box.toggleAttribute('data-attention',compact&&!!important);
     box.toggleAttribute('data-many',many);box.toggleAttribute('data-small',small);
     next.hidden=!many;counter.textContent=pos+'/'+available.length;
     next.title='切换任务 · 当前第 '+pos+' 个，共 '+available.length+' 个';
@@ -125,11 +140,16 @@ function xiTaskProgress(dock,controls,prefs,area,blocked){
     number.textContent=known?pct+'%':small?(state==='working'&&leftText.startsWith('约 ')?leftText:used):'';
     fill.style.width=known?pct+'%':'';
     meter.toggleAttribute('data-busy',!known&&live);
-    meter.hidden=!known&&!live;
+    meter.hidden=compact||!known&&!live;
+    if(compact){
+      caption.textContent=(important?important+' · ':'')+(title||task);
+      number.textContent=liveCount+' 项';
+    }
     elapsed.textContent=time;remaining.textContent=eta;
     const desc=[background?task+' · '+title:task,status,detail,known?pct+'%':'',time,eta,hint].filter(Boolean).join('，');
-    body.title=desc+'\n点击查看任务时间树';
-    body.setAttribute('aria-label','查看任务时间树，'+desc);
+    const action=live?'打开多任务看板':'查看任务时间树';
+    body.title=desc+'\n点击'+action;
+    body.setAttribute('aria-label',action+'，'+(compact?liveCount+' 项，'+caption.textContent:desc));
   }
   function position(){
     if(!latest)return;
@@ -178,10 +198,10 @@ function xiTaskProgress(dock,controls,prefs,area,blocked){
     box.hidden=true;
   }
   return {target,position,hide,canRead:()=>!latest||!box.hidden,
-    bind(show,refresh){open=show;change=refresh},
+    bind(show,refresh,rank){open=show;change=refresh;priority=rank},
     render(id,reading,name){
       if(id!==shown||!reading||!Object.hasOwn(labels,reading.state)){hide();return}
-      latest={...reading,title:id===lastCurrent?'':name(id)};
+      latest={...reading,title:id!==lastCurrent||prefs.progressMode==='compact'?name(id):''};
       position();
     },
     dispose(){box.remove();latest=null}

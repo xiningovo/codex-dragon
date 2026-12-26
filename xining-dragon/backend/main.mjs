@@ -822,9 +822,16 @@ function createTaskInbox(dataDir,readTree,clock=Date.now){
     // The closed panel only needs the counter. Avoid copying a week of
     // timelines through the renderer bridge on every activity update.
     if(d.countOnly===true){
-      let unread=0;
-      for(const row of items.values())if(!row.read)unread++;
-      return {revision,broken,unread};
+      let unread=0,complete=0,failed=0;
+      const now=clock(),midnight=new Date(now).setHours(0,0,0,0);
+      for(const row of items.values()){
+        if(!row.read)unread++;
+        if(row.end>=midnight&&row.end<=now+3000){
+          if(row.state==='complete')complete++;
+          if(row.state==='failed')failed++;
+        }
+      }
+      return {revision,broken,unread,today:{at:now,complete,failed}};
     }
     return {revision,broken,rows:[...items.values()]};
   }

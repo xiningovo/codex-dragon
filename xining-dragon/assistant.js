@@ -293,16 +293,15 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
    tree.selectTask(id);
    controls.shortcut('tasks');
  }
- progress.bind(openTree,tree.refresh);
  const list=el('div','tasks','',events),tip=el('small','','',events);
  const badge=el('button','size task-count','',dock);
  badge.type='button';badge.hidden=true;badge.title='查看其他对话的任务';
  const inbox=xiTaskInbox(ctx,controls,prefs,badge,tasks,()=>visibleId,id=>labelFor(id),go,tree,()=>{dirty=true});
+ const board=xiTaskBoard(controls,tasks,()=>visibleId,id=>labelFor(id),go,tree,monitor,inbox,dismiss);
+ progress.bind((id,live)=>live?board.open(id):openTree(id),tree.refresh,board.rank);
  badge.onclick=()=>{
    if(inbox.unread()){if(active)dismiss();inbox.open();return}
-   if(controls.panel()!=='size'){controls.close();controls.settings('tasks')}
-   else show('tasks',true);
-   events.scrollTop=0;
+   board.open();
  };
  const box=el('section','recap assist-alert','',dock);box.hidden=true;box.setAttribute('role','status');
  const row=el('div','widgetrow','',box),title=el('h4','','',row);
@@ -743,7 +742,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
    inbox.tick(now);tree.update();
    if(!front()||desktop.waking()){start=now;return}
    if(lastTick&&now-lastTick>60000)start=now;
-   lastTick=now;reconcile(now);monitor.tick(now);
+   lastTick=now;reconcile(now);monitor.tick(now);board.tick(now);
    if(+prefs.rest&&now-start>=prefs.rest*60000){
      start=now;enqueue('rest','休息一下吧','已连续使用 '+prefs.rest+' 分钟，起来走走、看看远处吧。',null,null,'rest');
    }
@@ -941,6 +940,6 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
        if(!desktop.waking()&&!desktop.covered(id,phase?.failed?'fail':transition,phase?.at))say(transition);
      }
    },
-   dispose(){disposed=true;inbox.dispose();desktop.dispose();monitor.dispose();controls.ui.monitorDetail=null;tree.dispose();studio.dispose();controls.ui.openStudio=controls.ui.closeStudio=null;controls.ui.leaveLook=controls.ui.onLook=controls.ui.leaveActions=controls.ui.onActions=null;rimPanel.dispose();motion.onStory?.(null);motion.onFrame?.(null);for(const fn of stops)fn()}
+   dispose(){disposed=true;board.dispose();inbox.dispose();desktop.dispose();monitor.dispose();controls.ui.monitorDetail=null;tree.dispose();studio.dispose();controls.ui.openStudio=controls.ui.closeStudio=null;controls.ui.leaveLook=controls.ui.onLook=controls.ui.leaveActions=controls.ui.onActions=null;rimPanel.dispose();motion.onStory?.(null);motion.onFrame?.(null);for(const fn of stops)fn()}
  };
 }
