@@ -206,7 +206,7 @@ function xiHandoff(ctx,controls,current){
   note.setAttribute('role','status');
   const actions=el('div','ho-actions','',foot);
   let id='',origin=0,mode='',serial=0,data=null,operation=null,project='',restored=false;
-  let previewTop=0,info='',editor=null,confirmDelete=null;
+  let previewTop=0,info='',editor=null,confirmDelete=null,projectReturn=null;
   const focus=b=>b?.focus({preventScroll:true});
   const tell=(msg='',tone='')=>{note.hidden=!msg;note.textContent=msg;note.dataset.tone=tone};
   const listKey=cwd=>{
@@ -226,9 +226,9 @@ function xiHandoff(ctx,controls,current){
   }
   function view(next,label){
     mode=next;title.textContent=label;
-    history.hidden=next!=='preview';
-    back.lastChild.textContent=next==='edit'||next==='history'?'返回':'任务';
-    back.setAttribute('aria-label',back.lastChild.textContent==='任务'?'返回任务设置':'返回交接单');
+    history.hidden=next!=='preview'||!!projectReturn;
+    back.lastChild.textContent=next==='edit'||next==='history'?'返回':projectReturn?'项目':'任务';
+    back.setAttribute('aria-label',next==='edit'||next==='history'?'返回交接单':projectReturn?'返回项目工作台':'返回任务设置');
     scroll.replaceChildren();actions.replaceChildren();actions.removeAttribute('data-pair');
     foot.hidden=false;actions.hidden=false;scroll.scrollTop=0;confirmDelete=null;tell();
   }
@@ -264,7 +264,8 @@ function xiHandoff(ctx,controls,current){
     serial++;operation?.abort();operation=null;
     panel.hidden=true;delete page.dataset.handoff;scroll.replaceChildren();actions.replaceChildren();
     data=editor=confirmDelete=null;mode=project=id=info='';tell();page.scrollTop=origin;
-    if(restore){ui.onTaskTree?.();focus(entry)}
+    const resume=projectReturn;projectReturn=null;
+    if(restore){if(resume)resume();else{ui.onTaskTree?.();focus(entry)}}
   }
   function goBack(){
     if(mode==='edit'||mode==='history'){
@@ -284,7 +285,7 @@ function xiHandoff(ctx,controls,current){
     view('preview','对话交接');
     const box=el('div','ho-preview','',scroll);
     const card=el('div','ho-goalbox','',box);
-    const cap=el('div','ho-cap',restored?'历史交接单':'当前目标',card);icon(cap,'sheet');
+    const cap=el('div','ho-cap',restored?'历史交接单':projectReturn?'项目交接单':'当前目标',card);icon(cap,'sheet');
     editor=button(cap,'edit','编辑',edit,'edit');
     el('div','ho-goal',data.goal||'点「编辑」补充目标',card);
     const meta=el('div','ho-meta',projectName(data),card);
@@ -305,7 +306,7 @@ function xiHandoff(ctx,controls,current){
     }
     const aux=el('div','ho-aux','',box);
     if(!data.pins.length)button(aux,'pin-add','添加固定要求',()=>edit(true),'pins');
-    if(id&&current()===id)button(aux,'refresh',info?'重新读取':'重新整理',()=>{
+    if(!projectReturn&&id&&current()===id)button(aux,'refresh',info?'重新读取':'重新整理',()=>{
       if(!restored&&!data.edited){load();return}
       const b=aux.querySelector('.ho-refresh');
       b.textContent='确认重新整理';b.onclick=load;
@@ -323,7 +324,7 @@ function xiHandoff(ctx,controls,current){
     previewTop=scroll.scrollTop;
     view('edit','编辑交接单');
     const form=el('div','ho-form','',scroll),fields={};
-    const canPin=!!project&&!restored;
+    const canPin=!!project&&!restored&&!projectReturn;
     for(const [key,label,limit,rows,hint] of xiHandoffFields){
       const item=el('label','ho-field','',form);
       const name=el('div','ho-caption',label,item);
@@ -445,8 +446,20 @@ function xiHandoff(ctx,controls,current){
   }
   ui.handoffLeave=leave;ui.handoffBack=goBack;
   return {
+    // Reuse the reviewed, plain-text handoff flow for a selected project.
+    // Neither this transition nor returning to the workbench changes threads.
+    entries,
+    fromProject(record,archived,resume){
+      serial++;id=current();origin=page.scrollTop;projectReturn=resume;
+      panel.hidden=false;page.dataset.handoff='';page.scrollTop=0;ui.onTaskTree?.();
+      data=xiHandoffClean(record);restored=archived;project='';previewTop=0;info='';
+      if(!archived)data.pins=pinsFor(listKey(data.cwd));
+      preview();focus(back);
+      tell('请核对项目目录，确认后再发送。');
+    },
     changed(next){
       if(panel.hidden||next===id)return;
+      if(projectReturn)projectReturn=null;
       if(operation&&!next)return; // Expected transition from a thread to the blank composer.
       leave(true);
     },

@@ -1,5 +1,7 @@
-"""Local, read-only worker. One JSON request and response per line on inherited pipes."""
+"""Local metrics, project metadata and an explicit folder action over inherited pipes."""
 import sys
+import os
+import stat
 import json
 import sqlite3
 import time
@@ -686,11 +688,165 @@ def handoff(db,target):
     result['files']=list(files.values())[-12:]
     return result
 
+# The renderer can request only a known thread directory. Never expand a
+# renderer path, recurse into the workspace or execute a project command.
+_project_manifests=('codexpp.json','package.json','pyproject.toml','Cargo.toml')
+_project_notes=('CHANGELOG.md','更新日志.md','CHANGES.md','HISTORY.md','RELEASES.md','CHANGELOG.txt')
+_project_brands={'xining-dragon':'小白龙更新日志.md','xining-usage':'用量统计更新日志.md'}
+_project_version=re.compile(r'v?(\d{1,5}(?:\.\d{1,5}){1,3}(?:[-+.][0-9a-z.-]{1,32})?)',re.I)
+
+def _project_path(value):
+    if not isinstance(value,str) or not 3<len(value)<=520:raise ValueError()
+    value=value.replace('/','\\').rstrip('\\')
+    if value.startswith('\\\\?\\'):value=value[4:]
+    if (not re.fullmatch(r'[A-Za-z]:\\[^:*?"<>|\x00-\x1f]+',value) or _ho_private_file.search(value)
+        or re.search(r'[\u202a-\u202e\u2066-\u2069\ud800-\udfff]',value)):
+        raise ValueError()
+    if any(not part or part.endswith(('.',' ')) or Path(part).is_reserved() for part in value[3:].split('\\')):
+        raise ValueError()
+    return Path(value)
+
+def _project_root(db,target,cwd):
+    expected=_project_path(cwd) if cwd is not None else None
+    with closing(sqlite3.connect(db.as_uri()+'?mode=ro',uri=True,timeout=1)) as c:
+        if target:
+            row=c.execute('SELECT cwd FROM threads WHERE id=?',(target,)).fetchone()
+        elif expected:
+            # Archived projects may outlive the particular thread that added
+            # them. Match the exact root against another thread, not a prefix.
+            row=c.execute("SELECT cwd FROM threads WHERE rtrim(replace(cwd,'/','\\'),'\\') COLLATE NOCASE IN (?,?) LIMIT 1",
+                          (str(expected),'\\\\?\\'+str(expected))).fetchone()
+        else:raise ValueError()
+    if not row:raise FileNotFoundError()
+    root=_project_path(row[0])
+    if expected and root!=expected:raise ValueError()
+    from ctypes import windll
+    if windll.kernel32.GetDriveTypeW(root.anchor) not in (2,3,6):raise ValueError()
+    for folder in (*reversed(root.parents),root):
+        st=folder.lstat()
+        if st.st_file_attributes&stat.FILE_ATTRIBUTE_REPARSE_POINT or not stat.S_ISDIR(st.st_mode):raise ValueError()
+    return root,st.st_mtime_ns
+
+def _project_stat(root,name):
+    # Only fixed paths and filenames derived from a single directory name.
+    # Validate each extra directory before inspecting the next component.
+    try:
+        path=root/name
+        folder=root
+        blocked=stat.FILE_ATTRIBUTE_REPARSE_POINT|stat.FILE_ATTRIBUTE_OFFLINE
+        for part in path.relative_to(root).parts[:-1]:
+            folder=folder/part
+            st=folder.lstat()
+            if st.st_file_attributes&blocked or not stat.S_ISDIR(st.st_mode):return
+        st=path.lstat()
+        if st.st_file_attributes&blocked or not stat.S_ISREG(st.st_mode) or st.st_nlink!=1:return
+        return st
+    except (OSError,ValueError):return
+
+def _project_file(root,name,limit):
+    st=_project_stat(root,name)
+    if not st:return
+    try:
+        with (root/name).open('rb') as stream:
+            current=os.fstat(stream.fileno())
+            if current.st_nlink!=1 or not os.path.samestat(st,current):return
+            raw=stream.read(limit+1)
+        return raw[:limit].decode('utf-8-sig',errors='replace'),st.st_mtime_ns,len(raw)>limit
+    except OSError:return
+
+def _project_manifest(root):
+    candidates=[(name,'') for name in _project_manifests]
+    # A root project, even one with no readable version, owns its workspace.
+    # Never infer its version from an unrelated nested build or dependency.
+    def present(name):
+        try:(root/name).lstat()
+        except FileNotFoundError:return False
+        except OSError:pass
+        return True
+    if not any(present(name) for name in _project_manifests):
+        if _project_stat(root,'CHANGELOG.md'):
+            ids=[key for key in _project_brands if _project_stat(root,key+'/codexpp.json')]
+            if len(ids)==1:candidates.append((ids[0]+'/codexpp.json',ids[0]))
+        candidates.append(('outputs/xining-dragon/codexpp.json','xining-dragon'))
+    for name,expected in candidates:
+        data=_project_file(root,name,256*1024)
+        if not data or data[2]:continue
+        text,mtime,_=data
+        plugin=''
+        try:
+            if name.endswith('.json'):
+                obj=json.loads(text)
+                if name.endswith('codexpp.json'):
+                    plugin=obj.get('id')
+                    if expected and plugin!=expected:continue
+                version=obj.get('version')
+            else:
+                import tomllib
+                obj=tomllib.loads(text)
+                if name=='Cargo.toml':version=obj.get('package',{}).get('version')
+                else:version=obj.get('project',{}).get('version') or obj.get('tool',{}).get('poetry',{}).get('version')
+        except (ValueError,TypeError,AttributeError,RecursionError,OverflowError):continue
+        match=_project_version.fullmatch(version) if isinstance(version,str) else None
+        if match:return match[1],name,mtime,plugin if isinstance(plugin,str) else ''
+    return '','',0,''
+
+def _project_log(root,source,plugin):
+    names=list(_project_notes)
+    branded=_project_brands.get(plugin)
+    if branded:names.append(branded)
+    for suffix in ('更新日志.md','-更新日志.md','_更新日志.md'):
+        name=root.name+suffix
+        if plugin and name in _project_brands.values() and name!=branded:continue
+        names.append(name)
+    if source=='outputs/xining-dragon/codexpp.json' and plugin=='xining-dragon':
+        names.append('outputs/小白龙更新日志.md')
+    for name in dict.fromkeys(names):
+        data=_project_file(root,name,64*1024)
+        if not data:continue
+        text,mtime,limited=data
+        if '\x00' in text:continue
+        redacted=False
+        def hide(match):
+            nonlocal redacted
+            redacted=True
+            return '\n[已过滤敏感内容]\n'
+        text=re.sub(r'-----BEGIN [^-]*PRIVATE KEY-----.*?(?:-----END [^-]*PRIVATE KEY-----|$)',hide,text,flags=re.S|re.I)
+        rows=[]
+        for row in text.splitlines():
+            if len(row)>1024 or _ho_sensitive.search(row) or _ho_private_file.search(row) or re.search(r'(?<!\d)1[3-9]\d{9}(?!\d)',row):
+                rows.append('[已过滤敏感内容]')
+                redacted=True
+            else:rows.append(row)
+        body='\n'.join(rows).strip()
+        return dict(log=body[:8192],logName=name,limited=limited or len(body)>8192,redacted=redacted),mtime
+    return dict(log='',logName='',limited=False,redacted=False),0
+
+def project(db,target,arg):
+    action=arg['project']
+    if (action not in ('info','log','open') or set(arg)-{'id','project','cwd'}
+        or (not target or action!='info') and not arg.get('cwd')):raise ValueError()
+    root,mtime=_project_root(db,target,arg.get('cwd'))
+    data=dict(cwd=str(root),version='',source='')
+    if action=='open':
+        # A fixed folder verb, never a command line or an executable path.
+        os.startfile(str(root),'explore')
+        data['opened']=True
+    else:
+        data['version'],data['source'],stamp,plugin=_project_manifest(root)
+        mtime=max(mtime,stamp)
+        if action=='log':
+            log,stamp=_project_log(root,data['source'],plugin)
+            data.update(log)
+            mtime=max(mtime,stamp)
+    data['updatedAt']=mtime//1_000_000
+    return data
+
 def request(arg):
     target = arg.get('id','')
     if not isinstance(target,str) or not re.fullmatch(r'[A-Za-z0-9_-]{0,100}',target):
         raise ValueError()
     db = max(home.glob('state_*.sqlite'), key=lambda p:p.stat().st_mtime)
+    if 'project' in arg:return {'project':project(db,target,arg)}
     if arg.get('handoff') is True:return {'handoff':handoff(db,target)}
     if arg.get('directory') is True:return {'directory':directory(db,target,arg)}
     if arg.get('timeline') is True:

@@ -209,8 +209,11 @@ function createReader() {
     });
     return proc;
   }
-  return async function read({id = '', home = false, monitor=null, timeline=false,query='',cursor=0,favorites,at,turnId} = {},mode='') {
+  return async function read({id = '', home = false, monitor=null, timeline=false,query='',cursor=0,favorites,at,turnId,project,cwd} = {},mode='') {
       const directory=mode==='directory',handoff=mode==='handoff';
+      if(mode==='project'&&(!['info','log','open'].includes(project)||
+        (cwd!==undefined&&(typeof cwd!=='string'||!cwd||cwd.length>520))||
+        (!id||project!=='info')&&!cwd))throw Error('无效的项目请求');
       if(handoff&&!id)throw Error('请先打开要交接的对话');
       if(directory&&(!id||typeof query!=='string'||query.length>256||
         !Number.isSafeInteger(cursor)||cursor<0||at!==undefined&&(!Number.isSafeInteger(at)||at<=0)||
@@ -224,7 +227,7 @@ function createReader() {
       return new Promise((resolve,reject) => {
         const timer = setTimeout(() => {end(proc); proc.kill();}, 16000);
         queue.push({resolve,reject,timer});
-        const input=handoff?{id,handoff}:directory?{id,directory,query,cursor,favorites,at,turnId}:{id,home:!!home&&!id,monitor,timeline:timeline===true};
+        const input=mode==='project'?{id,project,cwd}:handoff?{id,handoff}:directory?{id,directory,query,cursor,favorites,at,turnId}:{id,home:!!home&&!id,monitor,timeline:timeline===true};
         proc.stdin.write(JSON.stringify(input)+'\n');
       });
   };
@@ -964,7 +967,7 @@ function createTaskInbox(dataDir,readTree,clock=Date.now){
 export default function localUsage({dataDir} = {}) {
   const readSummary = createReader(), readBar = createReader(), readTree = createReader();
   // On-demand directory searches and handoffs stay off the monitor's queue.
-  const readDirectory=createReader();
+  const readDirectory=createReader(),readProject=createReader();
   const inbox=createTaskInbox(dataDir,readTree);
   const desktopWatch=createDesktopWatch(dataDir,readTree,windowsNotice,Date.now,inbox);
   const pluginUpdate=createUpdater(dataDir);
@@ -1215,6 +1218,10 @@ export default function localUsage({dataDir} = {}) {
       return true;
     },
     async snapshot(args = {}) {
+      if(Object.hasOwn(args,'project')){
+        if(Object.keys(args).some(k=>!['id','project','cwd'].includes(k)))throw Error('无效的项目请求');
+        return readProject(args,'project');
+      }
       if(args.handoff===true)return readDirectory({id:args.id},'handoff');
       if(args.directory===true)return readDirectory(args,'directory');
       if(args.timeline===true&&args.id)return readTree({id:args.id,timeline:true});

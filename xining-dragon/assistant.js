@@ -300,6 +300,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
  const board=xiTaskBoard(controls,tasks,()=>visibleId,id=>labelFor(id),go,tree,monitor,inbox,dismiss);
  const handoff=xiHandoff(ctx,controls,()=>visibleId);
  const directory=xiConversationNav(ctx,controls,()=>visibleId,taskNode);
+ const workbench=xiProjectWorkbench(ctx,controls,()=>visibleId,handoff);
  progress.bind((id,live)=>live?board.open(id):openTree(id),tree.refresh,board.rank);
  badge.onclick=()=>{
    if(inbox.unread()){if(active)dismiss();inbox.open();return}
@@ -930,7 +931,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
    },
    report(data){if(data?.text)enqueue('report','昨日简报 · '+data.date,data.text,null,data.date)},
    track(id,data,waiting,transition){
-     if(id!==visibleId){visibleId=id;dirty=true;directory.changed(id);handoff.changed(id)}
+     if(id!==visibleId){visibleId=id;dirty=true;directory.changed(id);handoff.changed(id);workbench.changed(id)}
      const phase=data?.phase;
      // A task_started record can still be the latest log event while input is pending.
      const outstanding=id&&[...requests.values()].includes(id);
@@ -945,6 +946,6 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
        if(!desktop.waking()&&!desktop.covered(id,phase?.failed?'fail':transition,phase?.at))say(transition);
      }
    },
-   dispose(){disposed=true;handoff.dispose();directory.dispose();board.dispose();inbox.dispose();desktop.dispose();monitor.dispose();controls.ui.monitorDetail=null;tree.dispose();studio.dispose();controls.ui.openStudio=controls.ui.closeStudio=null;controls.ui.leaveLook=controls.ui.onLook=controls.ui.leaveActions=controls.ui.onActions=null;rimPanel.dispose();motion.onStory?.(null);motion.onFrame?.(null);for(const fn of stops)fn()}
+   dispose(){disposed=true;workbench.dispose();handoff.dispose();directory.dispose();board.dispose();inbox.dispose();desktop.dispose();monitor.dispose();controls.ui.monitorDetail=null;tree.dispose();studio.dispose();controls.ui.openStudio=controls.ui.closeStudio=null;controls.ui.leaveLook=controls.ui.onLook=controls.ui.leaveActions=controls.ui.onActions=null;rimPanel.dispose();motion.onStory?.(null);motion.onFrame?.(null);for(const fn of stops)fn()}
  };
 }

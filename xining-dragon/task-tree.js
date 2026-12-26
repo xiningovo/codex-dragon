@@ -344,7 +344,7 @@ function xiTaskTree(ctx,ui,head,tasks,current,labelFor,progress,prefs){
     const mounted=!document.hidden&&box.isConnected;
     // This subview covers the tree only temporarily. Preserve the selected
     // record and its focus target until the user returns to the tree.
-    if(page.hasAttribute('data-directory')||page.hasAttribute('data-handoff')){lastSecond=-1;return}
+    if(page.hasAttribute('data-directory')||page.hasAttribute('data-handoff')||page.hasAttribute('data-workbench')){lastSecond=-1;return}
     const panel=mounted&&!page.hidden&&!page.closest('[hidden]')&&!page.hasAttribute('data-inbox')&&!page.hasAttribute('data-board');
     if(panel!==viewing){
       viewing=panel;lastSecond=-1;
