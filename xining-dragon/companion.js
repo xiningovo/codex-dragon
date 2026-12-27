@@ -55,7 +55,7 @@ strong[data-low]{color:#ae5227}
  box-shadow:0 6px 25px #2112492b,0 0 0 1px #512d8917;color:#493970;line-height:1.3}
 .account-center>.heading,.account-center>.numbers{display:none}
 .account-center .refresh{top:8px;right:10px;font-size:17px;width:24px;height:24px}
-.account-heading,.account-title,.account-meter,.account-actions{display:flex;align-items:center}
+.account-heading,.account-title,.account-meter{display:flex;align-items:center}
 .account-heading{font-size:13px;font-weight:700;gap:5px;line-height:21px;padding:0 29px 6px 2px;color:#503981}
 .account-heading:before{content:"✦";font-size:16px;color:#9568df}
 .account-heading span{font-weight:500;font-size:11px;color:#776999;margin-left:auto}
@@ -88,13 +88,16 @@ strong[data-low]{color:#ae5227}
 .account-meter b{text-align:right;width:37px;color:#503980;font-size:11.5px}
 .account-meter[data-level=urgent] b{color:#ad2449}
 .account-meter time{width:48px;text-align:right;white-space:nowrap;color:#7c6f97}
-.account-actions{padding-top:7px;border-top:1px solid #e6def7;gap:5px}
-.account-actions button{height:27px;flex:1;white-space:nowrap;background:#ede7fa;color:#69479d;font-size:11.5px;font-weight:600;text-align:center}
-.account-actions .account-smart{flex:1.28;background:linear-gradient(120deg,#9068dc,#7248c5);color:white;box-shadow:0 2px 4px #7043bc22}
+.account-actions{display:grid;grid-template-columns:1fr 1.08fr 1.16fr .68fr;gap:4px;padding-top:7px;border-top:1px solid #e6def7}
+.account-actions button{height:28px;white-space:nowrap;background:#ede7fa;color:#69479d;font-size:11.5px;font-weight:600;text-align:center}
+.account-actions .account-smart{background:linear-gradient(120deg,#9068dc,#7248c5);color:white;box-shadow:0 2px 4px #7043bc22}
 .account-actions .account-smart:hover{background:#6f44c1}
+.account-actions .account-manual{background:#fff;color:#6840ad;box-shadow:inset 0 0 0 1px #bba4ed}
+.account-actions .account-manual:enabled:hover{background:#e9defe}
+.account-actions .account-manual[data-cooling]{font-size:10.5px;opacity:1;color:#6e6088;background:#f1eef7;box-shadow:none}
 .account-center button:disabled{opacity:.58;cursor:default}
 .account-center .today{display:block;width:100%;margin-top:4px;font-size:11px;line-height:20px}
-.account-message{margin-top:4px;padding:4px 5px;border-radius:7px;background:#f0eafb;color:#61498d;line-height:15px;font-size:11px;
+.account-message{margin-top:4px;padding:4px 5px;border-radius:7px;background:#f0eafb;color:#61498d;line-height:15px;font-size:11px;text-wrap:balance;
  max-height:39px;overflow:auto;overscroll-behavior:contain}
 .account-message:empty{display:none}
 .account-center[data-small-room] .account-row{padding-block:2px}
@@ -150,12 +153,13 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
   }
   const check=button(actions,'account-check','全部检查',()=>inspect(true));
   check.title='核对四条本机路由，重读额度快照，不发送模型请求';
-  const smart=button(actions,'account-smart','智能预热',send);
+  const smart=button(actions,'account-smart','智能预热',e=>send(e,'smart'));
   smart.title='仅预热已结束 5 小时周期的账号，可能消耗少量额度';
+  const manual=button(actions,'account-manual','手动预热',e=>send(e,'manual'));
   const history=button(actions,'account-history','历史',()=>controls.warmHistory());
   history.setAttribute('aria-label','打开预热历史');
   const toggle=new Map(),cells=new Map();
-  let disposed=false,reading=false,writing=false,watching=false,revision='',probeAt=0,
+  let disposed=false,reading=false,writing='',watching=false,revision='',probeAt=0,
       tickAt=0,health='',clearTimer=0,refreshAgain=false,compact=false,reported='',disconnected=0,localPeriod=0;
   let nextRun=0,nearRunUntil=0,auditSequence=0;
   const rpc=(action,timeout=15000)=>ctx.backend.call('startupUpdate',{action},{timeout});
@@ -173,16 +177,45 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
     if(disposed)return;
     arrange([...cells.values()].map(c=>c.account));paint(Date.now());
   };
-  function note(value,error=false){
-    clearTimeout(clearTimer);set(message,value);message.dataset.error=String(error);
+  function showMessage(value,error=false){
+    if(message.textContent===value&&message.dataset.error===String(error))return;
+    set(message,value);message.dataset.error=String(error);
     bubble.toggleAttribute('data-notice',!!value);
-    if(value)clearTimer=setTimeout(()=>{if(!disposed)note('')},9500);
+  }
+  function note(value,error=false){
+    clearTimeout(clearTimer);showMessage(value,error);
+    clearTimer=setTimeout(()=>{clearTimer=0;if(!disposed)manualState(Date.now())},9500);
+  }
+  function manualState(now){
+    // A fresh snapshot can lag the reset. Only the per-account submit cooldown
+    // applies here. The backend checks it again before sending any request.
+    const ends=[...cells.values()].map(c=>c.account.until).filter(end=>end>now);
+    const cooling=ends.length===4,active=writing==='manual';
+    const seconds=cooling?Math.ceil((Math.min(...ends)-now)/1000):0;
+    const wait=cooling?[Math.floor(seconds/60),seconds%60].map(n=>String(n).padStart(2,'0')).join(':'):'';
+    const disabled=reading||!!writing||health!=='ready'||cooling;
+    if(manual.disabled!==disabled)manual.disabled=disabled;
+    manual.toggleAttribute('data-cooling',cooling&&!active);
+    set(manual,active?'预热中…':cooling?'冷却 '+wait:'手动预热');
+    const help=cooling?'手动预热 · 最早还需等待 '+wait:
+      '忽略 5 小时周期，预热 '+(4-ends.length)+' 个账号。'+(ends.length?'跳过冷却中的账号。':'')+
+      '会消耗少量额度，不能提前重置额度。每个账号冷却 10 分钟。';
+    if(manual.title!==help){
+      manual.title=help;
+      manual.setAttribute('aria-label',cooling?help:'手动预热');
+    }
+    if(!clearTimer){
+      const near=!cooling&&health==='ready'&&nextRun>now&&nextRun-now<600000;
+      const time=near?new Date(nextRun).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'}):'';
+      showMessage(near?'现在预热，'+time+' 定时预热可能因冷却跳过':'');
+    }
   }
   function busy(){
-    const pending=reading||writing;
+    const pending=reading||!!writing;
     reload.disabled=check.disabled=pending;
     smart.disabled=pending||health!=='ready';
-    set(smart,writing?'预热中…':'智能预热');
+    set(smart,writing==='smart'?'预热中…':'智能预热');
+    manualState(Date.now());
     set(check,reading?'核对中…':'全部检查');
   }
   function make(a){
@@ -225,6 +258,7 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
   function paint(now){
     if(disposed||root.hidden)return;
     tickAt=now+1000;
+    manualState(now);
     let index=0;
     for(const row of list.children){
       const {head,badge,name,details,lines,account:a}=cells.get(+row.dataset.slot);
@@ -312,14 +346,16 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
       if(!disposed){busy();if(refreshAgain){refreshAgain=false;inspect()}}
     }
   }
-  async function send(e){
+  async function send(e,mode){
     if(!e.isTrusted||writing||reading||disposed||health!=='ready'||document.hidden||document.hasFocus?.()===false)return;
-    writing=true;busy();note('正在核对周期和冷却状态…');
-    controls.ui?.warmCue?.({state:'running'},'smart');
+    const direct=mode==='manual';
+    if(direct&&manual.disabled)return;
+    writing=mode;busy();note(direct?'正在手动预热，忽略当前周期…':'正在核对周期和冷却状态…');
+    controls.ui?.warmCue?.({state:'running'},mode);
     let r;
-    try{r=await rpc('warmSmart',125000)}catch{}
-    writing=false;if(disposed)return;
-    controls.ui?.warmCue?.(r||{state:'error'},'smart');
+    try{r=await rpc(direct?'warmup':'warmSmart',125000)}catch{}
+    writing='';if(disposed)return;
+    controls.ui?.warmCue?.(r||{state:'error'},mode);
     note(xiWarmSummary(r)||xiWarmReasons[r?.state]||'结果未确认，请查看历史。',!['ready','skipped'].includes(r?.state));
     busy();await inspect();
   }
