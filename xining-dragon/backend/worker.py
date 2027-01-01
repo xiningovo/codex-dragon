@@ -1127,11 +1127,49 @@ def _quota_email(value):
     return ''
 
 
+def _cc_provider(display,provider,current,slot=None):
+    # A provider display name is public metadata. Never load auth or provider settings.
+    display = display.strip() if isinstance(display,str) else ''
+    matches = re.findall(r"(?:^|[\s<（(【\[])([\w.!#$%&'+/=?^{}|~-]+@[\w.-]+\.[a-zA-Z]{2,63})(?=$|[\s>）)】\]])",display)
+    email = _quota_email(matches[0]) if len(matches)==1 and display.count('@')==1 else ''
+    row = dict(key=_quota_id('cc',provider,email.casefold()),email=email,current=current,
+               cc=bool(email),ccName=_quota_id('title',display))
+    if slot is not None:
+        row['slot'] = slot
+    return row
+
+
+def _cc_unpinned(warm):
+    """Directly registered CC providers can also be used without a warmup stack."""
+    root = Path.home()/'.cc-switch'
+    if not (root/'cc-switch.db').is_file():
+        return []
+    try:
+        selected = json.loads((root/'settings.json').read_bytes()).get('currentProviderCodex')
+        with closing(warm.cc_database()) as db:
+            providers = db.execute("""
+                SELECT id,name,is_current,json_extract(meta,'$.authBinding.accountId')
+                FROM providers WHERE app_type='codex' AND category='official'
+                  AND json_extract(meta,'$.authBinding.authProvider')='codex_oauth'
+                  AND json_extract(meta,'$.authBinding.source')='managed_account'
+                ORDER BY is_current DESC, id""").fetchall()
+        unique = {}
+        for ident,title,active,account in providers:
+            if not account or account in unique:
+                continue
+            row = _cc_provider(title,account,bool(active and ident==selected))
+            if row['cc']:
+                unique[account] = row
+        return list(unique.values())
+    except (OSError,ValueError,sqlite3.Error):
+        return []
+
+
 def _quota_roster():
-    """Map only the display names in the pinned four-route CC Switch stack."""
+    """Prefer verified slot numbers. Never guess a slot for an unbound account."""
     import warm_plan as warm
     if not warm.stack_selected():
-        return '', []
+        return '', _cc_unpinned(warm)
     try:
         binding = warm.check_stack()
         profile = warm.quota_scope().hex()
@@ -1152,9 +1190,7 @@ def _quota_roster():
         for i,(name, display, provider) in enumerate(rows,1):
             if name != 'Dragon Warm '+str(i) or not provider:
                 raise _QuotaProblem('changed')
-            matches = re.findall(r"(?:^|[\s<（(【\[])([\w.!#$%&'+/=?^{}|~-]+@[\w.-]+\.[a-zA-Z]{2,63})(?=$|[\s>）)】\]])", display or '')
-            email = _quota_email(matches[0]) if len(matches) == 1 and display.count('@')==1 else ''
-            items.append(dict(key=_quota_id('cc',provider,email.casefold()),slot=i,email=email,current=current==i))
+            items.append(_cc_provider(display,provider,current==i,i))
         return profile, items
     except (OSError,ValueError,sqlite3.Error,warm.PlanError) as e:
         raise _QuotaProblem('binding') from e
@@ -1357,7 +1393,7 @@ class _QuotaClient:
             checked = int(time.time()*1000)
             if self.identity() != (email,user):
                 raise _QuotaProblem('changed')
-            return dict(email=email,user=user,identity=_quota_id('scope',user,raw.get('accountId')),
+            return dict(email=email,user=user,source='codex',identity=_quota_id('scope',user,raw.get('accountId')),
                         checked=checked,windows=_quota_windows(raw,checked),
                         restricted=raw.get('ordinaryUsageAllowed') is False)
         except _QuotaProblem as exc:
@@ -1487,11 +1523,12 @@ class _QuotaStore:
             if str(exc)!='binding':
                 raise
             # Unverified CC slots must not label an independent account's usage.
-            profile, routes, detached = '', [], True
+            import warm_plan as warm
+            profile, routes, detached = '', _cc_unpinned(warm), True
         if not any(row['current'] for row in routes):
             routes = [dict(key=_quota_id('default'),email='',current=True),*routes]
         keyset = {a['key'] for a in routes}
-        members = [(a['key'],a.get('slot'),a['current']) for a in routes]
+        members = [(a['key'],a.get('slot'),a['current'],a.get('ccName')) for a in routes]
         revision = _quota_id(profile,members,detached,data['generation'])
         rows = []
         for route in routes:
@@ -1507,12 +1544,302 @@ class _QuotaStore:
         for row in rows:
             saved = data['entries'].get(row['key'],{})
             row['linked'] = bool(saved.get('session'))
-            for name in ('checked','windows','issue','restricted'):
-                if name=='issue' and not row['current'] and not row['linked']:
+            for name in ('checked','windows','issue','restricted','source'):
+                if name=='issue' and not row['current'] and not row['linked'] and not row.get('cc'):
                     continue
                 if name in saved:
                     row[name] = saved[name]
         return dict(state='ready',profile=profile,revision=revision,rows=rows,detached=detached)
+
+
+# The stock CC Switch desktop client owns its session. Use only its public
+# Windows accessibility controls on an explicit refresh. No webview debugging,
+# credentials, simulated input, foreground activation or provider switching.
+class _CCDesktop:
+    BUTTON, PROGRESS, TEXT, GROUP, DOCUMENT = 50000, 50012, 50020, 50026, 50030
+
+    def __init__(self):
+        import psutil, win32gui, win32process
+        from comtypes import client
+        self.dll = client.GetModule(str(Path(os.environ['SystemRoot'])/'System32/UIAutomationCore.dll'))
+        self.api = client.CreateObject(self.dll.CUIAutomation,interface=self.dll.IUIAutomation)
+        self.gui, self.proc = win32gui, win32process
+        exe = Path(os.environ['LOCALAPPDATA'])/'Programs/CC Switch/cc-switch.exe'
+        def find(window, found):
+            if win32gui.GetWindowText(window)!='CC Switch':
+                return
+            pid = win32process.GetWindowThreadProcessId(window)[1]
+            try:
+                if Path(psutil.Process(pid).exe())==exe:
+                    found.append((window,pid))
+            except psutil.Error:
+                pass
+        found = []
+        win32gui.EnumWindows(find,found)
+        if len(found)!=1:
+            raise _QuotaProblem('ccClosed')
+        self.window,self.pid = found[0]
+        self.root = self.api.ElementFromHandle(self.window)
+        self.request = self.api.CreateCacheRequest()
+        for prop in (30003,30005,30010,30011,30013,30102):
+            self.request.AddProperty(prop)
+        self.condition = None
+        for kind in (self.BUTTON,self.PROGRESS,self.TEXT,self.GROUP,self.DOCUMENT):
+            condition = self.api.CreatePropertyCondition(30003,kind)
+            self.condition = condition if self.condition is None else self.api.CreateOrCondition(self.condition,condition)
+
+    def verify(self):
+        if not self.gui.IsWindow(self.window) or self.proc.GetWindowThreadProcessId(self.window)[1]!=self.pid:
+            raise _QuotaProblem('ccClosed')
+
+    def scan(self):
+        self.verify()
+        batch = self.root.FindAllBuildCache(self.dll.TreeScope_Descendants,self.condition,self.request)
+        if batch.Length>3500:
+            raise _QuotaProblem('ccPage')
+        for index in range(batch.Length):
+            node = batch.GetElement(index)
+            yield _CCControl(node.CachedControlType,(node.CachedName or '').strip(),
+                             (node.CachedHelpText or '').strip(),node.CachedAutomationId or '',
+                             node.CachedAriaProperties or '',bool(node.CachedIsEnabled),node)
+
+    def invoke(self, button):
+        self.verify()
+        node = button.node
+        if (button.kind!=self.BUTTON or not _cc_action(button) or node.CurrentControlType!=self.BUTTON
+                or node.CurrentName.strip()!=button.name or not node.CurrentIsEnabled
+                or _cc_again(button.help) and not _cc_again(node.CurrentHelpText or '')):
+            raise _QuotaProblem('ccChanged')
+        pattern = node.GetCurrentPattern(self.dll.UIA_InvokePatternId)
+        if not pattern:
+            raise _QuotaProblem('ccPage')
+        pattern.QueryInterface(self.dll.IUIAutomationInvokePattern).Invoke()
+
+
+class _CCControl:
+    __slots__ = ('kind','name','help','aid','aria','enabled','node')
+
+    def __init__(self,kind,name,help='',aid='',aria='',enabled=True,node=None):
+        self.kind,self.name,self.help,self.aid = kind,name,help,aid
+        self.aria,self.enabled,self.node = aria,enabled,node
+
+    @property
+    def busy(self):
+        return not self.enabled or bool(re.search(r'(?:^|;)(?:busy|disabled)=true(?:;|$)',self.aria,re.I))
+
+    @property
+    def selected(self):
+        return bool(re.search(r'(?:^|;)current=(?:page|true)(?:;|$)',self.aria,re.I))
+
+
+# CC Switch 4.0.56 uses the Windows accessibility Name for visible quota
+# labels, HelpText for refresh age and AriaProperties for the in-flight flag.
+_CC_AGAIN = ('点击重新查询','點擊重新查詢','Click to check again')
+_CC_NOW = ('刚刚','剛剛','just now')
+_CC_AUTH = ('授权中心','授權中心','Accounts')
+_CC_PERIOD = r'(?:5\s*小[时時]|5[- ]hour|每[周週]|weekly)'
+_CC_BADGE = re.compile(
+    r'(?P<period>'+_CC_PERIOD+r')\s*[:：]?\s*'
+    r'(?:(?P<empty>已用完|used up)|(?P<cn>剩余|剩餘|已用)\s*(?P<value>\d{1,3})\s*%'
+    r'|(?P<number>\d{1,3})\s*%\s*(?P<mode>left|used)\b)',re.I)
+_CC_CLOCK = re.compile(r'(?<!\w)(?:(\d{1,2})d(\d{1,2})h|(\d{1,2})h(\d{1,2})m|(\d{1,2})m)(?![a-z0-9])',re.I)
+
+
+def _cc_login(name):
+    for pattern in (r'刷新 (.+) 的额度',r'重新整理 (.+) 的額度',r'Refresh quota for (.+)'):
+        match = re.fullmatch(pattern,name,re.I)
+        if match:
+            return _quota_email(match[1]).casefold()
+    return ''
+
+
+def _cc_again(help_text):
+    return any(help_text.rstrip().endswith(label) for label in _CC_AGAIN)
+
+
+def _cc_action(control):
+    return bool(_cc_login(control.name) or _cc_again(control.help))
+
+
+def _cc_period(label):
+    return 300 if label.startswith('5') else 10080
+
+
+def _cc_windows(text, hints, now):
+    """Convert only explicitly labelled percentages, never a pace or credit count."""
+    found = {}
+    for m in _CC_BADGE.finditer(text):
+        minutes = _cc_period(m['period'])
+        value = int(m['value'] or m['number'] or '0')
+        if minutes in found or value>100:
+            return []
+        used = value if (m['cn'] or m['mode'] or '').lower() in ('已用','used') else 100-value
+        found[minutes] = dict(minutes=minutes,used=used,reset=None,at=now)
+    for line in hints:
+        label = re.match(_CC_PERIOD,line.strip(),re.I)
+        clock = _CC_CLOCK.search(line)
+        if not label or not clock:
+            continue
+        minutes = _cc_period(label.group())
+        if minutes not in found:
+            continue
+        days,dh,hours,hm,mins = [int(v or 0) for v in clock.groups()]
+        span = days*1440+(dh+hours)*60+hm+mins
+        grain = 60 if days else 1
+        if dh>23 or hm>59 or mins>59 or span>minutes or found[minutes]['reset'] is not None:
+            return []
+        # The UI truncates the countdown, so retain the granularity instead of
+        # fabricating an exact timestamp. A displayed 0m expires within a minute.
+        found[minutes].update(reset=now+max(1,span)*60000,approx=grain,underMinute=span==0)
+    return list(found.values())
+
+
+def _cc_rows(controls, targets):
+    """Join by a unique account name, never by on-screen order."""
+    now = int(time.time()*1000)
+    by_email = {}
+    for row in targets:
+        email = row['email'].casefold()
+        if email:
+            by_email[email] = row if email not in by_email else None
+    out,seen = {},set()
+    def accept(row,button,kind,windows,fresh):
+        key = row['key']
+        if key in seen:
+            out.pop(key,None)
+            return
+        seen.add(key)
+        out[key] = dict(slot=row.get('slot'),kind=kind,button=button,windows=windows,fresh=fresh)
+    pages = [node.name for node in controls if node.kind==_CCDesktop.BUTTON and node.selected]
+    if len(pages)!=1:
+        return {}
+    page = pages[0].split(' · ',1)[0]
+    if page=='Codex':
+        # The user's main Codex page can remain in the background, minimized.
+        # Only a heading matching a registered provider may own a refresh button.
+        header = None
+        titles = {r.get('ccName'):r for r in by_email.values() if r and r.get('ccName')}
+        for node in controls:
+            if node.kind==_CCDesktop.TEXT and 'level=' in node.aria:
+                header = titles.get(_quota_id('title',node.name))
+            if not header or node.kind!=_CCDesktop.BUTTON:
+                continue
+            if not _cc_again(node.help):
+                if any(ch in node.name for ch in ('@','更多操作','More actions')):
+                    header = None
+                continue
+            if '@' not in node.name:
+                hints = node.help.splitlines()
+                windows = _cc_windows(node.name,hints,now)
+                fresh = any(s in node.help.casefold() for s in _CC_NOW)
+                accept(header,node,'card',windows,fresh)
+            header = None
+    elif page in _CC_AUTH:
+        # Only the ChatGPT group. The global "refresh all" also contacts other
+        # services and must never be used for this feature.
+        start = next((i for i,c in enumerate(controls) if c.kind==_CCDesktop.GROUP and c.name=='ChatGPT'),None)
+        if start is None:
+            return {}
+        group = controls[start+1:]
+        if not any(n.aid=='auth-add-chatgpt' for n in group):
+            return {}
+        active,meters,hints,fresh = None,[],[],False
+        for node in group:
+            if node.aid.startswith('auth-add-') and node.aid!='auth-add-chatgpt':
+                break
+            if node.kind==_CCDesktop.TEXT and _quota_email(node.name):
+                active = by_email.get(node.name.casefold())
+                meters,hints,fresh = [],[],False
+            if not active:
+                continue
+            if node.kind==_CCDesktop.GROUP and node.help:
+                hints.append(node.help)
+            if node.kind==_CCDesktop.PROGRESS:
+                meters.append(node.name)
+            if node.kind==_CCDesktop.TEXT and node.name.casefold() in _CC_NOW:
+                fresh = True
+            if node.kind==_CCDesktop.BUTTON and _cc_login(node.name):
+                if active['email'].casefold()==_cc_login(node.name):
+                    accept(active,node,'account',_cc_windows('\n'.join(meters),hints,now),fresh)
+                active = None
+    return out
+
+
+def _cc_query(desktop, targets, stop):
+    """One explicit per-account refresh. Do not pass off an old snapshot as live."""
+    deadline = time.monotonic()+21
+    opening = time.monotonic()+2.5
+    waiting = {a['key']:a for a in targets}
+    sent, started = {}, set()
+    while waiting:
+        if stop.is_set():
+            raise _QuotaProblem('cancelled')
+        if time.monotonic()>=deadline:
+            break
+        rows = _cc_rows(list(desktop.scan()),targets)
+        for key,route in list(waiting.items()):
+            item = rows.get(key)
+            if not item:
+                if time.monotonic()<opening and key not in sent:
+                    continue
+                del waiting[key]
+                yield route,{'issue':'ccChanged' if key in sent else 'ccPage'}
+                continue
+            button = item['button']
+            if key not in sent:
+                if button.busy:
+                    continue
+                try:
+                    desktop.invoke(button)
+                except Exception:
+                    del waiting[key]
+                    yield route,{'issue':'ccChanged'}
+                    continue
+                sent[key] = (item['kind'],item['fresh'],time.monotonic())
+                continue
+            kind,was_fresh,at = sent[key]
+            if item['kind']!=kind:
+                del waiting[key]
+                yield route,{'issue':'ccChanged'}
+                continue
+            if button.busy:
+                started.add(key)
+                continue
+            if key not in started and not (item['fresh'] and not was_fresh):
+                if time.monotonic()-at<2:
+                    continue
+                del waiting[key]
+                yield route,{'issue':'ccUnconfirmed'}
+                continue
+            if item['fresh'] and item['windows']:
+                del waiting[key]
+                yield route,dict(email=route['email'],source='cc',windows=item['windows'],
+                                 checked=item['windows'][0]['at'],restricted=False)
+            elif time.monotonic()-at>1:
+                del waiting[key]
+                yield route,{'issue':'ccUnavailable'}
+        if waiting:
+            stop.wait(.06 if sent else .16)
+    for route in waiting.values():
+        yield route,{'issue':'timeout'}
+
+
+def _cc_read(targets,stop):
+    waiting = {row['key']:row for row in targets}
+    try:
+        desktop = _CCDesktop()
+        for row,result in _cc_query(desktop,targets,stop):
+            waiting.pop(row['key'],None)
+            yield row,result
+        return
+    except _QuotaProblem as exc:
+        issue = str(exc)
+    except ImportError:
+        issue = 'ccRuntime'
+    except Exception:
+        issue = 'ccPage'
+    for row in waiting.values():
+        yield row,{'issue':issue}
 
 
 class _QuotaDirectory:
@@ -1540,7 +1867,7 @@ class _QuotaDirectory:
         try:
             selected = row['current']
             profile = None if selected else self.store.session(prior['session'])
-            expected = row['email'] if row.get('slot') or not selected else ''
+            expected = row['email'] if row.get('slot') or row.get('cc') or not selected else ''
             if row.get('slot') and not expected:
                 raise _QuotaProblem('mismatch')
             with closing(_QuotaClient(exe,profile,self.stop)) as client:
@@ -1557,31 +1884,57 @@ class _QuotaDirectory:
     def _refresh(self, data, view):
         from concurrent.futures import ThreadPoolExecutor, as_completed
         shown = [a for a in view['rows'] if not a['hidden']]
-        work = [a for a in shown if a['current'] or a['linked']]
-        counts = dict(updated=0,failed=0,unlinked=len(shown)-len(work))
+        work = [a for a in shown if a.get('cc') or a['current'] or a['linked']]
+        counts = dict(updated=0,failed=0,unlinked=len(shown)-len(work),ccUpdated=0)
         if not work:
             return counts
-        exe = _quota_cli()
         completed = []
+        def finish(row,result):
+            record = data['entries'].setdefault(row['key'],{})
+            if 'issue' in result:
+                counts['failed']+=1
+                if result['issue'].startswith('cc'):
+                    counts.setdefault('ccIssue',result['issue'])
+            else:
+                counts['updated']+=1
+                if result.get('source')=='cc':
+                    counts['ccUpdated']+=1
+                record.pop('issue',None)
+                # No identity metadata or credentials in partial results.
+                if row['email'].casefold()==result['email'].casefold():
+                    completed.append(dict(key=row['key'],windows=result['windows'],source=result['source'],
+                                          checked=result['checked'],restricted=result['restricted']))
+            record.update(result)
+            self.report(dict(phase='reading',done=counts['updated']+counts['failed'],total=len(work),
+                             revision=view['revision'],completed=completed[:]))
+
+        # The stock app owns managed sessions. Only if its UI is unavailable
+        # can the primary client or an existing isolated login supply the row.
+        managed = [a for a in work if a.get('cc')]
+        jobs,exe = {},None
         with ThreadPoolExecutor(max_workers=4) as pool:
-            jobs = {pool.submit(self._fetch,exe,a,data['entries'].get(a['key'],{})):a for a in work}
+            def direct(row):
+                nonlocal exe
+                try:
+                    exe = exe or _quota_cli()
+                except _QuotaProblem as exc:
+                    finish(row,dict(issue=str(exc)))
+                    return
+                prior = data['entries'].get(row['key'],{})
+                jobs[pool.submit(self._fetch,exe,row,prior)] = row
+            for row in work:
+                if not row.get('cc'):
+                    direct(row)
+            if managed:
+                for row,result in _cc_read(managed,self.stop):
+                    if 'issue' in result and (row['current'] or row['linked']) and not self.stop.is_set():
+                        direct(row)
+                    else:
+                        finish(row,result)
+                    for task in [t for t in jobs if t.done()]:
+                        finish(jobs.pop(task),task.result())
             for task in as_completed(jobs):
-                row = jobs[task]
-                record = data['entries'].setdefault(row['key'],{})
-                result = task.result()
-                if 'issue' in result:
-                    counts['failed']+=1
-                else:
-                    counts['updated']+=1
-                    record.pop('issue',None)
-                    # Send just the numbers for rows whose displayed identity
-                    # was verified. A slow account must not stall the others.
-                    if row['email'].casefold()==result['email'].casefold():
-                        completed.append(dict(key=row['key'],windows=result['windows'],
-                                              checked=result['checked'],restricted=result['restricted']))
-                record.update(result)
-                self.report(dict(phase='reading',done=counts['updated']+counts['failed'],total=len(work),
-                                 revision=view['revision'],completed=completed[:]))
+                finish(jobs[task],task.result())
         self._persist(data,view['revision'])
         return counts
 
@@ -1680,6 +2033,8 @@ def _quota_main(folder):
             threading.Thread(target=cancel,daemon=True).start()
         directory = _QuotaDirectory(_QuotaStore(folder),stop,status)
         result = directory.request(args)
+        for row in result.get('rows',[]):
+            row.pop('ccName',None)
     except _QuotaProblem as e:
         result = dict(state=str(e))
     except Exception:

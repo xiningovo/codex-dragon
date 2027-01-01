@@ -20,11 +20,12 @@ const xiAccountDirectoryCss=`
   overflow-wrap:anywhere;user-select:text;cursor:text;unicode-bidi:plaintext;text-align:left}
 [data-directory] .account-row:has(.account-title[aria-expanded=false]) .account-address{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 [data-directory] .account-meter{height:18px}
-[data-directory] .account-meter time{width:54px}
+[data-directory] .account-meter time{width:58px}
 [data-directory] .account-row[data-tone=muted] .account-title span{background:#eeeaf7;color:#695d80}
 [data-directory] .account-row[data-tone=warn] .account-title:before{background:#c86447;box-shadow:0 0 0 2px #f8e5df}
 [data-directory] .account-row[data-tone=live] .account-title b{color:#5b3da5}
 [data-directory] .account-actions{padding-top:6px}
+[data-directory] .account-message{white-space:pre-line}
 [data-directory] .account-actions .account-check{background:#ece5fc;color:#5d4097}
 [data-directory] .account-actions .account-check:hover{background:#e4d9fa}
 [data-directory][data-independent] .account-actions{grid-template-columns:1fr}
@@ -67,7 +68,7 @@ const xiAccountDirectoryCss=`
   [data-directory] .account-heading .account-count{font-size:10px}
   [data-directory].account-center .refresh{right:5px}
   .account-editor button{padding-inline:6px;font-size:11px}
-  [data-directory] .account-meter time{width:46px}
+  [data-directory] .account-meter time{width:52px}
 }
 `;
 const xiQuotaErrors={
@@ -76,8 +77,28 @@ const xiQuotaErrors={
   missing:'服务没有返回可用的额度窗口。',storage:'无法访问本机账号数据，请稍后再试。',changed:'账号已变化，请核对列表后重试。',
   cancelled:'已取消登录。',limit:'最多可保存 12 个独立登录。',timeout:'操作超时，请重试。',throttled:'查询过于频繁，请稍后重试。',
   current:'这是当前账号，可直接刷新。请在浏览器中选择其他账号。',duplicate:'该账号已添加，无需重复登录。',
-  mismatch:'邮箱或工作区不匹配，请选择对应账号重新登录。',binding:'未能核对 CC Switch 账号绑定。'
+  mismatch:'邮箱或工作区不匹配，请选择对应账号重新登录。',binding:'未能核对 CC Switch 账号绑定。',
+  ccClosed:'请打开 CC Switch，可最小化',
+  ccPage:'打开 CC Switch 的 Codex 页或授权中心',
+  ccChanged:'CC Switch 页面已变，请重试',
+  ccUnconfirmed:'CC Switch 未确认更新，请稍后重试',
+  ccUnavailable:'请在 CC Switch 检查对应账号',
+  ccRuntime:'请给 Python 3.11 安装 comtypes'
 };
+function xiCcCountdown(r,now,detail=false){
+  if(r.underMinute)return '1 分钟内';
+  const minutes=Math.ceil((r.reset-now)/(r.approx*60000))*r.approx;
+  const hours=Math.floor(minutes/60),mins=minutes%60;
+  if(hours>=24)return '约'+Math.floor(hours/24)+'天'+hours%24+'时';
+  if(r.approx===60)return '约'+hours+'小时';
+  if(detail)return '约'+(hours?hours+'小时':'')+mins+'分';
+  return '约'+hours+':'+String(mins).padStart(2,'0');
+}
+function xiCcReset(r){
+  const low=r.underMinute?r.at:r.reset,high=low+60000*r.approx;
+  const fmt=t=>new Date(t).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+  return fmt(low)+' 至 '+fmt(high);
+}
 function xiAccountDirectory(ctx,{root,heading,count,asof,bubble,reload,button,set,title,update,blocked,busy,note,recheck,layout}){
   let catalog=null,managing=false,confirm='',active='',ticket='',cancelling=false,disposed=false,privateMode=false;
   const preview=new Map();
@@ -110,7 +131,7 @@ function xiAccountDirectory(ctx,{root,heading,count,asof,bubble,reload,button,se
   scope.hidden=eye.hidden=manage.hidden=abort.hidden=true;
   const allowed=e=>e?.isTrusted&&!disposed&&!document.hidden&&document.hasFocus?.()!==false;
   const call=args=>ctx.backend.call('startupUpdate',{action:'quotaCenter',...args},{timeout:17000});
-  const valid=c=>c?.state==='ready'&&/^[a-f0-9]{32}$/.test(c.revision)&&Array.isArray(c.rows)&&c.rows.length<=20
+  const valid=c=>c?.state==='ready'&&/^[a-f0-9]{32}$/.test(c.revision)&&Array.isArray(c.rows)&&c.rows.length<=128
     &&c.rows.every(r=>r&&/^[a-f0-9]{32}$/.test(r.key)&&typeof r.email==='string'&&r.email.length<=254
       &&(r.slot==null||Number.isInteger(r.slot)&&r.slot>=1&&r.slot<=4))&&new Set(c.rows.map(r=>r.key)).size===c.rows.length;
   function privacy(){
@@ -124,13 +145,14 @@ function xiAccountDirectory(ctx,{root,heading,count,asof,bubble,reload,button,se
     return name.slice(0,1)+'***@'+(domain||'').slice(0,1)+'***';
   }
   function label(row){
-    return row.slot?title(row):row.current?'当前账号':'独立账号';
+    return row.slot?title(row):row.current?'当前账号':row.cc?'托管账号':'独立账号';
   }
   function hint(t,error=false){set(feedback,t);feedback.dataset.error=String(error)}
   function draw(focusKey){
     const top=entries.scrollTop;
     entries.replaceChildren();
-    el('div','ad-intro',catalog.profile?'登录后可同步额度。这里只管理额度列表，不会切换账号或更改预热计划。':
+    el('div','ad-intro',catalog.rows.some(r=>r.cc)?'已连接 CC Switch 的账号无需再次登录。移除只影响额度列表，预热计划不变。':
+       catalog.profile?'登录后可同步额度。这里只管理额度列表，不会切换账号或更改预热计划。':
        '新账号通过浏览器独立登录，不会切换当前 Codex 账号。',entries);
     let next;
     for(const row of [...catalog.rows].sort((a,b)=>Number(a.hidden)-Number(b.hidden)||Number(b.current)-Number(a.current))){
@@ -144,9 +166,10 @@ function xiAccountDirectory(ctx,{root,heading,count,asof,bubble,reload,button,se
         button(line,'ad-confirm-delete','确认移除',e=>run(e,'remove',row.key));
         next=no;
       }else{
-        const state=row.hidden?'已移除':row.current?'直接查询':row.linked?(row.issue==='expired'?'登录失效':'已登录'):'待登录';
+        const state=row.hidden?'已移除':row.cc?(row.linked?'CC Switch + 独立登录':'CC Switch'):
+          row.current?'直接查询':row.linked?(row.issue==='expired'?'登录失效':'已登录'):'待登录';
         el('span','ad-title',label(row)+' · '+state,line);
-        if(!row.hidden&&!row.current){
+        if(!row.hidden&&!row.current&&(!row.cc||row.linked)){
           const sign=button(line,'ad-login',row.linked?'重新登录':'登录',e=>run(e,'login',row.key));
           sign.setAttribute('aria-label',(row.linked?'重新登录':'登录')+' '+address(row));
         }
@@ -192,7 +215,7 @@ function xiAccountDirectory(ctx,{root,heading,count,asof,bubble,reload,button,se
     set(count,catalog?String(total):'4 个账号');
     count.title=total+' 个账号';
     scope.hidden=!catalog?.detached&&(!catalog?.profile||!catalog.rows.some(r=>r.hidden||!r.slot));
-    set(scope,catalog?.detached?'未能核对 CC Switch，暂时仅显示独立登录和当前账号':'预热仍使用 CC Switch 绑定的 4 个账号');
+    set(scope,catalog?.detached?'预热绑定未核实，暂时仅显示额度':'预热仍使用 CC Switch 绑定的 4 个账号');
     bubble.toggleAttribute('data-different',!scope.hidden);
     if(catalog&&managing&&changed){confirm='';draw()}
     privacy();sync();
@@ -204,7 +227,16 @@ function xiAccountDirectory(ctx,{root,heading,count,asof,bubble,reload,button,se
     return catalog.rows.filter(r=>!r.hidden).map((saved,i)=>{
       const row=preview.has(saved.key)?{...saved,...preview.get(saved.key),issue:''}:saved;
       const base=bySlot.get(row.slot)||{};
-      const live=row.windows||[],cached=base.windows||[];
+      const cached=base.windows||[];
+      const live=(row.windows||[]).map(w=>{
+        if(!w.approx||!w.reset)return w;
+        // The CC countdown is rounded down. Use a precise local reset only
+        // inside the reported interval for this very same account and period.
+        const lower=w.underMinute?w.at:w.reset;
+        const exact=cached.find(c=>c.minutes===w.minutes&&c.reset>w.at&&c.at<=w.at&&
+          c.reset>=lower-3000&&c.reset<lower+w.approx*60000+3000);
+        return exact?{...w,reset:exact.reset,approx:0,underMinute:false}:w;
+      });
       const recent=Math.max(0,...cached.map(w=>w.at));
       // A successful quota response replaces the whole snapshot. Never
       // borrow a missing window from a different identity or an older cycle.
@@ -221,13 +253,15 @@ function xiAccountDirectory(ctx,{root,heading,count,asof,bubble,reload,button,se
     const time=at?at.toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'}):'';
     const label=at&&at.toDateString()!==new Date(now).toDateString()?(at.getMonth()+1)+'/'+at.getDate()+' '+time:time;
     if(row.issue){
-      const reason=({mismatch:'身份不符',expired:'登录失效',throttled:'稍后重试',missing:'额度不可用'})[row.issue]||'刷新失败';
+      const reason=({mismatch:'身份不符',expired:'登录失效',throttled:'稍后重试',missing:'额度不可用',
+        ccClosed:'未连接',ccPage:'检查页面',ccChanged:'已变化',ccUnconfirmed:'未确认',ccUnavailable:'查不到额度'})[row.issue]||'刷新失败';
       return reason+(at?' · 快照 '+label:'');
     }
     if(row.restricted&&a.online)return '额度受限';
-    if(!row.current&&!row.linked)return (at?'快照 '+label+' · ':'')+'待登录';
+    if(!row.current&&!row.linked&&!row.cc)return (at?'快照 '+label+' · ':'')+'待登录';
     if(rows.some(r=>r&&r.left==null))return '待刷新';
-    if(!at)return '可刷新';
+    if(!at)return row.cc?'CC Switch · 可刷新':'可刷新';
+    if(a.online&&row.source==='cc')return 'CC · '+label;
     return (a.online?'已查 ':'快照 ')+label;
   }
   function tell(value,error=false){
@@ -238,11 +272,11 @@ function xiAccountDirectory(ctx,{root,heading,count,asof,bubble,reload,button,se
     if(!allowed(e)||active||blocked()||!catalog)return;
     const requested=catalog.revision;
     active=op;ticket='';confirm='';cancelling=false;busy();sync();
-    tell(({refresh:'正在查询已登录账号的额度…',login:'正在打开官方登录页…',remove:'正在移除…',restore:'正在恢复…'})[op]);
+    tell(({refresh:'正在刷新账号额度…',login:'正在打开官方登录页…',remove:'正在移除…',restore:'正在恢复…'})[op]);
     let result,again=false;
     try{
       result=await call({op,revision:requested,key});
-      const end=Date.now()+(op==='login'?370000:120000);
+      const end=Date.now()+(op==='login'?370000:155000);
       while(result?.state==='running'&&result.ticket&&Date.now()<end){
         ticket=result.ticket;
         if(disposed){if(op==='login')call({op:'cancel',ticket}).catch(()=>{});return}
@@ -270,10 +304,11 @@ function xiAccountDirectory(ctx,{root,heading,count,asof,bubble,reload,button,se
         preview.clear();adopt(result,catalog?.profile);
         update();
         if(op==='refresh'){
-          const bits=['已刷新 '+result.updated+' 个'];
+          const bits=[(!result.failed&&result.ccUpdated&&result.ccUpdated===result.updated?'CC Switch ':'')+'已刷新 '+result.updated+' 个'];
           if(result.failed)bits.push(result.failed+' 个失败，保留快照');
           if(result.unlinked)bits.push(result.unlinked+' 个待登录');
-          tell(bits.join(' · '),!!result.failed);
+          const tip=xiQuotaErrors[result.ccIssue];
+          tell(bits.join(' · ')+(tip?'\n'+tip:''),!!result.failed);
         }else{
           draw(result.added||key);
           if(result.pending)tell('已登录，暂时无法查询额度。请稍后点「刷新额度」。',true);

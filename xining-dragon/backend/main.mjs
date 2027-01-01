@@ -975,12 +975,12 @@ function createQuotaCenter(dataDir){
     if(!dataDir||!existsSync(script)){resolve({state:'unsupported'});return}
     const child=spawn(python,['-I','-B','-X','utf8',script,'--quota-center',dataDir],{
       windowsHide:true,shell:false,stdio:['pipe','pipe','ignore'],
-      timeout:request.op==='login'?365000:request.op==='refresh'?115000:12000
+      timeout:request.op==='login'?365000:request.op==='refresh'?150000:12000
     });
     const lines=createInterface({input:child.stdout});
     let result;
     lines.on('line',line=>{
-      if(line.length>131072)return;
+      if(line.length>262144)return;
       try{
         const row=JSON.parse(line);
         if(row?.progress){
@@ -1272,8 +1272,8 @@ export default function localUsage({dataDir} = {}) {
           || ![width,height].every(x=>Number.isInteger(x)&&x>0&&x<=32768)) return false;
       const record = {version, at:new Date().toISOString(), view, width, height};
       if(view==='account-center'){
-        if(!Number.isInteger(snapshotRows)||snapshotRows<0||snapshotRows>40||
-           !Number.isInteger(visibleAccounts)||visibleAccounts<1||visibleAccounts>20||typeof hasToday!=='boolean')return false;
+        if(!Number.isInteger(snapshotRows)||snapshotRows<0||snapshotRows>256||
+           !Number.isInteger(visibleAccounts)||visibleAccounts<1||visibleAccounts>128||typeof hasToday!=='boolean')return false;
         Object.assign(record,{snapshotRows,visibleAccounts,hasToday});
       }
       if(view==='size'&&[tabs,shownTabs,previews,overflowPx,dragFrames,maxShiftPx].every(n=>Number.isSafeInteger(n)&&n>=0&&n<=100000)

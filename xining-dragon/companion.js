@@ -166,7 +166,7 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
   const set=(node,text)=>{if(node.textContent!==text)node.textContent=text};
   const profiles=controls.profiles;
   let routes=[];
-  const title=a=>typeof a.slot!=='number'?(a.current?'当前账号':'独立账号 '+(a.index||'')):
+  const title=a=>typeof a.slot!=='number'?(a.current?'当前账号':(a.quota?.cc?'托管账号 ':'独立账号 ')+(a.index||'')):
     profiles.get(a.slot)?.name?profiles.name(a.slot):a.current?'主账号 · '+String(a.slot).padStart(2,'0'):'账号'+['一','二','三','四'][a.slot-1];
   const directory=xiAccountDirectory(ctx,{root,heading,count,asof,bubble,reload,button,set,title,
     update:()=>{arrange();paint(Date.now());auditSequence++;layout()},
@@ -240,7 +240,7 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
     manualState(Date.now());
     const live=directory.enabled(),query=directory.active()==='refresh';
     set(check,query?'刷新中…':reading?'核对中…':live?'刷新额度':'全部检查');
-    check.title=live?'查询已登录账号的最新额度，不预热、不重置额度':'核对本机路由，重读额度快照';
+    check.title=live?'刷新列表中所有账号的额度。沿用 CC Switch 登录，不会预热或重置额度':'核对本机路由，重读额度快照';
     reload.setAttribute('aria-busy',String(query));check.setAttribute('aria-busy',String(query));
     if(live){reload.title=check.title;reload.setAttribute('aria-label','刷新账号额度')}
     directory.sync();
@@ -271,6 +271,11 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
     if(!a)return [null,null];
     const rows=xiQuotaRows((a.windows||[]).filter(w=>Number.isFinite(w.at)).map(w=>
       [new Date(w.at).toISOString(),w.minutes,w.used,w.reset/1000]),now);
+    if(a.online&&a.quota?.source==='cc')rows.forEach((r,i)=>{
+      if(!r)return;
+      const record=a.windows.find(w=>w.minutes===(i?10080:300));
+      r.cc=true;r.approx=record?.approx;r.underMinute=record?.underMinute;
+    });
     // Never copy one conversation's totals across accounts. Prefer a newer
     // local reading only on the selected route with the same reset window.
     if(a.current&&a.windows?.every(w=>w.local)){
@@ -286,6 +291,7 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
   function leftTime(r,now){
     if(r?.left==null||!r.reset)return r?.left!=null?'未提供':r?'待更新':'—';
     const seconds=Math.ceil((r.reset-now)/1000);
+    if(r.approx)return xiCcCountdown(r,now);
     if(seconds>=86400)return Math.floor(seconds/86400)+'天'+Math.floor(seconds/3600)%24+'时';
     const mins=Math.floor(seconds/60);
     return seconds<60?seconds+'秒':[Math.floor(mins/60),mins%60].map(n=>String(n).padStart(2,'0')).join(':');
@@ -309,12 +315,13 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
       address.hidden=!a.quota;
       set(address,a.quota?directory.address(a.quota):'');
       address.title=address.textContent;
-      row.dataset.tone=missing||alert?'warn':a.current?'live':a.quota&&!a.quota.linked?'muted':active||a.online?'ok':'';
+      row.dataset.tone=missing||alert?'warn':a.current?'live':a.quota&&!a.quota.linked&&!a.quota.cc?'muted':active||a.online?'ok':'';
       const tag=missing?'连接异常':latest==='pending'?'预热中':rows.some(r=>r?.left===0)?'额度用完':
         alert?'查看异常':a.current?'使用中':active?'已预热':period?'待预热':'暂无快照';
       set(badge,latest==='pending'?'预热中':directory.describe(a,rows,now)||tag);
       const meta=[title(a),a.quota?address.textContent:a.label,a.current?'当前账号':'',
-        xiQuotaErrors[a.quota?.issue],a.quota&&!a.current&&!a.quota.linked?'在「管理」中登录后可刷新':'',
+        a.quota?.cc?'由 CC Switch 托管，无需重复登录':'',xiQuotaErrors[a.quota?.issue],
+        a.quota&&!a.current&&!a.quota.linked&&!a.quota.cc?'在「管理」中登录后可刷新':'',
         typeof a.slot==='number'&&xiWarmReasons[latest]].filter(Boolean).join(' · ');
       if(head.title!==meta)head.title=meta;
       lines.forEach(({item,bar,text,time,label},i)=>{
@@ -323,8 +330,8 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
         item.dataset.level=n==null?'missing':n<=10?'urgent':n<=20?'low':'normal';
         bar.style.width=(n??0)+'%';
         const tip=title(a)+' · '+label+(n==null?' · 等待新快照':'剩余 '+r.precise+'%')+
-          (r?.reset?' · 重置 '+new Date(r.reset).toLocaleString('zh-CN'):'')+
-          (r?.at?' · 快照 '+new Date(r.at).toLocaleString('zh-CN'):'');
+          (r?.reset?' · '+(r.approx?'预计重置 '+xiCcReset(r):'重置 '+new Date(r.reset).toLocaleString('zh-CN')):'')+
+          (r?.at?(r.cc?' · CC Switch 查询 ':' · 快照 ')+new Date(r.at).toLocaleString('zh-CN'):'');
         if(item.title!==tip){item.title=tip;item.setAttribute('aria-label',tip)}
       });
     }
@@ -876,10 +883,11 @@ function xiCompanion(ctx,container,refresh){
     rows.forEach((r,i)=>{
       const b=blocks[i];
       b.left.textContent=r?.left!=null?r.left+'%':'—';
-      b.at.textContent=r?'快照 '+stamp(r.at):'暂无本机额度记录';
-      b.reset.textContent=r?.reset?'重置 '+stamp(r.reset):'未记录重置时间';
+      b.at.textContent=r?(r.cc?'CC Switch 查询 ':'快照 ')+stamp(r.at):'暂无本机额度记录';
+      b.reset.textContent=r?.reset?r.approx?'预计重置 '+xiCcReset(r):'重置 '+stamp(r.reset):'未记录重置时间';
       if(!r||r.left==null){b.clock.textContent=r?'等待新快照':'暂无快照';return}
       if(!r.reset){b.clock.textContent='暂无倒计时';return}
+      if(r.approx){b.clock.textContent='距重置 '+xiCcCountdown(r,now,true);return}
       const s=Math.ceil((r.reset-now)/1000),days=Math.floor(s/86400);
       const time=[Math.floor(s/3600)%24,Math.floor(s/60)%60,s%60].map(x=>String(x).padStart(2,'0')).join(':');
       b.clock.textContent='距重置 '+(days?days+' 天 ':'')+time;
