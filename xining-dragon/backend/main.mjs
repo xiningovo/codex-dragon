@@ -964,7 +964,75 @@ function createTaskInbox(dataDir,readTree,clock=Date.now){
   return {note,request};
 }
 
+
+// Account login URLs and identity metadata never enter the renderer bridge.
+// The worker opens only a Codex-generated browser sign-in. The page sees
+// display fields, opaque row keys and a short-lived progress ticket.
+function createQuotaCenter(dataDir){
+  let loading=null, job=null, recent=null;
+  const valid=k=>typeof k==='string'&&/^[0-9a-f]{32}$/.test(k);
+  const run=(request,work)=>new Promise(resolve=>{
+    if(!dataDir||!existsSync(script)){resolve({state:'unsupported'});return}
+    const child=spawn(python,['-I','-B','-X','utf8',script,'--quota-center',dataDir],{
+      windowsHide:true,shell:false,stdio:['pipe','pipe','ignore'],
+      timeout:request.op==='login'?365000:request.op==='refresh'?115000:12000
+    });
+    const lines=createInterface({input:child.stdout});
+    let result;
+    lines.on('line',line=>{
+      if(line.length>131072)return;
+      try{
+        const row=JSON.parse(line);
+        if(row?.progress){
+          if(work&&['browser','checking','reading'].includes(row.progress.phase))work.progress=row.progress;
+        }else if(typeof row?.state==='string')result=row;
+      }catch{}
+    });
+    child.once('error',()=>resolve({state:'client'}));
+    child.stdin.on('error',()=>{});
+    child.once('close',code=>resolve(code===0&&result?result:{state:child.killed?'timeout':'client'}));
+    child.stdin.write(JSON.stringify(request)+'\n');
+    if(request.op==='login')work.cancel=()=>{if(child.stdin.writable)child.stdin.end('cancel\n')};
+    else child.stdin.end();
+  });
+  function read(){
+    if(!loading)loading=run({op:'status'}).catch(()=>({state:'client'})).finally(()=>{loading=null});
+    return loading;
+  }
+  const progress=task=>({state:'running',ticket:task.ticket,op:task.op,...task.progress});
+  async function route({op,revision,key='',ticket}){
+    if(op==='poll'||op==='cancel'){
+      if(!ticket||typeof ticket!=='string')return {state:'invalid'};
+      if(job?.ticket===ticket){
+        if(op==='cancel'&&job.op==='login')job.cancel?.();
+        return progress(job);
+      }
+      if(recent?.ticket===ticket&&recent.expires>Date.now())return recent.result;
+      return {state:'changed'};
+    }
+    if(!['refresh','login','remove','restore'].includes(op)||!valid(revision)
+      ||(key!==''&&!valid(key))||(op==='refresh'&&key)||(['remove','restore'].includes(op)&&!key))return {state:'invalid'};
+    if(job)return op==='refresh'&&job.op==='refresh'?progress(job):{state:'busy'};
+    if(loading)await loading;
+    if(job)return {state:'busy'};
+    const task={op,ticket:randomUUID(),progress:{phase:op==='login'?'opening':'reading'}};
+    job=task;
+    const result=run({op,revision,key},task).catch(()=>({state:'client'})).then(row=>{
+      job=null;
+      if(op==='login'||op==='refresh'){
+        recent={ticket:task.ticket,expires:Date.now()+90000,result:row};
+        const timer=setTimeout(()=>{if(recent?.ticket===task.ticket)recent=null},90000);
+        timer.unref?.();
+      }
+      return row;
+    });
+    return op==='refresh'||op==='login'?progress(task):result;
+  }
+  return {read,route,stamp:()=>dataDir?join(dataDir,'quota-accounts-v1','accounts.dat'):''};
+}
+
 export default function localUsage({dataDir} = {}) {
+  const quotas=createQuotaCenter(dataDir);
   const readSummary = createReader(), readBar = createReader(), readTree = createReader();
   // On-demand directory searches and handoffs stay off the monitor's queue.
   const readDirectory=createReader(),readProject=createReader();
@@ -1021,9 +1089,10 @@ export default function localUsage({dataDir} = {}) {
     const root=join(process.env.LOCALAPPDATA||join(homedir(),'AppData','Local'),'XiningWidgets','direct','warmup');
     const stamp=file=>{try{return statSync(file).mtimeMs}catch{return 0}};
     const marker=stamp(join(root,'cc-stack-v1','enabled'));
-    if(!marker)return {state:'disabled'};
+    const accounts=stamp(quotas.stamp());
+    if(!marker&&!accounts)return {state:'disabled',accounts:true};
     // No Python launch or upstream polling between real local changes.
-    return {state:'ready',revision:[marker,stamp(join(root,'schedule.json')),
+    return {state:'ready',revision:[marker,accounts,stamp(join(root,'schedule.json')),
       stamp(join(root,'cc-stack-v1','history.sqlite3')),stamp(join(homedir(),'.cc-switch','settings.json')),
       stamp(join(homedir(),'.cc-switch','live-state.json'))].join('/')};
   }
@@ -1137,6 +1206,7 @@ export default function localUsage({dataDir} = {}) {
     async startupUpdate(args){
       if(args?.action==='preheat')return preheat();
       if(args?.action==='warmWatch')return warmWatch();
+      if(args?.action==='quotaCenter')return quotas.route(args);
       if(args?.action==='warmPlanRead'){
         // Share only in-flight reads. A new read after a write always sees fresh data.
         if(!warmPlanRead){
@@ -1144,6 +1214,10 @@ export default function localUsage({dataDir} = {}) {
             if(warmPlanRead===job)warmPlanRead=null;
           });
           warmPlanRead=job;
+        }
+        if(args.center===true){
+          const [row,center]=await Promise.all([warmPlanRead,quotas.read()]);
+          return {...row,center};
         }
         return warmPlanRead;
       }
@@ -1198,8 +1272,8 @@ export default function localUsage({dataDir} = {}) {
           || ![width,height].every(x=>Number.isInteger(x)&&x>0&&x<=32768)) return false;
       const record = {version, at:new Date().toISOString(), view, width, height};
       if(view==='account-center'){
-        if(!Number.isInteger(snapshotRows)||snapshotRows<0||snapshotRows>8||
-           !Number.isInteger(visibleAccounts)||visibleAccounts<1||visibleAccounts>4||typeof hasToday!=='boolean')return false;
+        if(!Number.isInteger(snapshotRows)||snapshotRows<0||snapshotRows>40||
+           !Number.isInteger(visibleAccounts)||visibleAccounts<1||visibleAccounts>20||typeof hasToday!=='boolean')return false;
         Object.assign(record,{snapshotRows,visibleAccounts,hasToday});
       }
       if(view==='size'&&[tabs,shownTabs,previews,overflowPx,dragFrames,maxShiftPx].every(n=>Number.isSafeInteger(n)&&n>=0&&n<=100000)

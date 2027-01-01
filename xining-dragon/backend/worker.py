@@ -1105,7 +1105,591 @@ def request(arg):
         return summary(db)
     return bar(db,target)
 
-if __name__ == '__main__':
+
+# The installed desktop host packages this worker alongside the metrics reader.
+# Account operations run in separate, short-lived processes with their own stdin.
+# The plugin never parses Codex login files. Only the official client signs in.
+class _QuotaProblem(Exception):
+    pass
+
+
+def _quota_id(*parts):
+    import hashlib
+    return hashlib.sha256(json.dumps(parts, ensure_ascii=False).encode()).hexdigest()[:32]
+
+
+def _quota_email(value):
+    if not isinstance(value, str) or len(value) > 254:
+        return ''
+    if re.fullmatch(r"[^<>\s@,;:()\x00-\x1f\x7f]+@[\w.-]+\.[a-zA-Z]{2,63}", value) and not re.search(
+            r'[\u200b-\u200f\u202a-\u202e\u2066-\u2069*…]', value):
+        return value
+    return ''
+
+
+def _quota_roster():
+    """Map only the display names in the pinned four-route CC Switch stack."""
+    import warm_plan as warm
+    if not warm.stack_selected():
+        return '', []
+    try:
+        binding = warm.check_stack()
+        profile = warm.quota_scope().hex()
+        current = warm.current_route()
+        with closing(warm.cc_database()) as db:
+            rows = db.execute("""
+                SELECT DISTINCT p.name, a.name, json_extract(a.meta,'$.authBinding.accountId')
+                FROM providers p JOIN providers a
+                ON json_extract(p.meta,'$.authBinding.accountId')=json_extract(a.meta,'$.authBinding.accountId')
+                WHERE p.app_type='claude' AND p.name GLOB 'Dragon Warm [1234]'
+                  AND a.app_type='codex' AND a.category='official'
+                  AND json_extract(a.meta,'$.authBinding.authProvider')='codex_oauth'
+                  AND json_extract(a.meta,'$.authBinding.source')='managed_account'
+                ORDER BY p.name""").fetchall()
+        if warm.check_stack() != binding or current != warm.current_route() or len(rows) != 4:
+            raise _QuotaProblem('changed')
+        items = []
+        for i,(name, display, provider) in enumerate(rows,1):
+            if name != 'Dragon Warm '+str(i) or not provider:
+                raise _QuotaProblem('changed')
+            matches = re.findall(r"(?:^|[\s<（(【\[])([\w.!#$%&'+/=?^{}|~-]+@[\w.-]+\.[a-zA-Z]{2,63})(?=$|[\s>）)】\]])", display or '')
+            email = _quota_email(matches[0]) if len(matches) == 1 and display.count('@')==1 else ''
+            items.append(dict(key=_quota_id('cc',provider,email.casefold()),slot=i,email=email,current=current==i))
+        return profile, items
+    except (OSError,ValueError,sqlite3.Error,warm.PlanError) as e:
+        raise _QuotaProblem('binding') from e
+
+
+def _quota_cli():
+    # Do not run an executable supplied by the page or the current directory.
+    import shutil
+    import psutil
+    base = Path(os.environ['ProgramFiles']) / 'WindowsApps'
+    def valid(exe):
+        try:
+            p = Path(exe).resolve(strict=True)
+            root = p.parents[2]
+            if (root.parent == base and re.fullmatch(
+                    r'OpenAI\.Codex_[\d.]+_(?:x64|arm64)__2p2nqsd0c76g0',root.name,re.I)
+                    and p == root/'app/resources/codex.exe' and p.is_file()):
+                return p
+        except (IndexError,TypeError,ValueError,OSError):
+            pass
+    for value in (os.getenv('CODEX_APP_RUNTIME_CLI_PATH'),shutil.which('codex.exe')):
+        exe = valid(value)
+        if exe:
+            return exe
+    for proc in psutil.process_iter(['name','exe']):
+        path = proc.info.get('exe')
+        if not path or (proc.info.get('name') or '').lower() != 'codex.exe':
+            continue
+        exe = valid(path) or valid(Path(path).parent/'resources/codex.exe')
+        if exe:
+            return exe
+    raise _QuotaProblem('client')
+
+
+def _quota_windows(data, now):
+    # Never substitute a model-specific allowance for the normal Codex window.
+    buckets = data.get('rateLimitsByLimitId')
+    snapshot = (buckets.get('codex') if isinstance(buckets,dict) else None) or data.get('rateLimits')
+    if not isinstance(snapshot,dict) or snapshot.get('limitId') not in (None,'codex'):
+        raise _QuotaProblem('missing')
+    windows = {}
+    for name in ('primary','secondary'):
+        item = snapshot.get(name)
+        if not isinstance(item,dict):
+            continue
+        mins = item.get('windowDurationMins')
+        used = item.get('usedPercent')
+        reset = item.get('resetsAt')
+        if (type(mins) is not int or mins not in (300,10080) or type(used) not in (float,int)
+                or not 0 <= used <= 100 or mins in windows):
+            continue
+        if reset is not None:
+            if type(reset) is not int or not now < reset*1000 <= now + mins*60000 + 120000:
+                continue
+            reset *= 1000
+        windows[mins] = dict(minutes=mins,used=used,reset=reset,at=now)
+    if not windows:
+        raise _QuotaProblem('missing')
+    return list(windows.values())
+
+
+class _QuotaClient:
+    """A private stdio connection with no model, chat, reset or workspace-switch actions."""
+    def __init__(self, exe, account_home, stop):
+        import subprocess, threading, queue
+        self.stop = stop
+        self.q = queue.Queue()
+        self.serial = 0
+        self.deadline = time.monotonic()+24
+        self.login_id = None
+        args = [str(exe),'app-server','--stdio','-c','analytics.enabled=false',
+                '-c','check_for_update_on_startup=false']
+        keys = {'SYSTEMROOT','WINDIR','COMSPEC','TEMP','TMP','USERPROFILE','APPDATA','LOCALAPPDATA',
+                'HOMEDRIVE','HOMEPATH','PROGRAMFILES','PROGRAMFILES(X86)','PROGRAMDATA','PROGRAMW6432',
+                'PATH','PATHEXT','USERNAME','HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','NO_PROXY',
+                'SSL_CERT_FILE','SSL_CERT_DIR','LANG'}
+        env = {k:v for k,v in os.environ.items() if k.upper() in keys}
+        if account_home is not None:
+            env['CODEX_HOME'] = str(account_home)
+            args += ['-c','cli_auth_credentials_store="file"']
+        elif os.getenv('CODEX_HOME'):
+            env['CODEX_HOME'] = str(home)
+        self.p = subprocess.Popen(args, creationflags=subprocess.CREATE_NO_WINDOW, env=env,
+            cwd=account_home or os.environ['LOCALAPPDATA'], stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
+        def consume():
+            try:
+                for line in self.p.stdout:
+                    if len(line)>1048576:
+                        break
+                    msg = json.loads(line)
+                    if 'method' not in msg and 'id' in msg or msg.get('method')=='account/login/completed':
+                        self.q.put(msg)
+            except (OSError,ValueError):
+                pass
+            finally:
+                self.q.put(None)
+        threading.Thread(target=consume, daemon=True).start()
+
+    def close(self):
+        if self.login_id:
+            try:
+                self._write(dict(method='account/login/cancel',id=90,params={'loginId':self.login_id}))
+            except (OSError,ValueError):
+                pass
+        try:
+            self.p.stdin.close()
+            self.p.wait(timeout=2)
+        except Exception:
+            self.p.kill()
+            self.p.wait(timeout=2)
+        self.p.stdout.close()
+
+    def _write(self, obj):
+        self.p.stdin.write((json.dumps(obj)+'\n').encode())
+        self.p.stdin.flush()
+
+    def _next(self):
+        import queue
+        while not self.stop.is_set():
+            if time.monotonic() >= self.deadline:
+                raise _QuotaProblem('timeout')
+            try:
+                obj = self.q.get(timeout=.2)
+            except queue.Empty:
+                continue
+            if not obj:
+                raise _QuotaProblem('client')
+            return obj
+        raise _QuotaProblem('cancelled')
+
+    def call(self, method, params):
+        self.serial += 1
+        self._write(dict(id=self.serial,method=method,params=params))
+        while True:
+            msg = self._next()
+            if msg.get('id') != self.serial:
+                continue
+            if msg.get('error'):
+                why = str(msg['error']).lower()
+                if re.search(r'\b401\b|unauthorized|not logged in|not authenticated|please log in|sign in again',why):
+                    raise _QuotaProblem('expired')
+                if re.search(r'\b429\b|too many requests',why):
+                    raise _QuotaProblem('throttled')
+                raise _QuotaProblem('network')
+            return msg.get('result') or {}
+
+    def start(self):
+        self.call('initialize',dict(clientInfo=dict(name='xining_dragon',title='Dragon',version='1.0.0'),
+                                    capabilities={}))
+        self._write(dict(method='initialized',params={}))
+
+    def login(self, opened):
+        from urllib.parse import urlsplit, parse_qs
+        reply = self.call('account/login/start',dict(type='chatgpt'))
+        self.login_id = reply.get('loginId')
+        url = reply.get('authUrl','')
+        dest = urlsplit(url)
+        redirect = parse_qs(dest.query).get('redirect_uri',[])
+        if (reply.get('type')!='chatgpt' or not self.login_id or not url.isascii() or len(url)>8192
+                or dest.scheme!='https' or dest.netloc not in ('auth.openai.com','chatgpt.com')
+                or re.search(r'[\s\\\x00-\x1f\x7f]',url) or len(redirect)!=1
+                or not re.fullmatch(r'http://(?:localhost|127\.0\.0\.1):\d{1,5}/auth/callback',redirect[0])):
+            raise _QuotaProblem('browser')
+        if self.stop.is_set():
+            raise _QuotaProblem('cancelled')
+        try:
+            os.startfile(url,'open')
+        except OSError:
+            raise _QuotaProblem('browser')
+        opened()
+        self.deadline = time.monotonic()+300
+        while True:
+            event = self._next()
+            if event.get('method')!='account/login/completed':
+                continue
+            params = event.get('params') or {}
+            if params.get('loginId')!=self.login_id:
+                continue
+            self.login_id = None
+            if not params.get('success'):
+                raise _QuotaProblem('cancelled')
+            self.deadline = time.monotonic()+24
+            return
+
+    def identity(self):
+        info = self.call('account/read',{'refreshToken':False})
+        account = info.get('account') or {}
+        email = _quota_email(account.get('email'))
+        if account.get('type')!='chatgpt' or not email:
+            raise _QuotaProblem('expired')
+        return email, _quota_id('user',email.casefold(),info.get('userId'))
+
+    def query(self, expected, after_login=False):
+        email, user = self.identity()
+        if expected and email.casefold()!=expected.casefold():
+            raise _QuotaProblem('mismatch')
+        try:
+            raw = self.call('account/rateLimits/read',dict(excludeResetCreditDetails=True))
+            checked = int(time.time()*1000)
+            if self.identity() != (email,user):
+                raise _QuotaProblem('changed')
+            return dict(email=email,user=user,identity=_quota_id('scope',user,raw.get('accountId')),
+                        checked=checked,windows=_quota_windows(raw,checked),
+                        restricted=raw.get('ordinaryUsageAllowed') is False)
+        except _QuotaProblem as exc:
+            # A verified sign-in can outlive a transient failure of the usage service.
+            if after_login and str(exc) in ('timeout','network','throttled','missing'):
+                return dict(email=email,user=user,issue=str(exc))
+            raise
+
+
+class _QuotaStore:
+    """Only Windows-protected app metadata and disposable, isolated Codex homes live here."""
+    def __init__(self, data_dir):
+        self.root = Path(data_dir)/'quota-accounts-v1'
+        self.index = self.root/'accounts.dat'
+        self.validate_root()
+
+    def validate_root(self):
+        if (not self.root.is_absolute() or self.root.resolve().parent!=self.root.parent.resolve()
+                or self.root.exists() and (not self.root.is_dir() or self.reparse(self.root))
+                or self.index.exists() and self.reparse(self.index)):
+            raise _QuotaProblem('storage')
+
+    @staticmethod
+    def reparse(path):
+        return bool(getattr(path.lstat(),'st_file_attributes',0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+    def read(self):
+        import win32crypt
+        if not self.index.exists():
+            return {'version':1,'generation':0,'hidden':[],'entries':{}}
+        if self.index.stat().st_size > 512*1024:
+            raise _QuotaProblem('storage')
+        data = json.loads(win32crypt.CryptUnprotectData(self.index.read_bytes(),None,None,None,1)[1])
+        if (data.get('version')!=1 or type(data.get('generation')) is not int or
+                not isinstance(data.get('entries'),dict) or not isinstance(data.get('hidden'),list)):
+            raise _QuotaProblem('storage')
+        return data
+
+    def save(self, data):
+        import tempfile,win32crypt
+        self.validate_root()
+        data['generation'] += 1
+        content = win32crypt.CryptProtectData(json.dumps(data,allow_nan=False).encode(),None,None,None,None,1)
+        with tempfile.NamedTemporaryFile(dir=self.root,delete=False) as f:
+            tmp = Path(f.name)
+            f.write(content)
+            f.flush()
+            os.fsync(f.fileno())
+        try:
+            os.replace(tmp,self.index)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+    def lock(self):
+        import msvcrt
+        self.validate_root()
+        self.root.mkdir(exist_ok=True,parents=True)
+        f = (self.root/'write.lock').open('a+b')
+        f.seek(0)
+        try:
+            msvcrt.locking(f.fileno(),msvcrt.LK_NBLCK,1)
+        except OSError:
+            f.close()
+            raise _QuotaProblem('busy')
+        return f
+
+    def session(self, identifier, create=False):
+        if not re.fullmatch(r'[a-f0-9]{32}',identifier or ''):
+            raise _QuotaProblem('storage')
+        self.validate_root()
+        folder = self.root/('login-'+identifier)
+        if create:
+            folder.mkdir()
+            (folder/'.dragon-owned').write_text(identifier,encoding='ascii')
+        if (not folder.is_dir() or self.reparse(folder) or folder.resolve().parent!=self.root.resolve()
+                or folder.resolve()==home.resolve() or folder.resolve() in home.resolve().parents
+                or not (folder/'.dragon-owned').is_file() or self.reparse(folder/'.dragon-owned')
+                or (folder/'.dragon-owned').read_bytes()!=identifier.encode()):
+            raise _QuotaProblem('storage')
+        return folder
+
+    def destroy(self, identifier):
+        import shutil
+        folder = self.session(identifier)
+        # Only the exact UUID home created by this account center, never a CC
+        # Switch folder, the active user's home or a path supplied by the page.
+        try:
+            shutil.rmtree(folder)
+        except OSError:
+            # A browser callback may briefly keep a file open on Windows.
+            # Preserve the ownership proof needed to resume a partial cleanup.
+            if folder.is_dir() and not self.reparse(folder) and folder.resolve().parent==self.root.resolve():
+                marker = folder/'.dragon-owned'
+                if not marker.exists():
+                    with marker.open('x',encoding='ascii') as stream:
+                        stream.write(identifier)
+            raise
+
+    def retire(self, data, uid):
+        if not re.fullmatch(r'[a-f0-9]{32}',uid or ''):
+            raise _QuotaProblem('storage')
+        if (self.root/('login-'+uid)).exists():
+            self.session(uid)
+            data.setdefault('retired',[]).append(uid)
+
+    def clean_retired(self, data):
+        # Record retirements in the same atomic index commit as the edit.
+        # If a process still holds a file, retry on the next explicit operation.
+        live = {v.get('session') for v in data['entries'].values()}
+        pending = []
+        for uid in data.get('retired',[]):
+            if uid in live or not re.fullmatch(r'[a-f0-9]{32}',uid):
+                raise _QuotaProblem('storage')
+            try:
+                if (self.root/('login-'+uid)).exists():
+                    self.destroy(uid)
+            except (OSError,_QuotaProblem):
+                pending.append(uid)
+        data['retired'] = pending
+        return bool(pending)
+
+    def view(self, data):
+        detached = False
+        try:
+            profile, routes = _quota_roster()
+        except _QuotaProblem as exc:
+            if str(exc)!='binding':
+                raise
+            # Unverified CC slots must not label an independent account's usage.
+            profile, routes, detached = '', [], True
+        if not any(row['current'] for row in routes):
+            routes = [dict(key=_quota_id('default'),email='',current=True),*routes]
+        keyset = {a['key'] for a in routes}
+        members = [(a['key'],a.get('slot'),a['current']) for a in routes]
+        revision = _quota_id(profile,members,detached,data['generation'])
+        rows = []
+        for route in routes:
+            key = route['key']
+            row = dict(route,base=True,hidden=key in data['hidden'])
+            prior = data['entries'].get(key,{})
+            if not row['email']:
+                row['email'] = prior.get('email','')
+            rows.append(row)
+        for key,item in data['entries'].items():
+            if key not in keyset and item.get('session'):
+                rows.append(dict(key=key,email=item['email'],base=False,current=False,hidden=False))
+        for row in rows:
+            saved = data['entries'].get(row['key'],{})
+            row['linked'] = bool(saved.get('session'))
+            for name in ('checked','windows','issue','restricted'):
+                if name=='issue' and not row['current'] and not row['linked']:
+                    continue
+                if name in saved:
+                    row[name] = saved[name]
+        return dict(state='ready',profile=profile,revision=revision,rows=rows,detached=detached)
+
+
+class _QuotaDirectory:
+    MAX_LOGINS = 12
+
+    def __init__(self, store, stop, report=lambda phase:None):
+        self.store = store
+        self.stop = stop
+        self.report = report
+
+    def _persist(self, data, revision):
+        if self.stop.is_set():
+            raise _QuotaProblem('cancelled')
+        if self.store.view(self.store.read())['revision']!=revision:
+            raise _QuotaProblem('changed')
+        self.store.save(data)
+
+    @staticmethod
+    def _validate_identity(prior, latest):
+        for field in ('user','identity'):
+            if prior.get(field) and latest.get(field) and prior[field]!=latest[field]:
+                raise _QuotaProblem('mismatch')
+
+    def _fetch(self, exe, row, prior):
+        try:
+            selected = row['current']
+            profile = None if selected else self.store.session(prior['session'])
+            expected = row['email'] if row.get('slot') or not selected else ''
+            if row.get('slot') and not expected:
+                raise _QuotaProblem('mismatch')
+            with closing(_QuotaClient(exe,profile,self.stop)) as client:
+                client.start()
+                latest = client.query(expected)
+            if expected:
+                self._validate_identity(prior,latest)
+            return latest
+        except _QuotaProblem as e:
+            return {'issue':str(e)}
+        except (OSError,ValueError,KeyError):
+            return {'issue':'client'}
+
+    def _refresh(self, data, view):
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+        shown = [a for a in view['rows'] if not a['hidden']]
+        work = [a for a in shown if a['current'] or a['linked']]
+        counts = dict(updated=0,failed=0,unlinked=len(shown)-len(work))
+        if not work:
+            return counts
+        exe = _quota_cli()
+        completed = []
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            jobs = {pool.submit(self._fetch,exe,a,data['entries'].get(a['key'],{})):a for a in work}
+            for task in as_completed(jobs):
+                row = jobs[task]
+                record = data['entries'].setdefault(row['key'],{})
+                result = task.result()
+                if 'issue' in result:
+                    counts['failed']+=1
+                else:
+                    counts['updated']+=1
+                    record.pop('issue',None)
+                    # Send just the numbers for rows whose displayed identity
+                    # was verified. A slow account must not stall the others.
+                    if row['email'].casefold()==result['email'].casefold():
+                        completed.append(dict(key=row['key'],windows=result['windows'],
+                                              checked=result['checked'],restricted=result['restricted']))
+                record.update(result)
+                self.report(dict(phase='reading',done=counts['updated']+counts['failed'],total=len(work),
+                                 revision=view['revision'],completed=completed[:]))
+        self._persist(data,view['revision'])
+        return counts
+
+    def _add(self, data, view, target):
+        import uuid
+        if target and target['current']:
+            raise _QuotaProblem('current')
+        if target and not target['email']:
+            raise _QuotaProblem('mismatch')
+        exe = _quota_cli()
+        uid = uuid.uuid4().hex
+        path = self.store.session(uid,True)
+        saved = False
+        try:
+            with closing(_QuotaClient(exe,path,self.stop)) as client:
+                client.start()
+                client.login(lambda:self.report(dict(phase='browser')))
+                self.report(dict(phase='checking'))
+                result = client.query(target['email'] if target else '',after_login=True)
+            matches = [row for row in view['rows'] if row['email'].casefold()==result['email'].casefold()]
+            if len(matches)>1 or target and (not matches or matches[0]['key']!=target['key']):
+                raise _QuotaProblem('mismatch')
+            original = matches[0] if matches else None
+            if original and original['current']:
+                raise _QuotaProblem('current')
+            if original and original['linked'] and not target:
+                raise _QuotaProblem('duplicate')
+            key = original['key'] if original else _quota_id('extra',uid)
+            old = data['entries'].get(key,{})
+            self._validate_identity(old,result)
+            if not old.get('session') and sum(bool(a.get('session')) for a in data['entries'].values())>=self.MAX_LOGINS:
+                raise _QuotaProblem('limit')
+            if old.get('session'):
+                self.store.retire(data,old['session'])
+            if result.get('issue'):
+                result = {**old,**result}
+            data['entries'][key] = dict(result,session=uid)
+            data['hidden'] = [v for v in data['hidden'] if v!=key]
+            self._persist(data,view['revision'])
+            saved = True
+            return dict(added=key,pending=bool(result.get('issue')))
+        finally:
+            if not saved:
+                self.store.destroy(uid)
+
+    def request(self, args):
+        op = args.get('op')
+        if op=='status':
+            return self.store.view(self.store.read())
+        if op not in ('login','refresh','remove','restore'):
+            raise _QuotaProblem('invalid')
+        with self.store.lock():
+            data = self.store.read()
+            view = self.store.view(data)
+            if view['revision']!=args.get('revision'):
+                raise _QuotaProblem('changed')
+            key = args.get('key','')
+            row = next((x for x in view['rows'] if x['key']==key),None)
+            if key and not row:
+                raise _QuotaProblem('changed')
+            self.store.clean_retired(data)
+            detail = {}
+            if op=='refresh':
+                detail = self._refresh(data,view)
+            elif op=='login':
+                detail = self._add(data,view,row)
+            elif op in ('remove','restore'):
+                if not row or row['hidden']!=(op=='restore'):
+                    raise _QuotaProblem('changed')
+                if op=='remove':
+                    prior = data['entries'].pop(key,{})
+                    if row['base']:
+                        data['hidden'].append(key)
+                    if prior.get('session'):
+                        self.store.retire(data,prior['session'])
+                else:
+                    data['hidden'].remove(key)
+                self._persist(data,view['revision'])
+            return dict(self.store.view(data),cleanupPending=self.store.clean_retired(data),**detail)
+
+
+def _quota_main(folder):
+    import threading
+    stop = threading.Event()
+    stream = sys.stdin.buffer.raw
+    def status(part):
+        print(json.dumps(dict(progress=part)),flush=True)
+    try:
+        args = json.loads(stream.readline(2048))
+        if args.get('op')=='login':
+            def cancel():
+                try:
+                    stream.readline(32)
+                finally:
+                    stop.set()
+            threading.Thread(target=cancel,daemon=True).start()
+        directory = _QuotaDirectory(_QuotaStore(folder),stop,status)
+        result = directory.request(args)
+    except _QuotaProblem as e:
+        result = dict(state=str(e))
+    except Exception:
+        result = dict(state='storage')
+    print(json.dumps(result,allow_nan=False,separators=(',',':')),flush=True)
+
+
+if __name__ == '__main__' and len(sys.argv)==3 and sys.argv[1]=='--quota-center':
+    _quota_main(sys.argv[2])
+elif __name__ == '__main__':
     for line in sys.stdin.buffer:
         try:
             response = request(json.loads(line))

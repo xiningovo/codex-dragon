@@ -137,21 +137,21 @@ function xiQuotaRows(limits,now){
     return {left:stale?null:Number(n.toFixed(1)),precise:stale?null:Number(n.toFixed(4)),reset,at:Date.parse(r[0])};
   });
 }
-// The visible card follows the same four pinned routes as the Windows schedule.
+// The quota list is editable. Warmup always uses the separately pinned routes.
 // Local file changes trigger a read. Only a trusted click can start a model request.
 function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,localRows,openDetail){
   const root=el('div','account-root','',bubble);
   bubble.insertBefore(root,daily);root.hidden=true;
   const heading=el('div','account-heading','账号中心',root);
   const asof=el('span','account-asof','',heading);
-  el('span','','4 个账号',heading);
+  const count=el('span','account-count','4 个账号',heading);
   const list=el('div','account-list','',root);
   const message=el('div','account-message','',root);message.setAttribute('role','status');
   const actions=el('div','account-actions','',root);
   function button(parent,cls,text,fn){
     const b=el('button',cls,text,parent);b.type='button';b.onclick=fn;return b;
   }
-  const check=button(actions,'account-check','全部检查',()=>inspect(true));
+  const check=button(actions,'account-check','全部检查',e=>requestRefresh(e));
   check.title='核对四条本机路由，重读额度快照，不发送模型请求';
   const smart=button(actions,'account-smart','智能预热',e=>send(e,'smart'));
   smart.title='仅预热已结束 5 小时周期的账号，可能消耗少量额度';
@@ -165,17 +165,36 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
   const rpc=(action,timeout=15000)=>ctx.backend.call('startupUpdate',{action},{timeout});
   const set=(node,text)=>{if(node.textContent!==text)node.textContent=text};
   const profiles=controls.profiles;
-  const title=a=>profiles.get(a.slot)?.name?profiles.name(a.slot):
-    a.current?'主账号 · '+String(a.slot).padStart(2,'0'):'账号'+['一','二','三','四'][a.slot-1];
-  function arrange(accounts){
-    for(const a of profiles.order(accounts)){
-      if(!cells.has(a.slot))cells.set(a.slot,make(a));
-      const cell=cells.get(a.slot);cell.account=a;profiles.mark(cell.row,a.slot);list.append(cell.row);
+  let routes=[];
+  const title=a=>typeof a.slot!=='number'?(a.current?'当前账号':'独立账号 '+(a.index||'')):
+    profiles.get(a.slot)?.name?profiles.name(a.slot):a.current?'主账号 · '+String(a.slot).padStart(2,'0'):'账号'+['一','二','三','四'][a.slot-1];
+  const directory=xiAccountDirectory(ctx,{root,heading,count,asof,bubble,reload,button,set,title,
+    update:()=>{arrange();paint(Date.now());auditSequence++;layout()},
+    blocked:()=>reading||!!writing||disposed,busy,note,recheck:()=>inspect(),layout});
+  const ordered=()=>{
+    const shown=directory.merge(routes);
+    return [...profiles.order(shown.filter(a=>typeof a.slot==='number')),...shown.filter(a=>typeof a.slot!=='number')];
+  };
+  function arrange(){
+    const accounts=ordered(),keys=new Set(accounts.map(a=>a.slot));
+    for(const [key,cell] of cells){
+      if(!keys.has(key)){cell.row.remove();cells.delete(key);toggle.delete(key)}
     }
+    list.querySelector('.account-empty')?.remove();
+    for(const [index,a] of accounts.entries()){
+      if(!cells.has(a.slot))cells.set(a.slot,make(a));
+      const cell=cells.get(a.slot);cell.account=a;profiles.mark(cell.row,a.slot);
+      if(list.children[index]!==cell.row)list.insertBefore(cell.row,list.children[index]||null);
+    }
+    if(!accounts.length){
+      const empty=el('div','account-empty','尚未显示任何账号',list);
+      button(empty,'ad-open','添加或恢复账号',()=>directory.show(true));
+    }
+    if(!root.hidden)bubble.setAttribute('aria-label','账号中心 · '+accounts.length+' 个账号');
   }
   profiles.changed=()=>{
     if(disposed)return;
-    arrange([...cells.values()].map(c=>c.account));paint(Date.now());
+    arrange();paint(Date.now());
   };
   function showMessage(value,error=false){
     if(message.textContent===value&&message.dataset.error===String(error))return;
@@ -184,16 +203,19 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
   }
   function note(value,error=false){
     clearTimeout(clearTimer);showMessage(value,error);
-    clearTimer=setTimeout(()=>{clearTimer=0;if(!disposed)manualState(Date.now())},9500);
+    clearTimer=setTimeout(()=>{
+      clearTimer=0;
+      if(!disposed&&!directory.active())manualState(Date.now());
+    },9500);
   }
   function manualState(now){
     // A fresh snapshot can lag the reset. Only the per-account submit cooldown
     // applies here. The backend checks it again before sending any request.
-    const ends=[...cells.values()].map(c=>c.account.until).filter(end=>end>now);
+    const ends=routes.map(c=>c.until).filter(end=>end>now);
     const cooling=ends.length===4,active=writing==='manual';
     const seconds=cooling?Math.ceil((Math.min(...ends)-now)/1000):0;
     const wait=cooling?[Math.floor(seconds/60),seconds%60].map(n=>String(n).padStart(2,'0')).join(':'):'';
-    const disabled=reading||!!writing||health!=='ready'||cooling;
+    const disabled=reading||!!writing||!!directory.active()||health!=='ready'||cooling;
     if(manual.disabled!==disabled)manual.disabled=disabled;
     manual.toggleAttribute('data-cooling',cooling&&!active);
     set(manual,active?'预热中…':cooling?'冷却 '+wait:'手动预热');
@@ -204,24 +226,37 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
       manual.title=help;
       manual.setAttribute('aria-label',cooling?help:'手动预热');
     }
-    if(!clearTimer){
+    if(!clearTimer&&!directory.active()){
       const near=!cooling&&health==='ready'&&nextRun>now&&nextRun-now<600000;
       const time=near?new Date(nextRun).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'}):'';
       showMessage(near?'现在预热，'+time+' 定时预热可能因冷却跳过':'');
     }
   }
   function busy(){
-    const pending=reading||!!writing;
+    const pending=reading||!!writing||!!directory.active();
     reload.disabled=check.disabled=pending;
     smart.disabled=pending||health!=='ready';
     set(smart,writing==='smart'?'预热中…':'智能预热');
     manualState(Date.now());
-    set(check,reading?'核对中…':'全部检查');
+    const live=directory.enabled(),query=directory.active()==='refresh';
+    set(check,query?'刷新中…':reading?'核对中…':live?'刷新额度':'全部检查');
+    check.title=live?'查询已登录账号的最新额度，不预热、不重置额度':'核对本机路由，重读额度快照';
+    reload.setAttribute('aria-busy',String(query));check.setAttribute('aria-busy',String(query));
+    if(live){reload.title=check.title;reload.setAttribute('aria-label','刷新账号额度')}
+    directory.sync();
+  }
+  function requestRefresh(e){
+    if(!e?.isTrusted||document.hidden||document.hasFocus?.()===false||reading||writing||directory.active())return;
+    if(!directory.enabled())return inspect(true);
+    if(directory.managing())return;
+    refresh();
+    return directory.run(e,'refresh');
   }
   function make(a){
     const row=el('div','account-row','',list);row.dataset.slot=String(a.slot);
     const head=button(row,'account-title','',()=>{toggle.set(a.slot,details.hidden);paint(Date.now())});
     const name=el('b','','',head),badge=el('span','','',head);
+    const address=el('div','account-address','',row);address.hidden=true;
     const details=el('div','account-lines','',row);
     const lines=['5 小时','每周'].map((label,i)=>{
       const item=button(details,'account-meter','',()=>openDetail(a.slot,i,item));
@@ -229,7 +264,7 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
       const bar=el('i','','',el('span','allow-track','',item));
       return {item,bar,text:el('b','','',item),time:el('time','','',item),label};
     });
-    return {row,head,name,badge,details,lines,account:a};
+    return {row,head,name,badge,address,details,lines,account:a};
   }
   function readings(slot,now){
     const a=cells.get(slot)?.account;
@@ -249,7 +284,7 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
     return rows;
   }
   function leftTime(r,now){
-    if(r?.left==null||!r.reset)return r?'待更新':'—';
+    if(r?.left==null||!r.reset)return r?.left!=null?'未提供':r?'待更新':'—';
     const seconds=Math.ceil((r.reset-now)/1000);
     if(seconds>=86400)return Math.floor(seconds/86400)+'天'+Math.floor(seconds/3600)%24+'时';
     const mins=Math.floor(seconds/60);
@@ -261,19 +296,26 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
     manualState(now);
     let index=0;
     for(const row of list.children){
-      const {head,badge,name,details,lines,account:a}=cells.get(+row.dataset.slot);
+      if(!row.dataset.slot)continue;
+      const {head,badge,name,address,details,lines,account:a}=cells.get(Number(row.dataset.slot))||cells.get(row.dataset.slot);
       const rows=readings(a.slot,now),period=rows[0],latest=a.last?.state;
       const active=period?.left!=null&&period.reset>now;
-      const missing=health!=='ready'&&health!=='busy';
-      const alert=rows.some(r=>r?.left===0)||['limited','rejected','invalid','transport','interrupted','unsent','offline'].includes(latest);
+      const missing=!a.quota&&health!=='ready'&&health!=='busy';
+      const alert=!!a.quota?.issue||a.online&&a.quota?.restricted||rows.some(r=>r?.left===0)||
+        !a.online&&['limited','rejected','invalid','transport','interrupted','unsent','offline'].includes(latest);
       const expanded=toggle.get(a.slot)??(!compact||index<2);index++;
       details.hidden=!expanded;head.setAttribute('aria-expanded',String(expanded));
       set(name,title(a));
-      row.dataset.tone=missing||alert?'warn':a.current?'live':active?'ok':'';
+      address.hidden=!a.quota;
+      set(address,a.quota?directory.address(a.quota):'');
+      address.title=address.textContent;
+      row.dataset.tone=missing||alert?'warn':a.current?'live':a.quota&&!a.quota.linked?'muted':active||a.online?'ok':'';
       const tag=missing?'连接异常':latest==='pending'?'预热中':rows.some(r=>r?.left===0)?'额度用完':
         alert?'查看异常':a.current?'使用中':active?'已预热':period?'待预热':'暂无快照';
-      set(badge,tag);
-      const meta=[title(a),a.label,a.current?'CC Switch 当前选择':'',xiWarmReasons[latest]].filter(Boolean).join(' · ');
+      set(badge,latest==='pending'?'预热中':directory.describe(a,rows,now)||tag);
+      const meta=[title(a),a.quota?address.textContent:a.label,a.current?'当前账号':'',
+        xiQuotaErrors[a.quota?.issue],a.quota&&!a.current&&!a.quota.linked?'在「管理」中登录后可刷新':'',
+        typeof a.slot==='number'&&xiWarmReasons[latest]].filter(Boolean).join(' · ');
       if(head.title!==meta)head.title=meta;
       lines.forEach(({item,bar,text,time,label},i)=>{
         const r=rows[i],n=r?.left;
@@ -289,7 +331,7 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
     receipt();
   }
   function receipt(){
-    if(document.hidden||bubble.hidden||!bubble.isConnected||root.hidden||list.children.length!==4||!ctx.backend?.call)return;
+    if(document.hidden||bubble.hidden||!bubble.isConnected||root.hidden||!cells.size||directory.managing()||!ctx.backend?.call)return;
     const box=bubble.getBoundingClientRect();
     if(!box.width||!box.height||box.left<0||box.right>innerWidth+1||box.top<0||box.bottom>innerHeight+1)return;
     const snapshotRows=list.querySelectorAll('.account-meter:not([data-level=missing])').length;
@@ -307,31 +349,37 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
   function visible(enabled){
     if(enabled===!root.hidden)return;
     root.hidden=!enabled;bubble.classList.toggle('account-center',enabled);
-    if(enabled){bubble.title='';bubble.setAttribute('aria-label','账号中心 · 4 个账号')}
+    if(enabled){bubble.title='';bubble.setAttribute('aria-label','账号中心 · '+cells.size+' 个账号')}
     reload.title=enabled?'检查全部账号并刷新本机快照':'刷新本机快照与今日用量';
     reload.setAttribute('aria-label',reload.title);layout();
   }
   async function inspect(manual=false){
-    if(disposed||writing)return;
+    if(disposed||writing||directory.active())return;
     if(reading){refreshAgain=true;return}
     reading=true;busy();
     if(manual)refresh();
     try{
-      const p=await rpc('warmPlanRead');
+      const p=await ctx.backend.call('startupUpdate',{action:'warmPlanRead',center:true},{timeout:18000});
       if(disposed)return;
-      if(p?.state!=='ready')throw Error();
-      if(!p.stack){visible(false);return}
+      if(p?.center&&(p.center.state!=='ready'||p.stack&&p.audit?.profile&&p.center.profile!==p.audit.profile)){
+        if(!root.hidden)note(xiQuotaErrors[p.center.state]||xiQuotaErrors.changed,true);
+        throw Error();
+      }
+      if(p?.state!=='ready'&&p?.center?.state!=='ready')throw Error();
+      directory.adopt(p.center,p.stack?p.audit?.profile:null);
+      if(!p.stack&&!directory.enabled()){visible(false);return}
       nextRun=p.enabled&&Number.isFinite(p.next)&&p.next>Date.now()?p.next:0;
       if(p.last)controls.ui?.warmCue?.(p.last,'clock');
-      const audit=p.audit;
+      const audit=p.stack?p.audit:null;
       health=audit?.state||'error';
-      const accounts=audit?.accounts;
-      if(!Array.isArray(accounts)||accounts.length!==4)throw Error();
+      const accounts=audit?.accounts||[];
+      if(!Array.isArray(accounts)||accounts.length!==4&&!directory.enabled())throw Error();
+      routes=accounts;
       const snapshots=accounts.flatMap(a=>a.windows||[]).map(w=>w.at).filter(Number.isFinite);
       const last=snapshots.length?new Date(Math.max(...snapshots)):null;
       set(asof,last?'快照 '+last.toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'}):'');
       asof.title=last?'最近额度快照 '+last.toLocaleString('zh-CN')+'，各档时间可点击查看':'等待首次预热';
-      profiles.use(audit);arrange(accounts);auditSequence++;
+      profiles.use(audit);arrange();auditSequence++;
       visible(true);paint(Date.now());
       if(p.last?.finishedAt)assist.warmResult(p.last);
       if(manual)note(health==='ready'?'4 条路由就绪 · 已重读本机额度快照':xiWarmReasons[health]||'连接异常，请检查 CC Switch',health!=='ready');
@@ -347,7 +395,7 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
     }
   }
   async function send(e,mode){
-    if(!e.isTrusted||writing||reading||disposed||health!=='ready'||document.hidden||document.hasFocus?.()===false)return;
+    if(!e.isTrusted||writing||reading||directory.active()||disposed||health!=='ready'||document.hidden||document.hasFocus?.()===false)return;
     const direct=mode==='manual';
     if(direct&&manual.disabled)return;
     writing=mode;busy();note(direct?'正在手动预热，忽略当前周期…':'正在核对周期和冷却状态…');
@@ -365,19 +413,25 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
     if(nextRun&&now>=nextRun){
       nearRunUntil=nextRun+18000;probeAt=0;nextRun=0;
     }
-    if(now<probeAt||watching||writing||reading)return;
+    if(now<probeAt||watching||writing||reading||directory.active())return;
     probeAt=now+(now<nearRunUntil?950:10000);watching=true;
     Promise.resolve().then(()=>rpc('warmWatch')).then(r=>{
       if(disposed)return;
-      if(r?.state==='disabled'){visible(false);revision='';probeAt=Date.now()+60000;return}
+      if(r?.state==='disabled'){
+        probeAt=Date.now()+60000;
+        if(r.accounts&&revision!=='standalone'){revision='standalone';return inspect()}
+        if(!r.accounts){visible(false);revision=''}
+        return;
+      }
       if(r?.state==='ready'&&r.revision&&revision!==r.revision){revision=r.revision;return inspect()}
     }).catch(()=>{}).finally(()=>{watching=false});
   }
-  return {enabled:()=>!root.hidden,tick,paint,inspect,readings,
+  return {enabled:()=>!root.hidden,tick,paint,inspect,readings,requestRefresh,
+    count:()=>cells.size,width:()=>directory.enabled()?282:258,
     revision:()=>auditSequence,
     summary(now){
       if(root.hidden)return [];
-      return profiles.order([...cells.values()].map(c=>c.account)).map(a=>({
+      return ordered().map(a=>({
         label:title(a),windows:readings(a.slot,now).map(r=>({left:r?.left,time:leftTime(r,now)}))
       }));
     },
@@ -393,7 +447,7 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
     label:slot=>cells.has(slot)?title(cells.get(slot).account):'账号 '+slot,
     fit(space){const small=space<421;bubble.toggleAttribute('data-small-room',small);
       if(compact!==small){compact=small;paint(Date.now())}},
-    wake(){probeAt=0;tickAt=0},dispose(){disposed=true;clearTimeout(clearTimer)}};
+    wake(){probeAt=0;tickAt=0},dispose(){disposed=true;directory.dispose();clearTimeout(clearTimer)}};
 }
 function xiCompanion(ctx,container,refresh){
   const key='companion-layout-v1';
@@ -415,7 +469,7 @@ function xiCompanion(ctx,container,refresh){
   host.setAttribute('data-codex-plus-ext','xining-dragon');
   host.style.setProperty('pointer-events','none','important');host.hidden=true;
   const root=host.attachShadow({mode:'open'});
-  el('style','',xiCompanionCSS+xiDragonCss+xiControlsCss+xiAssistCss+xiPresetCss+xiRimCss+xiShortcutCss+xiStickerCss+xiTaskTreeCss+xiTaskProgressCss+xiTaskMonitorCss+xiDesktopCss+xiInboxCss+xiBoardCss+xiEtaCss+xiStepCss+xiConversationCss+xiHandoffCss+xiWorkbenchCss+xiProjectSyncCss+xiCheckpointCss+xiOverviewCss+xiTodayCss+xiTodayPeekCss,root);
+  el('style','',xiCompanionCSS+xiAccountDirectoryCss+xiDragonCss+xiControlsCss+xiAssistCss+xiPresetCss+xiRimCss+xiShortcutCss+xiStickerCss+xiTaskTreeCss+xiTaskProgressCss+xiTaskMonitorCss+xiDesktopCss+xiInboxCss+xiBoardCss+xiEtaCss+xiStepCss+xiConversationCss+xiHandoffCss+xiWorkbenchCss+xiProjectSyncCss+xiCheckpointCss+xiOverviewCss+xiTodayCss+xiTodayPeekCss,root);
   const dock=el('div','dock','',root);
   const button=(name,label)=>{
     const b=el('button',name,'',dock);b.type='button';b.setAttribute('aria-label',label);return b;
@@ -465,7 +519,7 @@ function xiCompanion(ctx,container,refresh){
   const hint=el('div','missing-help','请启用或更新「用量统计」插件，查看今日明细。',quota);
   let ticker=null,trigger=null,quotaThread,quotaSlot=null;
   function blocked(){
-    if(!quota.hidden)return true;
+    if(!quota.hidden||bubble.dataset.view==='manage'||bubble.hasAttribute('data-querying'))return true;
     try{return !!ctx.get?.('xiningUsageDetailsV1')?.isOpen?.()}catch{return false}
   }
   const controls=xiControls(ctx,dock,size,options,layout,save,blocked,
@@ -513,7 +567,7 @@ function xiCompanion(ctx,container,refresh){
     if(!quota.hidden)paintQuota(rows,now);
     center.paint(now);
     bubble.title=center.enabled()?'':details.join('\n');
-    bubble.setAttribute('aria-label',center.enabled()?'账号中心 · 4 个账号':details.join('，'));
+    bubble.setAttribute('aria-label',center.enabled()?'账号中心 · '+center.count()+' 个账号':details.join('，'));
   }
   function update(data){
     if(disposed||!data||data===source)return;
@@ -608,7 +662,7 @@ function xiCompanion(ctx,container,refresh){
     const reading=panel==='history'||panel==='update';
     const editing=panel==='size'||panel==='history';
     const overview=center.enabled()&&!panel&&!options.collapsed;
-    const panelWidth=editing?348:reading?336:panel?220:options.collapsed?0:overview?Math.min(258,w-24):150;
+    const panelWidth=editing?348:reading?336:panel?220:options.collapsed?0:overview?Math.min(center.width(),w-24):150;
     // Keep the editor's footprint independent of the slider value, including
     // at mouse-up and when switching between a tab and its version history.
     const maxPet=Math.min(240,w-28);
@@ -867,9 +921,9 @@ function xiCompanion(ctx,container,refresh){
     try{if(ctx.get?.('xiningUsageDetailsV1')?.openToday?.())return}catch{}
     showQuota(-1);
   };
-  reload.onclick=()=>{
-    if(Date.now()-lastRequest<1200)return;
-    if(center.enabled()){lastRequest=Date.now();center.inspect(true);return}
+  reload.onclick=e=>{
+    if(!e.isTrusted||Date.now()-lastRequest<1200)return;
+    if(center.enabled()){lastRequest=Date.now();center.requestRefresh(e);return}
     lastRequest=Date.now();render();refresh();
   };
   // Only the optional gaze effect samples page motion. No coordinates are saved.
