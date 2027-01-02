@@ -502,11 +502,12 @@ function xiShortcuts(ctx,dock,face,bubble,controls,environment){
     if(!live&&bar.hidden&&coarse())return;
     const list=order();
     if(!list.length&&!groups.many()){bar.hidden=true;return}
+    if(dock.hasAttribute('data-tiny-pet')||dock.hasAttribute('data-folded-pet')){hide();return}
     if(bar.hidden||!live&&model!==signature(list))populate(list);
     if(!live&&!holdHover&&!dock.matches(':hover,:focus-within'))bar.removeAttribute('data-muted');
     const rect=dock.getBoundingClientRect(),w=window.innerWidth,h=window.innerHeight;
     const blocks=environment.obstacles().filter(Boolean);
-    for(const n of dock.getRootNode().querySelectorAll('.bubble,.size,.restart-quick,.preheat-quick,.look-pal')){
+    for(const n of dock.getRootNode().querySelectorAll('.bubble,.bubble-handle,.size,.restart-quick,.preheat-quick,.look-pal')){
       if(!n.hidden&&n.offsetWidth)blocks.push(n.getBoundingClientRect());
     }
     const left=dock.classList.contains('left'),count=grid.childElementCount;

@@ -43,7 +43,7 @@ function xiTodayPeek({dock,controls,blocked,area,read}){
     const left=dock.classList.contains('left');
     const obstacles=[...area(),pet].filter(r=>r?.width&&r.height);
     let ceiling=pet.top;
-    for(const node of root.querySelectorAll('.bubble,.recap,.size,.shortcuts,.restart-quick,.preheat-quick,.look-pal,.task-progress,.quota-detail')){
+    for(const node of root.querySelectorAll('.bubble,.bubble-handle,.recap,.size,.shortcuts,.restart-quick,.preheat-quick,.look-pal,.task-progress,.quota-detail')){
       if(node.hidden)continue;
       const r=node.getBoundingClientRect();
       if(!r.width||!r.height)continue;

@@ -1381,7 +1381,7 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=
     if(!pane.hasAttribute('data-resizing'))return;
     const g=gesture;gesture=null;
     pane.removeAttribute('data-resizing');
-    for(const key of ['--hold-top','--hold-left','--hold-height'])pane.style.removeProperty(key);
+    for(const key of ['--hold-top','--hold-left','--hold-height','--hold-width'])pane.style.removeProperty(key);
     if(g?.changed&&!closing&&typeof requestAnimationFrame==='function')requestAnimationFrame(()=>{
       if(gesture||closing||pane.hidden)return;
       measure(g);report('size',pane);
@@ -1396,6 +1396,7 @@ function xiControls(ctx,dock,size,options,layout,save,blocked=()=>false,animate=
     pane.style.setProperty('--hold-top',rect.top+'px');
     pane.style.setProperty('--hold-left',rect.left+'px');
     pane.style.setProperty('--hold-height',rect.height+'px');
+    pane.style.setProperty('--hold-width',rect.width+'px');
     pane.setAttribute('data-resizing','');
   };
   for(const event of ['pointerup','pointercancel','lostpointercapture','blur'])slider.addEventListener(event,releaseSlider);

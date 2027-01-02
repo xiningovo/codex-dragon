@@ -419,7 +419,7 @@ function xiRimGaps(rect,avoid,top,bottom,pad=6){
 }
 function xiRimObstacles(dock,rect,card,partner){
   const blocks=[card,dock.getBoundingClientRect()];
-  for(const node of dock.querySelectorAll('.bubble,.tools,.quota-detail,.assist-alert,.task-count,.size,.restart-quick,.preheat-quick,.recap')){
+  for(const node of dock.querySelectorAll('.bubble,.bubble-handle,.tools,.quota-detail,.assist-alert,.task-count,.size,.restart-quick,.preheat-quick,.recap')){
     if(!node.hidden&&node.offsetWidth)blocks.push(node.getBoundingClientRect());
   }
   // Only sample hit targets along the narrow strip, never walk the transcript.

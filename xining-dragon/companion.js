@@ -474,6 +474,7 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
     account:slot=>cells.get(slot)?.account,run:directory.run,bound:directory.bound,
     ready:()=>health==='ready',pending:()=>reading||!!writing||!!directory.active(),
     count:()=>cells.size,width:()=>296,closeMenu:()=>showMenu(false),
+    leaveManager:()=>{if(directory.managing())directory.show(false)},
     revision:()=>auditSequence,
     summary(now){
       if(root.hidden)return [];
@@ -515,7 +516,7 @@ function xiCompanion(ctx,container,refresh){
   host.setAttribute('data-codex-plus-ext','xining-dragon');
   host.style.setProperty('pointer-events','none','important');host.hidden=true;
   const root=host.attachShadow({mode:'open'});
-  el('style','',xiCompanionCSS+xiAccountDirectoryCss+xiQuotaResetCss+xiDragonCss+xiControlsCss+xiAssistCss+xiPalChooserCss+xiPresetCss+xiRimCss+xiShortcutCss+xiStickerCss+xiTaskTreeCss+xiTaskProgressCss+xiTaskMonitorCss+xiDesktopCss+xiInboxCss+xiBoardCss+xiEtaCss+xiStepCss+xiConversationCss+xiHandoffCss+xiWorkbenchCss+xiProjectSyncCss+xiCheckpointCss+xiOverviewCss+xiTodayCss+xiTodayPeekCss,root);
+  el('style','',xiCompanionCSS+xiAccountDirectoryCss+xiQuotaResetCss+xiDragonCss+xiControlsCss+xiAssistCss+xiPalChooserCss+xiPresetCss+xiRimCss+xiShortcutCss+xiStickerCss+xiTaskTreeCss+xiTaskProgressCss+xiTaskMonitorCss+xiDesktopCss+xiInboxCss+xiBoardCss+xiEtaCss+xiStepCss+xiConversationCss+xiHandoffCss+xiWorkbenchCss+xiProjectSyncCss+xiCheckpointCss+xiOverviewCss+xiTodayCss+xiTodayPeekCss+xiWindowCss,root);
   const dock=el('div','dock','',root);
   const button=(name,label)=>{
     const b=el('button',name,'',dock);b.type='button';b.setAttribute('aria-label',label);return b;
@@ -578,6 +579,28 @@ function xiCompanion(ctx,container,refresh){
   const center=xiAccountCenter(ctx,bubble,reload,daily,controls,assist,later,refresh,
     now=>xiQuotaRows(limits,now),(slot,i,node)=>showQuota(i,slot,node));
   const resetView=xiQuotaResetDetail(quotaBody,center);
+  const quickHeight=dock.querySelector('.preheat-quick')?82:dock.querySelector('.restart-quick')?52:22;
+  const coarse=window.matchMedia?.('(pointer: coarse)');
+  const handleButton=button('bubble-handle','展开小白龙用量面板');
+  handleButton.hidden=true;
+  const bubbleDismiss=button('bubble-dismiss','收起用量面板');
+  bubbleDismiss.hidden=true;bubbleDismiss.textContent='×';
+  let requested=false,temporary=false;
+  function showBubble(open,focus=false){
+    if(!open)center.leaveManager();
+    const restore=!open&&temporary;
+    temporary=open&&!options.collapsed&&bubble.hidden;
+    requested=open;
+    if(!restore&&options.collapsed===open)change({collapsed:!open});
+    else layout();
+    if(focus){
+      const target=open?(bubbleDismiss.hidden?bubble.querySelector('button:not([hidden]):not(:disabled)'):bubbleDismiss):
+        handleButton.hidden?face:handleButton;
+      target?.focus?.({preventScroll:true});
+    }
+  }
+  handleButton.onclick=()=>showBubble(true,true);
+  bubbleDismiss.onclick=()=>showBubble(false,true);
   let limits=[],todayTokens=null,date='',received=0,source=null,anchor=null,drag=null,nextCheck=0,
     disposed=false,verified=false,frame=0,showing=false,clickAfterDrag=false,lastRequest=0;
   function stamp(ms){
@@ -644,8 +667,8 @@ function xiCompanion(ctx,container,refresh){
     },
     today:()=>{try{return !!ctx.get?.('xiningUsageDetailsV1')?.openToday}catch{return false}},
     openToday:()=>daily.onclick(),
-    collapsed:()=>options.collapsed,
-    toggleBubble:()=>change({collapsed:!options.collapsed}),
+    collapsed:()=>bubble.hidden,
+    toggleBubble:()=>showBubble(bubble.hidden),
     busy:()=>disposed||!showing||!!drag||composing||draggingFile||waitingForUser||blocked()||assist.visible(),
     obstacles:area
   });
@@ -663,6 +686,10 @@ function xiCompanion(ctx,container,refresh){
     if(!node)return;
     const method=watch?'addEventListener':'removeEventListener';
     for(const type of ['input','compositionstart','compositionend'])node[method](type,writing,true);
+    for(const type of ['focusin','focusout'])node[method](type,editorFocus,true);
+  }
+  function editorFocus(){
+    if(bounds?.overEditor)later();
   }
   function endDrop(){
     draggingFile=false;rim.drag(false);
@@ -688,100 +715,94 @@ function xiCompanion(ctx,container,refresh){
     }
     return null;
   }
-  const placement=(r,b)=>[r?.left,r?.top,r?.right,b?.left,b?.right,b?.top,b?.bottom].map(n=>Math.round(n||0)).join('/');
+  const placement=(r,b)=>[r?.left,r?.top,r?.right,r?.bottom,b?.left,b?.right,b?.top,b?.bottom].map(n=>Math.round(n||0)).join('/');
   function layout(){
     if(disposed||drag)return;
     const w=window.innerWidth||globalThis.innerWidth,h=window.innerHeight||globalThis.innerHeight;
+    const vv=window.visualViewport;
+    const view=vv?.width&&vv.height?{left:vv.offsetLeft,top:vv.offsetTop,width:Math.min(w,vv.width),height:Math.min(h,vv.height)}:
+      {left:0,top:0,width:w,height:h};
     const rect=anchor?.getBoundingClientRect?.();
-    if(!rect||rect.width<=0||rect.height<=0||!anchor?.isConnected||w<192||h<155){
-      if(!quota.hidden)hideQuota(false);
-      center.closeMenu();controls.ui.closeStudio?.();shortcuts.hide();showing=false;host.hidden=true;motion.show(false);rim.suspend(true);return;
+    if(!rect||rect.width<=0||rect.height<=0||!anchor?.isConnected||view.width<192||view.height<155){
+      center.closeMenu();shortcuts.hide();showing=false;host.hidden=true;motion.show(false);rim.suspend(true);return;
     }
-    const left=options.side==='left',margin=12;
-    const gap=left?rect.left:w-rect.right;
+    const left=options.side==='left',card=dashboard();
     if(controls.panel()&&!quota.hidden)hideQuota(false);
     const panel=controls.panel()||(!quota.hidden?'quota':assist.visible()?'alert':'');
     if(panel!=='alert')dock.querySelector('.assist-alert').hidden=true;
-    let pet=clamp(options.size,56,Math.min(240,h-74,w-28));
-    const rail=panel?0:shortcuts.room();
-    // The small portrait needs a clear drag target beside the button column.
-    const inset=rail?Math.max(0,Math.round((120-pet)/2)):0;
-    let bottom=h-5;
-    // Keep the send button accessible even with a narrow chat or an open side panel.
-    const reading=panel==='history'||panel==='update';
     const editing=panel==='size'||panel==='history';
     const overview=center.enabled()&&!panel&&!options.collapsed;
-    const detail=panel==='quota'&&resetView.active();
-    const panelWidth=editing?348:reading?336:detail?Math.min(296,w-24):panel?220:options.collapsed?0:overview?Math.min(center.width(),w-24):150;
-    // Keep the editor's footprint independent of the slider value, including
-    // at mouse-up and when switching between a tab and its version history.
-    const maxPet=Math.min(240,w-28);
-    const fitsBeside=w>=panelWidth+maxPet+2*margin+14;
-    let panelBottom=bottom;
-    if(gap<(editing&&fitsBeside?panelWidth+maxPet+12:Math.max(pet+inset,panelWidth))+margin+4 && rect.bottom>h-300){
-      const top=anchor.closest('[data-codex-composer-root]')?.getBoundingClientRect?.().top;
-      panelBottom=Math.max(106,Math.min(bottom,top>50?top-9:rect.top-144));
-      if(!editing||gap<maxPet+margin+4)bottom=panelBottom;
+    const kind=editing?'settings':panel==='quota'&&resetView.active()?'detail':panel||
+      (options.collapsed?'':overview?'account':'basic');
+    const composer=anchor.closest('[data-codex-composer-root]')?.getBoundingClientRect?.()||rect;
+    const rail=panel?0:shortcuts.room();
+    const home=anchor.getAttribute?.('data-composer-placement')==='home';
+    const geometry=placement(composer,card);
+    const editorId=[view.left,view.top,view.width,view.height,left,geometry,options.y].join('/');
+    if(!editing||editorPlacement?.id!==editorId)editorPlacement=null;
+    const progress=assist.hasProgress();
+    const pos=xiWindowLayout({
+      view,composer,calendar:card,left,ratio:options.y,size:options.size,rail,quick:quickHeight,
+      edge:assist.prefs.edge&&!panel,kind,explicit:requested||blocked(),
+      touch:coarse?.matches,locked:editorPlacement,progress
+    });
+    const {x,y,pet,inset,min,max,box,perched=false}=pos;
+    if(editing&&!editorPlacement)editorPlacement={id:editorId,box,base:pos};
+    const overEditor=box?.mode==='sheet'&&box.y+box.room>composer.top&&
+      box.x<composer.right&&box.x+box.width>composer.left&&box.y<composer.bottom;
+    bounds={min,max,pet,x0:view.left,w:view.width,home,placement:geometry,progress,overEditor};
+    const handle=!!box?.handle;
+    const expanded=!!box&&!panel&&!handle;
+    const sheet=box?.mode==='sheet';
+    if((pos.occluded&&!requested&&!panel&&!blocked())||
+      (overEditor&&anchor.contains(document.activeElement))){
+      // Keep observing the anchor even while the editor uses the entire view.
+      showing=true;host.hidden=true;shortcuts.hide();motion.show(false);pal.suspend();rim.suspend(true);
+      return;
     }
-    // A growing composer must not move the editor under the pointer. Re-evaluate
-    // on the next open, window resize or change of dock side.
-    if(!editing)editorPlacement=null;
-    else if(editorPlacement?.w===w&&editorPlacement.h===h&&editorPlacement.left===left){
-      ({bottom,panelBottom}=editorPlacement);
-    }else{
-      // Even with a very tall draft, leave the header, tabs and a usable
-      // scrolling area in view. In a very short window the editor takes priority.
-      const floor=clamp(h-220,clamp(h-71,150,240),540);
-      panelBottom=Math.max(panelBottom,floor);
-      bottom=Math.max(bottom,Math.min(h-5,floor+66));
-      editorPlacement={w,h,left,bottom,panelBottom};
-    }
-    // Protect all calendar cells. On a narrow home surface, rest above the card.
-    const card=dashboard(),sideSpace=card?(left?card.left:w-card.right):w;
-    if(!panel&&card&&sideSpace<Math.max(pet+inset,panelWidth)+margin+4&&bottom>card.top){
-      bottom=Math.min(bottom,Math.max(60,card.top-8));
-    }
-    // On a short wide window there is more space beside the pet than above it.
-    // Use the same position for every settings tab and its release history.
-    const beside=editing&&fitsBeside&&Math.min(bottom-maxPet,panelBottom)<550;
-    const reserve=Math.min(bottom-56,Math.max(clamp(Math.floor(bottom*.74),250,462),bottom-maxPet));
-    const clearance=beside?32:editing?reserve:
-      reading?Math.min(424,Math.max(180,bottom-pet)):detail?Math.min(510,Math.max(228,bottom-74)):panel==='quota'?(hint.hidden?279:315):panel?215:45;
-    if(panel)bottom=Math.min(h-5,Math.max(bottom,clearance+56));
-    pet=Math.min(pet,Math.max(56,bottom-clearance));
-    // Reserve just one shortcut below the host buttons on very small pets.
-    // Keep this stable across pointer entry so the button can't move mid-click.
-    const footprint=Math.max(pet,Math.min(rail,bottom-clearance));
-    const expanded=!panel&&!options.collapsed&&bottom>=footprint+(overview?218:161);
-    const max=bottom-footprint,min=Math.min(max,expanded?(overview?244:159):clearance);
-    const reach=Math.max(pet+inset,panelWidth);
-    const fits=!card||(left?rect.left+10+reach<card.left-4:rect.right-10-reach>card.right+4);
-    const edge=assist.prefs.edge&&!panel&&rect.top>pet+(overview?248:175)&&fits;
-    bounds={min,max,pet,w,margin,home:anchor.getAttribute?.('data-composer-placement')==='home',hadCard:!!card,placement:placement(rect,card)};
-    const y=edge?Math.round(rect.top-footprint+(footprint===pet?3:-4)):Math.round(min+options.y*(max-min));
     dock.style.setProperty('--pet',pet+'px');
-    const panelEdge=beside?panelBottom:editing?Math.max(150,Math.min(reserve-10,panelBottom)):y-10;
-    dock.classList.toggle('settings-beside',beside);
-    dock.style.setProperty('--settings-lift',(y-panelEdge)+'px');
-    dock.style.setProperty('--panel-room',Math.max(68,panelEdge-32)+'px');
-    dock.style.left=left?(margin+inset)+'px':'auto';
-    dock.style.right=left?'auto':(margin+inset)+'px';
-    if(edge){
-      const x=clamp(left?rect.left+10:rect.right-pet-10,margin+(left?0:reach-pet),w-pet-margin-(left?reach-pet:0));
-      dock.style.left=(x+(left?inset:-inset))+'px';dock.style.right='auto';
-    }
     dock.style.setProperty('--rail-offset',(left?-inset:inset)+'px');
-    dock.classList.toggle('perched',edge);
-    motion.perch?.(edge);
-    dock.style.top=y+'px';
-    dock.style.bottom='auto';
+    dock.style.left=x+'px';dock.style.right='auto';dock.style.top=y+'px';dock.style.bottom='auto';
+    dock.classList.toggle('perched',perched);
     dock.classList.toggle('left',left);
-    bubble.hidden=!expanded;
-    if(!expanded)center.closeMenu();
-    if(overview){
-      dock.style.setProperty('--account-room',Math.max(0,y-24)+'px');center.fit(y-24);
+    dock.classList.toggle('settings-beside',editing&&box?.mode==='beside');
+    dock.toggleAttribute('data-folded-pet',sheet);
+    dock.toggleAttribute('data-stack-progress',!!box?.stacked);
+    dock.toggleAttribute('data-short-rail',pos.foot<quickHeight);
+    dock.toggleAttribute('data-tiny-pet',!!pos.tiny);
+    dock.dataset.placement=box?.mode||'closed';
+    dock.dataset.kind=handle?'handle':kind;
+    dock.toggleAttribute('data-narrow-panel',!!box&&box.width<320);
+    dock.toggleAttribute('data-slim-panel',!!box&&box.width<267);
+    dock.toggleAttribute('data-low-panel',!!box&&box.room<290);
+    dock.toggleAttribute('data-short-panel',!!box&&box.room<132);
+    if(box){
+      const style=dock.style;
+      style.setProperty('--float-x',box.x-x+'px');
+      style.setProperty('--float-y',box.y-y+'px');
+      style.setProperty('--float-bottom',y+pet-box.y-box.room+'px');
+      style.setProperty('--float-width',box.width+'px');
+      style.setProperty('--float-tail',clamp(x+pet*.5-box.x,20,box.width-20)+'px');
+      style.setProperty('--panel-room',box.room+'px');
+      dock.toggleAttribute('data-float-start',!!box.alignTop);
+    }
+    motion.perch?.(perched);
+    bubble.hidden=!expanded;handleButton.hidden=!handle;
+    if(handle){
+      const label=overview?'账号中心':'剩余额度';
+      if(handleButton.textContent!==label){handleButton.textContent=label;handleButton.setAttribute('aria-label','展开'+label)}
     }
     face.setAttribute('aria-expanded',String(expanded));
+    if(!expanded)center.closeMenu();
+    if(overview&&expanded){
+      dock.style.setProperty('--account-room',box.room+'px');
+      center.fit(box.room);
+    }
+    bubbleDismiss.hidden=!sheet||!expanded;
+    if(!bubbleDismiss.hidden){
+      const title=overview?bubble.querySelector('.account-heading'):bubble.querySelector('.heading');
+      if(bubbleDismiss.parentNode!==title)title.append(bubbleDismiss);
+    }
     host.hidden=false;showing=true;motion.show(true);
     detailsOpen=blocked();
     const obstacles=pal.active()||rim.enabled()?xiRimObstacles(dock,rect,card,pal.active()):[];
@@ -823,7 +844,13 @@ function xiCompanion(ctx,container,refresh){
         quotaRows,hasToday:today.textContent!=='—'}).then(ok=>{if(!ok)verified=false}).catch(()=>{verified=false});
     }));
   }
-  const resize=typeof ResizeObserver==='function'?new ResizeObserver(later):null;
+  const composerRect=node=>node?.closest('[data-codex-composer-root]')?.getBoundingClientRect?.()||node?.getBoundingClientRect?.();
+  // ResizeObserver runs after animation callbacks but before paint. Moving
+  // this independent overlay here avoids one stale frame as the editor grows.
+  const resize=typeof ResizeObserver==='function'?new ResizeObserver(()=>{
+    if(disposed||drag||settling||!anchor)return;
+    if(!showing||placement(composerRect(anchor),dashboard())!==bounds?.placement)layout();
+  }):null;
   function follow(node){
     if(node)center.tick(Date.now());
     if(node&&Date.now()>=nextCheck)render();
@@ -843,10 +870,10 @@ function xiCompanion(ctx,container,refresh){
         // A reused composer can change route without a resize. Reflow the
         // companion on the next frame, even during the normal probe cooldown.
         const ledge=pal.active()||rim.enabled();
-        if(bounds&&bounds.home!==home&&ledge){nextProbe=0;later()}
-        else if(Date.now()>=nextProbe&&bounds&&(assist.prefs.edge||ledge||bounds.hadCard||home)){
-          nextProbe=Date.now()+140;
-          if(placement(anchor.getBoundingClientRect(),dashboard())!==bounds.placement||
+        if(bounds&&(bounds.home!==home||bounds.progress!==assist.hasProgress())){nextProbe=0;later()}
+        else if(Date.now()>=nextProbe&&bounds){
+          nextProbe=Date.now()+(home||ledge?140:360);
+          if(placement(composerRect(anchor),dashboard())!==bounds.placement||
              ledge&&(detailsOpen!==blocked()||Date.now()>=nextRimProbe&&document.hasFocus()))later();
         }
       }
@@ -857,7 +884,7 @@ function xiCompanion(ctx,container,refresh){
     composing=false;shortcuts.hide();
     anchor=node;
     if(!quota.hidden)hideQuota(false);
-    if(!node){center.closeMenu();controls.ui.closeStudio?.();clearTimeout(settling);settling=0;showing=false;host.hidden=true;motion.show(false);rim.suspend(true);drag=null;dock.classList.remove('dragging');return}
+    if(!node){editorPlacement=null;center.closeMenu();controls.ui.closeStudio?.();clearTimeout(settling);settling=0;showing=false;host.hidden=true;motion.show(false);rim.suspend(true);drag=null;dock.classList.remove('dragging');return}
     watchEditor(node,true);
     rim.update(assist.prefs,new Date());
     resize?.observe(node);
@@ -868,7 +895,7 @@ function xiCompanion(ctx,container,refresh){
   function change(patch){
     Object.assign(options,patch);save();layout();
   }
-  const reset=()=>{shortcuts.hide();hideQuota(false);assist.unpin();controls.close();change({side:'right',size:110,collapsed:false,y:1})};
+  const reset=()=>{requested=false;temporary=false;shortcuts.hide();hideQuota(false);assist.unpin();controls.close();change({side:'right',size:110,collapsed:false,y:1})};
   face.oncontextmenu=e=>{e.preventDefault();reset()};
   face.onclick=e=>{
     if(clickAfterDrag&&e.detail){clickAfterDrag=false;return}
@@ -877,10 +904,10 @@ function xiCompanion(ctx,container,refresh){
     if(assist.visible()){assist.dismiss();return}
     if(e.pointerType==='touch'&&shortcuts.tap())return;
     if(e.detail&&assist.prefs.interact)motion.react?.('poke');
-    change({collapsed:!options.collapsed});
+    showBubble(bubble.hidden);
   };
   face.onkeydown=e=>{
-    if(e.key==='Escape'){change({collapsed:true});return}
+    if(e.key==='Escape'){showBubble(false);return}
     if(e.key==='Home'){e.preventDefault();reset();return}
     if(e.key==='ArrowLeft'||e.key==='ArrowRight'){
       e.preventDefault();change({side:e.key==='ArrowLeft'?'left':'right'});
@@ -903,21 +930,21 @@ function xiCompanion(ctx,container,refresh){
     if(!drag||e.pointerId!==drag.id)return;
     const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
     if(!clickAfterDrag&&Math.hypot(dx,dy)<5)return;
-    const {min,max,w,pet}=bounds;
+    const {min,max,w,pet,x0}=bounds;
     if(!clickAfterDrag&&assist.prefs.interact)motion.react?.('carry');
     if(!clickAfterDrag){shortcuts.hide();pal.suspend();rim.suspend(true)}
     clickAfterDrag=true;
     dock.classList.add('dragging');
     dock.style.right='auto';
-    dock.style.left=clamp(drag.left+dx,0,w-pet)+'px';
+    dock.style.left=clamp(drag.left+dx,x0,x0+w-pet)+'px';
     dock.style.top=clamp(drag.top+dy,min,max)+'px';
   };
   function finish(e,commit){
     if(!drag||e.pointerId!==drag.id)return;
-    const {w,min,max}=bounds;
-    const y=clamp((drag.top+e.clientY-drag.y-min)/Math.max(1,max-min),0,1);
+    const {w,min,max,x0}=bounds;
+    const y=max<=min?options.y:clamp((drag.top+e.clientY-drag.y-min)/(max-min),0,1);
     drag=null;dock.classList.remove('dragging');
-    if(commit&&clickAfterDrag){assist.unpin();change({side:e.clientX<w/2?'left':'right',y})}
+    if(commit&&clickAfterDrag){assist.unpin();change({side:e.clientX<x0+w/2?'left':'right',y})}
     else layout();
   }
   face.onpointerup=e=>finish(e,true);
@@ -974,6 +1001,10 @@ function xiCompanion(ctx,container,refresh){
   hide.onclick=()=>hideQuota();
   dock.addEventListener('keydown',e=>{
     if(!quota.hidden&&e.key==='Escape'){e.preventDefault();e.stopPropagation();hideQuota()}
+    else if(e.key==='Escape'&&!e.isComposing&&!bubble.hidden&&bubble.contains(e.target)&&
+       bubble.dataset.view!=='manage'&&!bubble.hasAttribute('data-warm-menu')){
+      e.preventDefault();e.stopPropagation();showBubble(false,true);
+    }
   },true);
   daily.onclick=()=>{
     try{if(ctx.get?.('xiningUsageDetailsV1')?.openToday?.())return}catch{}
@@ -992,6 +1023,9 @@ function xiCompanion(ctx,container,refresh){
   const url=ctx.asset?.('assets/companion.webp');
   if(url)photo.src=url;else photo.onerror();
   window.addEventListener('resize',later);
+  window.visualViewport?.addEventListener('resize',later);
+  window.visualViewport?.addEventListener('scroll',later);
+  coarse?.addEventListener?.('change',later);
   const dragEvents=['dragstart','dragover','drop','dragend'];
   for(const type of dragEvents)window.addEventListener(type,dragOver,true);
   window.addEventListener('scroll',scroll,{capture:true,passive:true});
@@ -1019,6 +1053,9 @@ function xiCompanion(ctx,container,refresh){
     window.removeEventListener('scroll',scroll,true);
     if(frame&&typeof cancelAnimationFrame==='function')cancelAnimationFrame(frame);
     window.removeEventListener('resize',later);
+    window.visualViewport?.removeEventListener('resize',later);
+    window.visualViewport?.removeEventListener('scroll',later);
+    coarse?.removeEventListener?.('change',later);
     document.removeEventListener('visibilitychange',wake);
     photo.onload=photo.onerror=null;
     host.remove();

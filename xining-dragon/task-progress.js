@@ -67,7 +67,8 @@ function xiTaskProgress(dock,controls,prefs,area,blocked){
   function reserve(room){
     const value=room?room+'px':'';
     if(bubble.style.getPropertyValue('--account-room')!==value)bubble.style.setProperty('--account-room',value);
-    bubble.toggleAttribute('data-tight-stack',!!room&&room<208);
+    const height=room||parseFloat(dock.style.getPropertyValue('--account-room'));
+    bubble.toggleAttribute('data-tight-stack',height>0&&height<208);
   }
   const labels={working:'执行中',waiting:'待确认',complete:'已完成',interrupted:'已中断'};
   const active=t=>t&&(t.state==='working'||t.state==='waiting');
@@ -155,37 +156,54 @@ function xiTaskProgress(dock,controls,prefs,area,blocked){
     body.setAttribute('aria-label',action+'，'+(compact?liveCount+' 项，'+caption.textContent:desc));
   }
   function position(){
-    if(!latest)return;
-    if(!area||root.host.hidden||blocked()||dock.classList.contains('dragging')){box.hidden=true;return}
-    const w=innerWidth,h=innerHeight,margin=10,pet=dock.getBoundingClientRect();
-    // In a narrow window reserve a compact row above the account centre.
-    // Its list already scrolls, and neither the pet nor the shortcuts move.
+    if(!latest){reserve(0);return}
+    if(!area||root.host.hidden||blocked()||dock.hasAttribute('data-folded-pet')||dock.classList.contains('dragging')){
+      box.hidden=true;reserve(0);return;
+    }
+    const vv=window.visualViewport,margin=10,pet=dock.getBoundingClientRect();
+    const x0=(vv?.offsetLeft||0)+margin,y0=vv?.offsetTop||0;
+    const x1=x0+Math.min(innerWidth,vv?.width||innerWidth)-2*margin;
+    const y1=y0+Math.min(innerHeight,vv?.height||innerHeight)-margin;
+    // The card can be beside, above or below the portrait. Reserve a row on
+    // its free end only when the two cannot fit in neighbouring columns.
     const touch=matchMedia('(pointer: coarse)').matches;
-    const narrow=!bubble.hidden&&bubble.classList.contains('account-center')&&w-pet.width<250;
-    // Keep a 32 px top margin, the compact progress row, an 8 px gap and the bubble's 14 px lift.
-    reserve(narrow?Math.floor(pet.top-(touch?98:92)):0);
+    const space=parseFloat(dock.style.getPropertyValue('--account-room'))||0;
+    const budget=space-(touch?52:46);
+    const narrow=!bubble.hidden&&bubble.classList.contains('account-center')&&dock.hasAttribute('data-stack-progress')&&budget>=(touch?164:148);
+    reserve(narrow?budget:0);
+    const panel=!bubble.hidden?bubble.getBoundingClientRect():null;
     const obstacles=[...area(),pet].filter(r=>r?.width&&r?.height);
-    let ceiling=pet.top;
-    for(const node of root.querySelectorAll('.bubble,.recap,.size,.preheat-quick,.restart-quick,.shortcuts,.look-pal,.quota-detail')){
+    let ceiling=pet.top,floor=pet.bottom;
+    for(const node of root.querySelectorAll('.bubble,.recap,.size,.preheat-quick,.restart-quick,.shortcuts,.look-pal,.quota-detail,.bubble-handle')){
       if(node.hidden)continue;
       const r=node.getBoundingClientRect();
       if(r.width&&r.height){
         obstacles.push(r);
-        if(node.matches('.bubble,.recap,.size'))ceiling=Math.min(ceiling,r.top);
+        if(node.matches('.bubble,.bubble-handle,.recap,.size')){
+          ceiling=Math.min(ceiling,r.top);floor=Math.max(floor,r.bottom);
+        }
       }
     }
     const left=dock.classList.contains('left');
     const formats=prefs.progressMode==='compact'?[true]:[false,true];
     for(const mini of formats){
-      const width=Math.min(w-2*margin,mini?(available.length>1?202:160):222);
+      const width=Math.min(x1-x0,mini?(available.length>1?202:160):222);
       if(width<(mini?(available.length>1?178:138):215))continue;
       const height=mini?(touch?44:38):(touch?84:76);
-      const aligned=Math.min(w-margin-width,Math.max(margin,left?pet.left:pet.right-width));
+      const aligned=Math.min(x1-width,Math.max(x0,left?pet.left:pet.right-width));
       const beside=left?pet.right+12:pet.left-width-12;
       const spots=[[aligned,ceiling-height-(mini&&narrow?8:12)],[beside,pet.top+12],
-        [beside,pet.bottom-height-10],[aligned,pet.bottom+12]];
+        [beside,pet.bottom-height-10],[aligned,pet.bottom+12],[aligned,floor+8]];
+      if(panel){
+        const px=Math.max(x0,Math.min(x1-width,left?panel.left:panel.right-width));
+        const py=dock.hasAttribute('data-float-start')?panel.bottom+8:panel.top-height-8;
+        if(narrow)spots.unshift([px,py]);
+        else spots.push([px,py]);
+        const outside=left?panel.right+12:panel.left-width-12;
+        spots.push([outside,panel.bottom-height],[outside,panel.top]);
+      }
       for(const [x,y] of spots){
-        if(x<margin||x+width>w-margin||y<(mini?30:36)||y+height>h-margin)continue;
+        if(x<x0||x+width>x1||y<y0+(mini?32:36)||y+height>y1)continue;
         if(obstacles.some(r=>x<r.right+5&&x+width>r.left-5&&y<r.bottom+5&&y+height>r.top-5))continue;
         // The host's approval controls can lie outside the composer itself.
         const hit=[x+12,x+width/2,x+width-12].some(px=>[y+9,y+height/2,y+height-9].some(py=>
@@ -199,9 +217,9 @@ function xiTaskProgress(dock,controls,prefs,area,blocked){
         return;
       }
     }
-    box.hidden=true;
+    box.hidden=true;reserve(0);
   }
-  return {target,position,hide,canRead:()=>!latest||!box.hidden,
+  return {target,position,hide,active:()=>!!latest,canRead:()=>!latest||!box.hidden,
     bind(show,refresh,rank){open=show;change=refresh;priority=rank},
     render(id,reading,name){
       if(id!==shown||!reading||!Object.hasOwn(labels,reading.state)){hide();return}

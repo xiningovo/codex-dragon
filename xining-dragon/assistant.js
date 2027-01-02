@@ -886,7 +886,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
  for(const k of ['serverRequest/resolved','item/tool/userInputAnswered','item/approval/responded'])
    on(k,p=>{const id=target(p)||requests.get(p?.requestId);requests.delete(p?.requestId);
      if(tasks.get(id)?.state==='waiting'&&![...requests.values()].includes(id))observe(id,'working')});
- return {tick,prefs,placeProgress:progress.position,
+ return {tick,prefs,placeProgress:progress.position,hasProgress:progress.active,
    silentResult(id,at){return desktop.background()||desktop.waking()||desktop.covered(id,'complete',at)},visible:()=>!!active&&!controls.panel(),dismiss,
    completedAt:(current=false)=>{
      const task=tasks.get(visibleId);
