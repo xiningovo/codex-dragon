@@ -646,12 +646,16 @@ const xiWarmReasons={
 const xiMarkColors=['','#7550b8','#266fc2','#188572','#b55277','#aa6819','#526485'];
 const xiMarkNames=['自动','紫罗兰','湖蓝','青绿','玫瑰','琥珀','雾蓝'];
 function xiWarmProfiles(ctx){
-  let key='',rows=[];
+  let key='',rows=[],labels=new Map();
   const valid=v=>Array.isArray(v)&&v.length===4&&[1,2,3,4].every(n=>v.some(r=>r?.slot===n&&
     typeof r.name==='string'&&r.name.length<=16&&xiMarkColors.includes(r.color)));
   function use(audit){
     const id=audit?.profile;
     const k=/^[0-9a-f]{32}$/.test(id)?'warm-labels-v1-'+id:'';
+    // History and statistics use the route audit's masked labels, never the quota directory.
+    labels=new Map((k&&Array.isArray(audit.accounts)?audit.accounts:[])
+      .filter(a=>typeof a.label==='string'&&a.label.includes('***')&&a.label.includes('@'))
+      .map(a=>[a.slot,a.label]));
     if(k===key)return;
     key=k;rows=[];
     if(k)try{const stored=ctx.storage.get(k);if(valid(stored))rows=stored}catch{}
@@ -668,7 +672,8 @@ function xiWarmProfiles(ctx){
       const sorted=[...accounts].sort((a,b)=>Number(!!b.current)-Number(!!a.current)||a.slot-b.slot);
       return defaults||!rows.length?sorted:rows.map(r=>sorted.find(a=>a.slot===r.slot)).filter(Boolean);
     },
-    name(slot){const alias=api.get(slot)?.name;return alias?alias+' · '+slot:'账号 '+slot},
+    name(slot){return api.get(slot)?.name||labels.get(slot)||'账号 '+slot},
+    label(slot){return labels.get(slot)||'账号 '+slot},
     mark(node,slot){
       const color=api.get(slot)?.color;
       node.toggleAttribute('data-color',!!color);node.style.setProperty('--mark',color||'');
@@ -764,7 +769,7 @@ function xiWarmBoard(ctx,ui,card,btn,refresh,profiles){
       const number=el('span','warm-number',String(slot).padStart(2,'0'),line);
       const input=el('input','warm-alias','',line);
       input.type='text';input.maxLength=16;input.autocomplete='off';input.spellcheck=false;
-      input.setAttribute('aria-label','账号 '+slot+' 备注');input.placeholder='账号 '+slot;
+      input.setAttribute('aria-label',profiles.label(slot)+' 备注');input.placeholder=profiles.label(slot);
       input.value=entry.name;input.oninput=()=>{entry.name=input.value;draft.reset=false};
       for(const step of [-1,1]){
         const target=index+step,up=step<0;
@@ -776,7 +781,7 @@ function xiWarmBoard(ctx,ui,card,btn,refresh,profiles){
           node.querySelector('button:not(:disabled)').focus({preventScroll:true});
         });
         move.disabled=!draft.rows[target];
-        move.title=(up?'上移':'下移')+'账号 '+slot;move.setAttribute('aria-label',move.title);
+        move.title=(up?'上移':'下移')+profiles.label(slot);move.setAttribute('aria-label',move.title);
       }
       const colors=el('div','warm-colors','',row);
       const paint=()=>{
@@ -785,7 +790,7 @@ function xiWarmBoard(ctx,ui,card,btn,refresh,profiles){
       };
       xiMarkColors.forEach((color,i)=>{
         const chip=btn(colors,'warm-swatch','',()=>{entry.color=color;draft.reset=false;paint()});
-        chip.title=xiMarkNames[i];chip.setAttribute('aria-label','账号 '+slot+' · '+chip.title);
+        chip.title=xiMarkNames[i];chip.setAttribute('aria-label',profiles.label(slot)+' · '+chip.title);
         chip.style.setProperty('--swatch',color||'#9071c4');
       });
       paint();
@@ -849,7 +854,7 @@ function xiWarmBoard(ctx,ui,card,btn,refresh,profiles){
       const item=account.last;
       button.disabled=!!working||checking||!ready||cooling;
       button.textContent=cooling?countdown(account.until-now).slice(3):active?'执行中':'预热';
-      button.title=cooling?'冷却剩余 '+countdown(account.until-now):'仅预热账号 '+account.slot+'，可能消耗少量额度';
+      button.title=cooling?'冷却剩余 '+countdown(account.until-now):'仅预热 '+profiles.name(account.slot)+'，可能消耗少量额度';
       const time=item&&new Date(item.at).toDateString()===new Date(now).toDateString()?stamp(item.at).slice(-5):item?stamp(item.at):'';
       const text=active&&!cooling?'正在预热…':item?time+' · '+describe(item):'尚无预热记录';
       if(sub.textContent!==text){sub.textContent=text;sub.title=item?stamp(item.at)+' · '+describe(item):text}
@@ -879,7 +884,7 @@ function xiWarmBoard(ctx,ui,card,btn,refresh,profiles){
       label.title=account.label||label.textContent;
       const sub=el('span','warm-result','',column);
       const button=btn(row,'warm-one','预热',e=>send(e,account.slot));
-      button.setAttribute('aria-label','预热账号 '+account.slot);
+      button.setAttribute('aria-label','预热 '+label.textContent);
       rendered.push({account,sub,button});
     }
     // A task may start several seconds late, or after a sleeping PC wakes.

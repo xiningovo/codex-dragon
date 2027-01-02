@@ -1,43 +1,110 @@
 // Personal quota accounts are distinct from the four CC Switch warmup routes.
 const xiAccountDirectoryCss=`
-.bubble.account-center[data-directory]{width:min(282px,calc(100vw - 24px));padding-top:8px}
-[data-directory] .account-heading{min-height:30px;padding:0 29px 5px 2px;gap:4px;white-space:nowrap}
-[data-directory] .account-heading .account-count{margin:0 auto 0 1px;min-width:18px;border-radius:10px;
-  background:#eee8fc;color:#6c4caf;padding:1px 4px;text-align:center;line-height:15px;font-weight:650}
-[data-directory] .account-heading button{flex:none;min-height:24px;padding:2px 7px;color:#6849a4;
-  font-size:11.5px;font-weight:600;text-align:center}
-[data-directory] .account-heading .account-manage{background:#eee7fb}
-[data-directory] .account-heading .account-manage:hover{background:#e3d8fa}
-[data-directory] .account-heading .account-privacy{display:grid;place-items:center;padding:3px 5px}
-.account-privacy svg{display:block;width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
+.bubble.account-center{
+  --rule:#e9e4f5;--ink:#3e315d;--soft:#71658a;
+  display:flex;flex-direction:column;width:min(296px,calc(100vw - 24px));max-height:var(--account-room,520px);
+  border-radius:18px;padding:9px 12px 7px;background:linear-gradient(164deg,#fff 15%,#fcfbff 68%,#f6f3ff);
+  border:1px solid #c8bced;box-shadow:0 7px 24px #25184529,0 0 0 1px #512d890e;
+  color:var(--ink);line-height:1.35;isolation:isolate}
+.account-center>.heading,.account-center>.numbers{display:none}
+.account-root{display:flex;flex-direction:column;min-height:0;text-align:left}
+.account-root>*{flex:none}
+.account-heading{font-size:13px;font-weight:700;gap:5px;line-height:20px;color:#4c3681;
+  display:flex;align-items:center;min-height:32px;padding:0 0 6px 2px;white-space:nowrap}
+.account-heading:before{content:"✦";font-size:16px;color:#9060dd}
+.account-asof{margin-left:auto;color:var(--soft);font-weight:400;font-size:10.5px}
+.account-heading .account-count{margin-right:auto;min-width:19px;background:#efe9fc;color:#6d4bbb;
+  border-radius:7px;font-size:11px;line-height:17px;padding:0 5px;text-align:center;font-weight:650}
+.account-heading button{flex:none;min-height:26px;padding:3px 9px;color:#6544a9;text-align:center;font-size:12px;font-weight:600}
+.account-heading .account-manage{background:#f0eafd}
+.account-heading .account-manage:hover{background:#e7ddfe}
+.account-heading .account-privacy{display:grid;place-items:center;padding:3px 6px;color:#756296}
+.account-center svg{display:block;width:15px;height:15px;flex:none;fill:none;stroke:currentColor;
+  stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.account-privacy svg{width:17px;height:17px}
 .account-privacy[aria-pressed=false] path:last-child{display:none}
-[data-directory].account-center .refresh{top:8px;right:9px}
-[data-directory] .account-row{padding:4px 2px}
-[data-directory] .account-title{gap:5px;line-height:20px}
-[data-directory] .account-title b{flex:1;text-align:left}
-[data-directory] .account-title span{max-width:65%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-[data-directory] .account-address{display:block;margin:0 2px 2px;color:#675887;font-size:11.5px;line-height:16px;
-  overflow-wrap:anywhere;user-select:text;cursor:text;unicode-bidi:plaintext;text-align:left}
-[data-directory] .account-row:has(.account-title[aria-expanded=false]) .account-address{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-[data-directory] .account-meter{height:18px}
-[data-directory] .account-meter time{width:58px}
-[data-directory] .account-row[data-tone=muted] .account-title span{background:#eeeaf7;color:#695d80}
-[data-directory] .account-row[data-tone=warn] .account-title:before{background:#c86447;box-shadow:0 0 0 2px #f8e5df}
-[data-directory] .account-row[data-tone=live] .account-title b{color:#5b3da5}
-[data-directory] .account-actions{padding-top:6px}
-[data-directory] .account-message{white-space:pre-line}
-[data-directory] .account-actions .account-check{background:#ece5fc;color:#5d4097}
-[data-directory] .account-actions .account-check:hover{background:#e4d9fa}
-[data-directory][data-independent] .account-actions{grid-template-columns:1fr}
-[data-directory][data-independent] .account-actions button:not(.account-check){display:none}
-[data-directory][data-view=manage] .account-heading{padding-right:0}
-[data-view=manage] :is(.account-list,.account-message,.account-actions,.today,.refresh,.account-scope){display:none!important}
-.account-scope{margin:0 0 3px;color:#786b90;font-size:10.5px;line-height:16px;text-align:center}
-[data-directory][data-different] .account-list{max-height:max(42px,calc(var(--account-room,520px) - 142px))}
-[data-directory][data-different][data-notice] .account-list{max-height:max(42px,calc(var(--account-room,520px) - 182px))}
-.account-editor{display:flex;flex-direction:column;max-height:max(110px,calc(var(--account-room,520px) - 48px));text-align:left}
-.account-editor-list{min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#d9ccee transparent}
-.account-editor button,.account-empty button{min-height:27px;font-weight:600;font-size:11.5px;color:#654199;
+.account-center button:disabled{opacity:.55;cursor:default}
+.account-center button:focus-visible{outline:2px solid #9371dc;outline-offset:-2px}
+.account-content,.account-list,.account-editor-list{min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#d7caef transparent}
+.account-content{display:flex;flex:1 1 auto;flex-direction:column}
+.account-content>*{flex:none}
+.account-list{flex:1 1 auto;min-height:32px;scroll-padding-block:5px;border-top:1px solid var(--rule)}
+.account-row{padding:6px 1px 7px}
+.account-row+.account-row{border-top:1px solid var(--rule)}
+.account-title,.account-meter{display:flex;align-items:center;width:100%;gap:6px}
+.account-title{font-size:12.5px;line-height:17px;min-height:24px;padding:2px 2px;text-align:left}
+.account-title:before,.account-title:after{flex:none}
+.account-title .account-identity{display:flex;align-items:center;flex-wrap:wrap;flex:1;min-width:0;gap:2px 6px}
+.account-title[aria-expanded=false] .account-identity{flex-wrap:nowrap}
+.account-title:before{content:"";width:6px;height:6px;margin:0 2px;border-radius:50%;background:var(--mark,#b1a1d2)}
+.account-row[data-tone=ok] .account-title:before{background:var(--mark,#38aa8d)}
+.account-row[data-tone=live] .account-title:before{background:var(--mark,#8259d3);box-shadow:0 0 0 3px #eee6ff}
+.account-row[data-tone=warn] .account-title:before{background:#d2774e;box-shadow:0 0 0 2px #ffebdf}
+.account-title:after,.account-more:after{content:"";width:5px;height:5px;margin:0 3px;border:solid currentColor;
+  border-width:0 1.5px 1.5px 0;transform:rotate(45deg) translate(-1px,-1px)}
+.account-title:after{color:#9687b5}
+.account-title[aria-expanded=true]:after,.account-more[aria-expanded=true]:after{transform:rotate(225deg) translate(-1px,-1px)}
+.account-title .account-address{flex:1 1 auto;min-width:0;overflow-wrap:anywhere;font-weight:630;text-align:left;
+  unicode-bidi:plaintext;color:var(--ink);user-select:text}
+.account-title[aria-expanded=false] .account-address{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.account-title .account-badge{flex:none;max-width:100%;font-size:10.5px;font-weight:550;line-height:16px;padding:1px 6px;
+  border-radius:6px;background:#f1eef8;color:#6d6188;text-align:center;overflow-wrap:anywhere}
+.account-title[aria-expanded=false] .account-badge{max-width:48%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.account-row[data-current] .account-title b{color:#59349d}
+.account-row[data-tone=live] .account-badge{color:#6741ad;background:#eee7ff}
+.account-row[data-tone=ok] .account-badge{color:#257660;background:#e3f6f1}
+.account-row[data-tone=warn] .account-badge,.account-message[data-error=true]{color:#a13c3d;background:#ffefeb}
+.account-meter{display:grid;grid-template-columns:34px minmax(16px,1fr) 40px 58px;line-height:18px;min-height:19px;
+  padding:0 2px;gap:7px;font-size:11px;color:var(--soft)}
+.account-meter .period{text-align:left;white-space:nowrap}
+.account-meter .allow-track{height:5px;margin:0;background:#eae5f6}
+.account-meter .allow-track i{background:linear-gradient(90deg,#a383ee,#7a52d6)}
+.account-meter[data-level=low] i{background:#dc9226}
+.account-meter[data-level=urgent] i{background:#d45171}
+.account-meter b{font-size:11.5px;font-weight:650;color:#533b88}
+.account-meter[data-level=urgent] b{color:#ad2449}
+.account-meter b,.account-meter time{text-align:right;white-space:nowrap}
+.account-meter time{font-size:10.5px}
+.account-message{margin:3px 0;padding:4px 5px;border-radius:8px;background:#f0ebfc;color:#61488d;
+  line-height:16px;font-size:11px;text-align:center;white-space:pre-line;overflow-wrap:anywhere;
+  max-height:56px;overflow:auto;overscroll-behavior:contain}
+.account-message:empty{display:none}
+.account-scope{padding:3px 1px;color:var(--soft);font-size:10.5px;line-height:15px;text-align:center}
+.account-actions{display:flex;gap:7px;padding-top:8px;border-top:1px solid var(--rule);position:relative}
+.account-actions button{display:flex;align-items:center;justify-content:center;gap:5px;
+  min-height:31px;font-size:12px;font-weight:600;text-align:center;white-space:nowrap}
+.account-actions .account-check{position:static;flex:1;width:auto;height:auto;
+  background:#7047c5;color:white;box-shadow:0 1px 3px #4426751c}
+.account-actions .account-check:hover:not(:disabled){background:#6138b6}
+.account-actions .account-check:active{transform:none}
+.account-actions .account-check:focus-visible{outline-color:#d7c8ff}
+.account-check[aria-busy=true] svg{animation:xiAccountTurn .9s linear infinite}
+@keyframes xiAccountTurn{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.account-check[aria-busy=true] svg{animation:none}}
+.account-warm{display:flex;align-items:stretch;flex:1.1;border-radius:9px;background:#eee9fd;color:#604396;box-shadow:inset 0 0 0 1px #ded3f6}
+.account-warm .account-manual{flex:1;border-radius:9px 0 0 9px}
+.account-warm .account-manual[data-cooling]{font-size:11px;opacity:1;color:#6e6088}
+.account-warm .account-more{width:30px;border-radius:0 9px 9px 0;position:relative}
+.account-more:before{content:"";position:absolute;left:0;height:15px;border-left:1px solid #d1c3ee}
+.account-warm button:is([aria-expanded=true],:hover:not(:disabled)){background:#e3daf9}
+.account-warm-menu{position:absolute;bottom:calc(100% + 3px);right:0;z-index:2;width:min(202px,100%);
+  padding:4px;overflow:auto;max-height:max(70px,calc(var(--account-room,520px) - 104px));
+  border-radius:13px;background:#fff;border:1px solid #d8ccee;box-shadow:0 6px 22px #30135b24}
+.account-warm-menu button{justify-content:flex-start;padding:7px 9px;gap:8px;width:100%;color:var(--ink)}
+.account-warm-menu button svg{width:17px;height:17px;color:#7950ba}
+.account-warm-menu button span{display:grid;gap:2px;text-align:left}
+.account-warm-menu button small{font-size:10.5px;font-weight:400;line-height:14px;color:var(--soft);white-space:normal}
+.account-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:2px 5px;margin-top:4px;min-height:22px}
+.account-foot .account-stamp,.account-foot .account-message{margin:0 auto 0 0;padding:0 0 0 2px;color:#726486;font-size:10.5px;white-space:nowrap}
+.account-foot .account-message{background:none;color:#266e5d}
+.account-foot .account-message:not(:empty)+.account-stamp{display:none}
+.account-center .today{width:auto;min-width:0;padding:3px;border:0;font-size:11px;line-height:17px}
+.account-center[data-independent] .account-warm{display:none}
+[data-view=manage] :is(.account-content,.account-actions,.account-foot){display:none!important}
+
+.account-editor{display:flex;flex-direction:column;min-height:0;flex:1 1 auto;text-align:left}
+.account-editor-list{flex:1 1 auto}
+.account-editor button{min-height:27px;font-weight:600;font-size:11.5px;color:#654199;
   padding:3px 8px;text-align:center;background:#efe9fb;white-space:nowrap}
 .account-editor .ad-intro{font-size:11px;line-height:16px;color:#665982;margin:3px 0 7px}
 .account-editor .ad-row{border-top:1px solid #e6dff6;padding:7px 1px;display:grid;gap:4px}
@@ -50,25 +117,71 @@ const xiAccountDirectoryCss=`
 .account-editor .ad-confirm{color:#9e3743;font-size:11.5px;line-height:17px}
 .account-editor .ad-confirm-delete{background:#ae3c53;color:white}
 .account-editor .ad-confirm-delete:hover{background:#9e344b}
-.account-editor .ad-note{font-size:11px;line-height:16px;background:#eee7fb;padding:5px 7px;color:#5d4089;border-radius:7px;overflow-wrap:anywhere;
+.account-editor .ad-note{flex:none;font-size:11px;line-height:16px;background:#eee7fb;padding:5px 7px;color:#5d4089;border-radius:7px;overflow-wrap:anywhere;
   margin:4px 0 0;max-height:48px;overflow:auto}
 .account-editor .ad-note:empty{display:none}
 .account-editor .ad-note[data-error=true]{color:#9d343f;background:#ffede9}
 .account-editor .ad-footer{flex:none;display:flex;gap:6px;padding:6px 0 1px}
 .account-editor .ad-footer button{flex:1;min-height:30px}
-.account-editor .ad-add,.account-empty .ad-open{background:#704bc2;color:white}
-.account-editor .ad-add:hover,.account-empty .ad-open:hover{background:#633fb4}
+.account-editor .ad-add{background:#704bc2;color:white}
+.account-editor .ad-add:hover{background:#633fb4}
 .account-empty{padding:10px 3px;text-align:center;display:grid;gap:6px;color:#74658c;font-size:11.5px}
-[data-directory][data-small-room] .account-row{padding-block:2px}
-[data-directory][data-small-room] .account-meter{height:16px}
-[data-directory][data-small-room] .account-address{font-size:11px;line-height:15px}
-@media(max-width:267px){
-  [data-directory] .account-heading{gap:2px;padding-right:24px;font-size:12px}
-  [data-directory] .account-heading button{padding-inline:5px}
-  [data-directory] .account-heading .account-count{font-size:10px}
-  [data-directory].account-center .refresh{right:5px}
+.account-center[data-small-room] .account-row{padding-block:3px}
+.account-center[data-small-room] .account-meter{min-height:17px;line-height:17px}
+.account-center[data-small-room] .account-heading{padding-bottom:3px}
+.account-center[data-small-room] .account-actions{padding-top:5px}
+.account-center[data-small-room] .account-foot{margin-top:1px}
+@media(max-width:315px){
+  .bubble.account-center{padding-inline:8px}
+  .account-heading{gap:3px;font-size:12px}
+  .account-heading button{padding-inline:6px}
+  .account-heading .account-asof{display:none}
+  .account-meter{grid-template-columns:31px minmax(12px,1fr) 34px 52px;gap:4px}
+  .account-title{gap:4px;font-size:12px}
+  .account-title .account-badge{padding-inline:4px}
+  .account-actions{gap:5px}
+  .account-actions button{font-size:11px}
+  .account-warm .account-more{width:26px}
   .account-editor button{padding-inline:6px;font-size:11px}
-  [data-directory] .account-meter time{width:52px}
+  .account-foot{gap:2px}
+  .account-foot .account-stamp,.account-foot .account-message,.account-center .today{font-size:10px;padding-inline:1px}
+  .account-center .today b{font-size:11px}
+}
+@media(max-width:251px){
+  .account-actions .account-check svg{display:none}
+  .account-actions .account-warm{flex:1.45}
+  .account-heading .account-count{font-size:10px;min-width:15px;padding-inline:3px}
+  .account-heading .account-privacy{padding-inline:3px}
+  .account-foot .account-stamp,.account-foot .account-message{margin:0 auto}
+}
+@media(pointer:coarse){
+  .account-heading button,.account-editor button{min-width:34px;min-height:34px}
+  .account-actions button{min-height:38px}
+  .account-warm .account-more{width:36px}
+  .account-title{min-height:30px}
+  .account-meter,.account-center[data-small-room] .account-meter{min-height:25px}
+  .account-center .today{min-height:30px}
+}
+/* On very short stacks, scroll the account rows and messages together, keeping the controls reachable. */
+.bubble.account-center[data-tight-stack]{padding-block:4px}
+.account-center[data-tight-stack] .account-heading{padding-bottom:2px;min-height:24px}
+.account-center[data-tight-stack] .account-heading button{min-height:25px}
+.account-center[data-tight-stack] .account-list{flex:none;overflow:visible}
+.account-center[data-tight-stack] .account-message{order:-1}
+.account-center[data-tight-stack] .account-actions{padding-top:4px}
+.account-center[data-tight-stack] .account-actions button{min-height:30px}
+.account-center[data-tight-stack] .account-foot{margin:0;min-height:20px}
+.account-center[data-tight-stack] .today{min-height:20px;padding-block:1px}
+.account-center[data-warm-menu] .account-content{min-height:42px}
+.account-center[data-warm-menu] .account-empty{visibility:hidden}
+.account-center[data-tight-stack] .account-content{min-height:0}
+.account-center[data-tight-stack] .account-warm-menu,.account-warm-menu[data-inline]{
+  width:100%;display:flex;bottom:100%;padding:3px}
+.account-center[data-tight-stack] .account-warm-menu button,.account-warm-menu[data-inline] button{justify-content:center;flex:1;padding:3px 0;gap:4px}
+.account-center[data-tight-stack] .account-warm-menu small,.account-warm-menu[data-inline] small{display:none}
+@media(pointer:coarse){
+  .account-center[data-tight-stack] .account-heading button{min-height:30px}
+  .account-center[data-tight-stack] .account-actions button{min-height:32px}
 }
 `;
 const xiQuotaErrors={
@@ -99,7 +212,21 @@ function xiCcReset(r){
   const fmt=t=>new Date(t).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
   return fmt(low)+' 至 '+fmt(high);
 }
-function xiAccountDirectory(ctx,{root,heading,count,asof,bubble,reload,button,set,title,update,blocked,busy,note,recheck,layout}){
+function xiAccountIcon(parent,name){
+  const paths={
+    privacy:['M2 12Q12 -3 22 12Q12 27 2 12Z M15 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0','M4 4L20 20'],
+    refresh:['M20 10a8 8 0 1 0-1 6 M20 4v6h-6'],
+    smart:['M10 3Q11 11 19 12Q11 13 10 21Q9 13 1 12Q9 11 10 3Z M19 2v6 M16 5h6'],
+    history:['M3 11a9 9 0 1 1 1 6 M3 5v6h6 M12 7v5l3 2']
+  };
+  const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');
+  svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');
+  for(const d of paths[name]){
+    const p=document.createElementNS(ns,'path');p.setAttribute('d',d);svg.appendChild(p);
+  }
+  parent.appendChild(svg);
+}
+function xiAccountDirectory(ctx,{root,content,heading,count,asof,bubble,button,set,alias,update,blocked,busy,note,recheck,layout}){
   let catalog=null,managing=false,confirm='',active='',ticket='',cancelling=false,disposed=false,privateMode=false;
   const preview=new Map();
   try{privateMode=ctx.storage.get('quota-private-v1')===true}catch{}
@@ -108,12 +235,7 @@ function xiAccountDirectory(ctx,{root,heading,count,asof,bubble,reload,button,se
     try{ctx.storage.set('quota-private-v1',privateMode)}catch{}
     privacy();update();if(managing)draw();
   });
-  const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');
-  svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');
-  for(const d of ['M2 12Q12 -3 22 12Q12 27 2 12Z M15 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0','M4 4L20 20']){
-    const p=document.createElementNS(ns,'path');p.setAttribute('d',d);svg.appendChild(p);
-  }
-  eye.appendChild(svg);
+  xiAccountIcon(eye,'privacy');
   const manage=button(heading,'account-manage','管理',()=>show(!managing));
   manage.setAttribute('aria-expanded','false');manage.setAttribute('aria-label','管理账号');
   const panel=el('section','account-editor','',root);panel.hidden=true;panel.setAttribute('aria-label','管理账号');
@@ -126,8 +248,7 @@ function xiAccountDirectory(ctx,{root,heading,count,asof,bubble,reload,button,se
     cancelling=abort.disabled=true;hint('正在取消登录…');
     call({op:'cancel',ticket}).catch(()=>{cancelling=abort.disabled=false});
   });
-  const scope=el('div','account-scope','预热仍使用 CC Switch 绑定的 4 个账号',root);
-  root.insertBefore(scope,root.querySelector('.account-actions'));
+  const scope=el('div','account-scope','预热仍使用 CC Switch 绑定的 4 个账号',content);
   scope.hidden=eye.hidden=manage.hidden=abort.hidden=true;
   const allowed=e=>e?.isTrusted&&!disposed&&!document.hidden&&document.hasFocus?.()!==false;
   const call=args=>ctx.backend.call('startupUpdate',{action:'quotaCenter',...args},{timeout:17000});
@@ -139,13 +260,14 @@ function xiAccountDirectory(ctx,{root,heading,count,asof,bubble,reload,button,se
     eye.setAttribute('aria-label',eye.title);eye.setAttribute('aria-pressed',String(privateMode));
   }
   function address(row){
-    if(!row?.email)return row?.current?'刷新后显示邮箱':'未记录邮箱';
+    if(!row?.email)return row?.current&&!row.checked?'刷新后显示邮箱':'未记录邮箱';
     if(!privateMode)return row.email;
     const [name,domain]=row.email.split('@');
     return name.slice(0,1)+'***@'+(domain||'').slice(0,1)+'***';
   }
-  function label(row){
-    return row.slot?title(row):row.current?'当前账号':row.cc?'托管账号':'独立账号';
+  function remark(row){
+    const name=row.slot&&alias(row.slot);
+    return name&&name!==row.email&&(!privateMode||!name.includes('@'))?name:'';
   }
   function hint(t,error=false){set(feedback,t);feedback.dataset.error=String(error)}
   function draw(focusKey){
@@ -168,7 +290,7 @@ function xiAccountDirectory(ctx,{root,heading,count,asof,bubble,reload,button,se
       }else{
         const state=row.hidden?'已移除':row.cc?(row.linked?'CC Switch + 独立登录':'CC Switch'):
           row.current?'直接查询':row.linked?(row.issue==='expired'?'登录失效':'已登录'):'待登录';
-        el('span','ad-title',label(row)+' · '+state,line);
+        el('span','ad-title',[row.current?'当前':'',remark(row),state].filter(Boolean).join(' · '),line);
         if(!row.hidden&&!row.current&&(!row.cc||row.linked)){
           const sign=button(line,'ad-login',row.linked?'重新登录':'登录',e=>run(e,'login',row.key));
           sign.setAttribute('aria-label',(row.linked?'重新登录':'登录')+' '+address(row));
@@ -216,7 +338,6 @@ function xiAccountDirectory(ctx,{root,heading,count,asof,bubble,reload,button,se
     count.title=total+' 个账号';
     scope.hidden=!catalog?.detached&&(!catalog?.profile||!catalog.rows.some(r=>r.hidden||!r.slot));
     set(scope,catalog?.detached?'预热绑定未核实，暂时仅显示额度':'预热仍使用 CC Switch 绑定的 4 个账号');
-    bubble.toggleAttribute('data-different',!scope.hidden);
     if(catalog&&managing&&changed){confirm='';draw()}
     privacy();sync();
     if(changed)layout();
@@ -224,7 +345,7 @@ function xiAccountDirectory(ctx,{root,heading,count,asof,bubble,reload,button,se
   function merge(accounts){
     if(!catalog)return accounts;
     const bySlot=new Map(accounts.map(a=>[a.slot,a]));
-    return catalog.rows.filter(r=>!r.hidden).map((saved,i)=>{
+    return catalog.rows.filter(r=>!r.hidden).map(saved=>{
       const row=preview.has(saved.key)?{...saved,...preview.get(saved.key),issue:''}:saved;
       const base=bySlot.get(row.slot)||{};
       const cached=base.windows||[];
@@ -241,7 +362,7 @@ function xiAccountDirectory(ctx,{root,heading,count,asof,bubble,reload,button,se
       // A successful quota response replaces the whole snapshot. Never
       // borrow a missing window from a different identity or an older cycle.
       const online=live.length>0&&row.checked>=recent;
-      return {...base,slot:row.slot||row.key,current:row.current,quota:row,index:i+1,
+      return {...base,slot:row.slot||row.key,current:row.current,quota:row,
         windows:online?live:cached,online};
     });
   }
@@ -264,9 +385,9 @@ function xiAccountDirectory(ctx,{root,heading,count,asof,bubble,reload,button,se
     if(a.online&&row.source==='cc')return 'CC · '+label;
     return (a.online?'已查 ':'快照 ')+label;
   }
-  function tell(value,error=false){
+  function tell(value,error=false,brief=false){
     if(managing)hint(value,error);
-    else note(value,error);
+    else note(value,error,brief);
   }
   async function run(e,op,key=''){
     if(!allowed(e)||active||blocked()||!catalog)return;
@@ -308,7 +429,7 @@ function xiAccountDirectory(ctx,{root,heading,count,asof,bubble,reload,button,se
           if(result.failed)bits.push(result.failed+' 个失败，保留快照');
           if(result.unlinked)bits.push(result.unlinked+' 个待登录');
           const tip=xiQuotaErrors[result.ccIssue];
-          tell(bits.join(' · ')+(tip?'\n'+tip:''),!!result.failed);
+          tell(bits.join(' · ')+(tip?'\n'+tip:''),!!result.failed,!tip&&bits.length===1);
         }else{
           draw(result.added||key);
           if(result.pending)tell('已登录，暂时无法查询额度。请稍后点「刷新额度」。',true);
@@ -332,7 +453,7 @@ function xiAccountDirectory(ctx,{root,heading,count,asof,bubble,reload,button,se
     if(confirm){const key=confirm;confirm='';draw(key)}
     else if(!active)show(false);
   },true);
-  return {adopt,merge,describe,address,show,sync,run,enabled:()=>!!catalog,managing:()=>managing,
+  return {adopt,merge,describe,address,remark,show,sync,run,enabled:()=>!!catalog,managing:()=>managing,
     active:()=>active,number:()=>catalog?catalog.rows.filter(r=>!r.hidden).length:4,
     dispose(){
       disposed=true;

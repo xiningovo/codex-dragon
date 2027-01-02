@@ -31,6 +31,13 @@ const xiPeekCss=`
 .peek-quota b,.peek-quota small{display:block;line-height:1.3}
 .peek-quota small{font-size:10.5px;color:#746a85}
 .peek-quota.peek-labels{color:#726389;font-size:10.5px}
+.peek-quota[data-email]{grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 8px;padding:5px 0}
+.peek-quota[data-email]>span:first-child{grid-column:1/-1;font-size:12px;font-weight:600;color:#55417c;
+  white-space:normal;overflow-wrap:anywhere;unicode-bidi:plaintext}
+.peek-quota[data-email]>span:not(:first-child){display:flex;align-items:baseline;justify-content:space-between;
+  gap:2px;flex-wrap:wrap;color:#746a85;font-size:10.5px}
+.peek-quota[data-email] b{font-size:11.5px}
+.peek-quota[data-email] b:not([data-tone=low]){color:#6549a5}
 .peek-looks{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin-top:7px;text-align:center}
 .peek-looks>div{padding:2px 3px 4px;border-radius:9px;background:#f4effc;font-size:11px}
 .peek-looks canvas{display:block;width:45px;height:45px;margin:auto}
@@ -148,13 +155,17 @@ function xiShortcutPeeks(bar,grid,controls,env,prefs,missing,forbidden,hide){
   }
   function status(rows,caption){
     caption.textContent='剩余额度 · 距重置';
-    const labels=el('div','peek-quota peek-labels','',card);
-    for(const label of ['账号','5 小时','每周'])el('span','',label,labels);
+    const named=rows.some(row=>row.label.includes('@'));
+    if(!named){
+      const labels=el('div','peek-quota peek-labels','',card);
+      for(const label of ['账号','5 小时','每周'])el('span','',label,labels);
+    }
     for(const row of rows){
       const line=el('div','peek-quota','',card);
+      line.toggleAttribute('data-email',named);
       el('span','',row.label,line);
-      for(const r of row.windows){
-        const col=el('span','','',line);
+      for(const [i,r] of row.windows.entries()){
+        const col=el('span','',named?(i?'每周':'5 小时'):'',line);
         el('b','',r.left==null?'—':r.left+'%',col).dataset.tone=low(r)?'low':'';
         el('small','',r.time,col);
       }

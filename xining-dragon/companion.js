@@ -50,66 +50,10 @@ strong[data-low]{color:#ae5227}
 [data-level=low] i{background:#d48a22}
 [data-level=urgent] i{background:#d34f67}
 [data-level=urgent] strong{color:#b03150}
-.bubble.account-center{width:min(258px,calc(100vw - 24px));border-radius:20px;padding:10px 11px 6px;
- background:linear-gradient(162deg,#fff 3%,#fcfbff 49%,#f3efff);border:1px solid #bfb0eb;
- box-shadow:0 6px 25px #2112492b,0 0 0 1px #512d8917;color:#493970;line-height:1.3}
-.account-center>.heading,.account-center>.numbers{display:none}
-.account-center .refresh{top:8px;right:10px;font-size:17px;width:24px;height:24px}
-.account-heading,.account-title,.account-meter{display:flex;align-items:center}
-.account-heading{font-size:13px;font-weight:700;gap:5px;line-height:21px;padding:0 29px 6px 2px;color:#503981}
-.account-heading:before{content:"✦";font-size:16px;color:#9568df}
-.account-heading span{font-weight:500;font-size:11px;color:#776999;margin-left:auto}
-.account-heading .account-asof{font-weight:400;font-size:10px;color:#8374a0;margin-left:3px}
-.account-list{min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#d9ccee transparent;
- max-height:max(42px,calc(var(--account-room,520px) - 122px));text-align:left}
-.account-center[data-notice] .account-list{max-height:max(40px,calc(var(--account-room,520px) - 162px))}
-.account-row{border-top:1px solid #e8e1f6;padding:4px 2px 5px}
-.account-title{width:100%;gap:6px;line-height:22px;text-align:left;padding:0 2px;font-weight:650;font-size:12px}
-.account-title b{white-space:nowrap;text-overflow:ellipsis;overflow:hidden;min-width:0}
-.account-title:before,.account-title:after,.account-title span{flex:none}
-.account-title:before{content:"";width:6px;height:6px;border-radius:50%;background:#aa94d5;box-shadow:0 0 0 2px #ede6fa;margin:0 2px}
-.account-title:after{content:"";width:5px;height:5px;margin:0 3px;border:solid #a091be;border-width:0 1.3px 1.3px 0;
- transform:rotate(-45deg)}
-.account-title[aria-expanded=true]:after{transform:rotate(45deg) translate(-1px,-1px)}
-.account-title span{margin-left:auto;font-weight:550;font-size:10.5px;padding:0 6px;line-height:17px;background:#efe9fb;color:#7358a1;border-radius:6px}
-.account-row[data-tone=live] .account-title:before{background:#8760db;box-shadow:0 0 0 2px #e6dafa}
-.account-row[data-tone=live] .account-title span{color:#6533bd;background:#eadfff}
-.account-row[data-tone=ok] .account-title:before{background:#40ad91;box-shadow:0 0 0 2px #daf4ec}
-.account-row[data-tone=ok] .account-title span{color:#237660;background:#e0f4ee}
-.account-center .account-row[data-color] .account-title:before{background:var(--mark);box-shadow:0 0 0 2px color-mix(in srgb,var(--mark) 18%,white)}
-.account-row[data-color] .account-title b{color:var(--mark)}
-.account-row[data-tone=warn] .account-title span,.account-message[data-error=true]{color:#a34743;background:#ffede8}
-.account-meter{font-size:10.5px;height:19px;gap:6px;width:100%;line-height:18px;color:#74638f;padding:0 2px}
-.account-meter .period{width:33px;text-align:left;white-space:nowrap}
-.account-meter .allow-track{height:5px;flex:1;margin:0;background:#e6e0f4}
-.account-meter .allow-track i{background:linear-gradient(90deg,#9e79f1,#8057d8)}
-.account-meter[data-level=low] i{background:#de932c}
-.account-meter[data-level=urgent] i{background:#d65173}
-.account-meter b{text-align:right;width:37px;color:#503980;font-size:11.5px}
-.account-meter[data-level=urgent] b{color:#ad2449}
-.account-meter time{width:48px;text-align:right;white-space:nowrap;color:#7c6f97}
-.account-actions{display:grid;grid-template-columns:1fr 1.08fr 1.16fr .68fr;gap:4px;padding-top:7px;border-top:1px solid #e6def7}
-.account-actions button{height:28px;white-space:nowrap;background:#ede7fa;color:#69479d;font-size:11.5px;font-weight:600;text-align:center}
-.account-actions .account-smart{background:linear-gradient(120deg,#9068dc,#7248c5);color:white;box-shadow:0 2px 4px #7043bc22}
-.account-actions .account-smart:hover{background:#6f44c1}
-.account-actions .account-manual{background:#fff;color:#6840ad;box-shadow:inset 0 0 0 1px #bba4ed}
-.account-actions .account-manual:enabled:hover{background:#e9defe}
-.account-actions .account-manual[data-cooling]{font-size:10.5px;opacity:1;color:#6e6088;background:#f1eef7;box-shadow:none}
-.account-center button:disabled{opacity:.58;cursor:default}
-.account-center .today{display:block;width:100%;margin-top:4px;font-size:11px;line-height:20px}
-.account-message{margin-top:4px;padding:4px 5px;border-radius:7px;background:#f0eafb;color:#61498d;line-height:15px;font-size:11px;text-wrap:balance;
- max-height:39px;overflow:auto;overscroll-behavior:contain}
-.account-message:empty{display:none}
-.account-center[data-small-room] .account-row{padding-block:2px}
-.account-center[data-small-room] .account-title{line-height:19px}
-.account-center[data-small-room] .account-meter{height:16px}
-.account-center[data-small-room] .account-actions{padding-top:5px}
-.account-center[data-small-room] .today{line-height:17px;padding-top:3px}
-.account-center[data-small-room] .account-list{max-height:max(42px,calc(var(--account-room,520px) - 109px))}
-.account-center[data-small-room][data-notice] .account-list{max-height:max(42px,calc(var(--account-room,520px) - 144px))}
-@media (max-width:249px){.account-heading .account-asof{display:none}}
-@media (max-width:267px){.bubble.account-center{padding-inline:7px}.account-meter{gap:3px}.account-actions button{font-size:10px}.account-title{gap:3px}
-.account-heading span{font-size:10px}.account-meter time{width:43px}}
+.quota-detail .quota-email{margin:4px 0 6px;color:#594188;font-size:12px;line-height:17px;font-weight:600;
+  text-align:left;unicode-bidi:plaintext;overflow-wrap:anywhere;user-select:text}
+.quota-detail .quota-email:empty{display:none}
+.quota-detail .widgetrow button{flex:none;min-width:24px;min-height:24px}
 .quota-detail .quota-block{padding:7px 8px;margin-top:6px;border-radius:9px;background:#ece7fa66}
 .quota-detail .quota-block[data-selected]{background:#eae2ff;box-shadow:inset 0 0 0 1px #cebef6}
 .quota-detail .quota-block b{color:#60419b}
@@ -145,19 +89,67 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
   const heading=el('div','account-heading','账号中心',root);
   const asof=el('span','account-asof','',heading);
   const count=el('span','account-count','4 个账号',heading);
-  const list=el('div','account-list','',root);
-  const message=el('div','account-message','',root);message.setAttribute('role','status');
+  const content=el('div','account-content','',root);
+  const list=el('div','account-list','',content);
+  const message=el('div','account-message','',content);message.setAttribute('role','status');
   const actions=el('div','account-actions','',root);
   function button(parent,cls,text,fn){
     const b=el('button',cls,text,parent);b.type='button';b.onclick=fn;return b;
   }
-  const check=button(actions,'account-check','全部检查',e=>requestRefresh(e));
-  check.title='核对四条本机路由，重读额度快照，不发送模型请求';
-  const smart=button(actions,'account-smart','智能预热',e=>send(e,'smart'));
+  // Share the compact bubble's refresh control. Only its position and label change.
+  const checkText=document.createElement('span');
+  const warm=el('div','account-warm','',actions);
+  const manual=button(warm,'account-manual','手动预热',e=>send(e,'manual'));
+  const more=button(warm,'account-more','',()=>showMenu(menu.hidden));
+  more.title='智能预热和预热历史';
+  more.setAttribute('aria-label','更多预热操作');
+  more.setAttribute('aria-expanded','false');
+  const menu=el('div','account-warm-menu','',warm);
+  menu.hidden=true;menu.id='account-warm-menu';
+  menu.setAttribute('role','group');menu.setAttribute('aria-label','更多预热操作');
+  more.setAttribute('aria-controls',menu.id);
+  function choice(cls,icon,label,help,action){
+    const b=button(menu,cls,'',e=>{
+      if(menu.hidden||!e.isTrusted)return;
+      showMenu(false);more.focus({preventScroll:true});action(e);
+    });
+    xiAccountIcon(b,icon);
+    const text=el('span','','',b);
+    el('span','',label,text);el('small','',help,text);
+    return b;
+  }
+  const smart=choice('account-smart','smart','智能预热','仅预热周期已结束的账号',e=>send(e,'smart'));
   smart.title='仅预热已结束 5 小时周期的账号，可能消耗少量额度';
-  const manual=button(actions,'account-manual','手动预热',e=>send(e,'manual'));
-  const history=button(actions,'account-history','历史',()=>controls.warmHistory());
-  history.setAttribute('aria-label','打开预热历史');
+  const history=choice('account-history','history','预热历史','查看预热结果和耗时',()=>controls.warmHistory());
+  const foot=el('div','account-foot','',root),stamp=el('span','account-stamp','',foot);
+  function outside(e){
+    const path=e.composedPath();
+    if(!path.includes(more)&&!path.includes(menu))showMenu(false);
+  }
+  function showMenu(open){
+    if(open===!menu.hidden)return;
+    menu.hidden=!open;
+    more.setAttribute('aria-expanded',String(open));
+    bubble.toggleAttribute('data-warm-menu',open);
+    // The list may be empty or fully collapsed. Keep the header clickable.
+    menu.removeAttribute('data-inline');
+    if(open&&menu.scrollHeight+6>content.clientHeight)menu.setAttribute('data-inline','');
+    if(!disposed)layout();
+    for(const type of ['pointerdown','focusin']){
+      if(open)document.addEventListener(type,outside,true);
+      else document.removeEventListener(type,outside,true);
+    }
+  }
+  warm.addEventListener('keydown',e=>{
+    if(e.target===manual)return;
+    if(e.key==='Escape'&&!menu.hidden){
+      e.preventDefault();e.stopPropagation();showMenu(false);more.focus({preventScroll:true});
+    }else if(e.key==='ArrowDown'||e.key==='ArrowUp'){
+      e.preventDefault();e.stopPropagation();showMenu(true);
+      const last=e.target===smart||e.target===more&&e.key==='ArrowUp';
+      (last||smart.disabled?history:smart).focus();
+    }
+  });
   const toggle=new Map(),cells=new Map();
   let disposed=false,reading=false,writing='',watching=false,revision='',probeAt=0,
       tickAt=0,health='',clearTimer=0,refreshAgain=false,compact=false,reported='',disconnected=0,localPeriod=0;
@@ -166,9 +158,9 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
   const set=(node,text)=>{if(node.textContent!==text)node.textContent=text};
   const profiles=controls.profiles;
   let routes=[];
-  const title=a=>typeof a.slot!=='number'?(a.current?'当前账号':(a.quota?.cc?'托管账号 ':'独立账号 ')+(a.index||'')):
-    profiles.get(a.slot)?.name?profiles.name(a.slot):a.current?'主账号 · '+String(a.slot).padStart(2,'0'):'账号'+['一','二','三','四'][a.slot-1];
-  const directory=xiAccountDirectory(ctx,{root,heading,count,asof,bubble,reload,button,set,title,
+  const alias=slot=>profiles.get(slot)?.name||'';
+  const title=a=>a.quota?directory.address(a.quota):alias(a.slot)||a.label||'账号 '+a.slot;
+  const directory=xiAccountDirectory(ctx,{root,content,heading,count,asof,bubble,button,set,alias,
     update:()=>{arrange();paint(Date.now());auditSequence++;layout()},
     blocked:()=>reading||!!writing||disposed,busy,note,recheck:()=>inspect(),layout});
   const ordered=()=>{
@@ -187,8 +179,7 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
       if(list.children[index]!==cell.row)list.insertBefore(cell.row,list.children[index]||null);
     }
     if(!accounts.length){
-      const empty=el('div','account-empty','尚未显示任何账号',list);
-      button(empty,'ad-open','添加或恢复账号',()=>directory.show(true));
+      el('div','account-empty','暂无账号，请点上方「管理」添加或恢复',list);
     }
     if(!root.hidden)bubble.setAttribute('aria-label','账号中心 · '+accounts.length+' 个账号');
   }
@@ -199,9 +190,11 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
   function showMessage(value,error=false){
     if(message.textContent===value&&message.dataset.error===String(error))return;
     set(message,value);message.dataset.error=String(error);
-    bubble.toggleAttribute('data-notice',!!value);
+    if(value&&bubble.hasAttribute('data-tight-stack'))content.scrollTop=0;
   }
-  function note(value,error=false){
+  function note(value,error=false,brief=false){
+    if(brief)foot.prepend(message);
+    else if(message.parentElement===foot)list.after(message);
     clearTimeout(clearTimer);showMessage(value,error);
     clearTimer=setTimeout(()=>{
       clearTimer=0;
@@ -229,20 +222,22 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
     if(!clearTimer&&!directory.active()){
       const near=!cooling&&health==='ready'&&nextRun>now&&nextRun-now<600000;
       const time=near?new Date(nextRun).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'}):'';
+      if(near&&message.parentElement===foot)list.after(message);
       showMessage(near?'现在预热，'+time+' 定时预热可能因冷却跳过':'');
     }
   }
   function busy(){
     const pending=reading||!!writing||!!directory.active();
-    reload.disabled=check.disabled=pending;
-    smart.disabled=pending||health!=='ready';
-    set(smart,writing==='smart'?'预热中…':'智能预热');
-    manualState(Date.now());
     const live=directory.enabled(),query=directory.active()==='refresh';
-    set(check,query?'刷新中…':reading?'核对中…':live?'刷新额度':'全部检查');
-    check.title=live?'刷新列表中所有账号的额度。沿用 CC Switch 登录，不会预热或重置额度':'核对本机路由，重读额度快照';
-    reload.setAttribute('aria-busy',String(query));check.setAttribute('aria-busy',String(query));
-    if(live){reload.title=check.title;reload.setAttribute('aria-label','刷新账号额度')}
+    reload.disabled=pending||live&&!directory.number();
+    smart.disabled=pending||health!=='ready';
+    manualState(Date.now());
+    set(checkText,query?'刷新中…':reading?'核对中…':live?'刷新额度':'全部检查');
+    if(!root.hidden){
+      reload.title=live?'刷新列表中所有账号的额度，不会预热或重置额度':'核对本机路由，重读额度快照';
+      reload.setAttribute('aria-label',checkText.textContent);
+    }
+    reload.setAttribute('aria-busy',String(query||reading));
     directory.sync();
   }
   function requestRefresh(e){
@@ -255,8 +250,8 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
   function make(a){
     const row=el('div','account-row','',list);row.dataset.slot=String(a.slot);
     const head=button(row,'account-title','',()=>{toggle.set(a.slot,details.hidden);paint(Date.now())});
-    const name=el('b','','',head),badge=el('span','','',head);
-    const address=el('div','account-address','',row);address.hidden=true;
+    const identity=el('span','account-identity','',head);
+    const name=el('b','account-address','',identity),badge=el('span','account-badge','',identity);
     const details=el('div','account-lines','',row);
     const lines=['5 小时','每周'].map((label,i)=>{
       const item=button(details,'account-meter','',()=>openDetail(a.slot,i,item));
@@ -264,7 +259,7 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
       const bar=el('i','','',el('span','allow-track','',item));
       return {item,bar,text:el('b','','',item),time:el('time','','',item),label};
     });
-    return {row,head,name,badge,address,details,lines,account:a};
+    return {row,head,name,badge,details,lines,account:a};
   }
   function readings(slot,now){
     const a=cells.get(slot)?.account;
@@ -300,26 +295,31 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
     if(disposed||root.hidden)return;
     tickAt=now+1000;
     manualState(now);
-    let index=0;
+    const marks=[];
     for(const row of list.children){
       if(!row.dataset.slot)continue;
-      const {head,badge,name,address,details,lines,account:a}=cells.get(Number(row.dataset.slot))||cells.get(row.dataset.slot);
+      const {head,badge,name,details,lines,account:a}=cells.get(Number(row.dataset.slot))||cells.get(row.dataset.slot);
       const rows=readings(a.slot,now),period=rows[0],latest=a.last?.state;
       const active=period?.left!=null&&period.reset>now;
       const missing=!a.quota&&health!=='ready'&&health!=='busy';
       const alert=!!a.quota?.issue||a.online&&a.quota?.restricted||rows.some(r=>r?.left===0)||
         !a.online&&['limited','rejected','invalid','transport','interrupted','unsent','offline'].includes(latest);
-      const expanded=toggle.get(a.slot)??(!compact||index<2);index++;
+      const expanded=toggle.get(a.slot)??(!compact||marks.length<2);
       details.hidden=!expanded;head.setAttribute('aria-expanded',String(expanded));
-      set(name,title(a));
-      address.hidden=!a.quota;
-      set(address,a.quota?directory.address(a.quota):'');
-      address.title=address.textContent;
+      const email=title(a);
+      if(name.textContent!==email){
+        // Prefer a line break at the domain boundary to splitting the last few letters.
+        const at=email.indexOf('@');
+        if(at<0)set(name,email);
+        else name.replaceChildren(email.slice(0,at+1),document.createElement('wbr'),email.slice(at+1));
+      }
       row.dataset.tone=missing||alert?'warn':a.current?'live':a.quota&&!a.quota.linked&&!a.quota.cc?'muted':active||a.online?'ok':'';
       const tag=missing?'连接异常':latest==='pending'?'预热中':rows.some(r=>r?.left===0)?'额度用完':
         alert?'查看异常':a.current?'使用中':active?'已预热':period?'待预热':'暂无快照';
-      set(badge,latest==='pending'?'预热中':directory.describe(a,rows,now)||tag);
-      const meta=[title(a),a.quota?address.textContent:a.label,a.current?'当前账号':'',
+      const status=latest==='pending'?'预热中':directory.describe(a,rows,now)||tag;
+      marks.push({badge,status,current:a.current&&!!a.quota});
+      row.toggleAttribute('data-current',!!a.current);
+      const meta=[email,a.quota?directory.remark(a.quota):'',a.current?'当前账号':'',status,
         a.quota?.cc?'由 CC Switch 托管，无需重复登录':'',xiQuotaErrors[a.quota?.issue],
         a.quota&&!a.current&&!a.quota.linked&&!a.quota.cc?'在「管理」中登录后可刷新':'',
         typeof a.slot==='number'&&xiWarmReasons[latest]].filter(Boolean).join(' · ');
@@ -329,11 +329,21 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
         set(text,n==null?'—':n+'%');set(time,leftTime(r,now));
         item.dataset.level=n==null?'missing':n<=10?'urgent':n<=20?'low':'normal';
         bar.style.width=(n??0)+'%';
-        const tip=title(a)+' · '+label+(n==null?' · 等待新快照':'剩余 '+r.precise+'%')+
+        const tip=email+' · '+label+(n==null?' · 等待新快照':'剩余 '+r.precise+'%')+
           (r?.reset?' · '+(r.approx?'预计重置 '+xiCcReset(r):'重置 '+new Date(r.reset).toLocaleString('zh-CN')):'')+
           (r?.at?(r.cc?' · CC Switch 查询 ':' · 快照 ')+new Date(r.at).toLocaleString('zh-CN'):'');
         if(item.title!==tip){item.title=tip;item.setAttribute('aria-label',tip)}
       });
+    }
+    // A shared timestamp belongs to the list only if every row agrees.
+    const common=marks[0]?.status;
+    const shared=marks.length>1&&/^(?:CC · |已查 |快照 )\d/.test(common)&&
+      !common.includes('待登录')&&marks.every(m=>m.status===common);
+    stamp.hidden=!shared;
+    set(stamp,shared?common.replace('CC · ','CC Switch · '):'');
+    for(const {badge,status,current} of marks){
+      const text=[current?'当前':'',shared?'':status].filter(Boolean).join(' · ');
+      set(badge,text);badge.hidden=!text;
     }
     receipt();
   }
@@ -343,9 +353,10 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
     if(!box.width||!box.height||box.left<0||box.right>innerWidth+1||box.top<0||box.bottom>innerHeight+1)return;
     const snapshotRows=list.querySelectorAll('.account-meter:not([data-level=missing])').length;
     const hasToday=/\d/.test(daily.textContent);
+    const area=list.getBoundingClientRect(),clip=content.getBoundingClientRect();
     const visibleAccounts=[...list.children].filter(row=>{
-      const area=list.getBoundingClientRect(),rect=row.querySelector('.account-title').getBoundingClientRect();
-      return rect.top>=area.top-1&&rect.bottom<=area.bottom+1;
+      const rect=row.querySelector('.account-title').getBoundingClientRect();
+      return rect.top>=Math.max(area.top,clip.top)-1&&rect.bottom<=Math.min(area.bottom,clip.bottom)+1;
     }).length;
     const data={view:'account-center',width:Math.round(box.width),height:Math.round(box.height),snapshotRows,hasToday,visibleAccounts};
     const signature=JSON.stringify(data);
@@ -356,9 +367,16 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
   function visible(enabled){
     if(enabled===!root.hidden)return;
     root.hidden=!enabled;bubble.classList.toggle('account-center',enabled);
-    if(enabled){bubble.title='';bubble.setAttribute('aria-label','账号中心 · '+cells.size+' 个账号')}
-    reload.title=enabled?'检查全部账号并刷新本机快照':'刷新本机快照与今日用量';
-    reload.setAttribute('aria-label',reload.title);layout();
+    reload.classList.toggle('account-check',enabled);
+    if(enabled){
+      bubble.title='';bubble.setAttribute('aria-label','账号中心 · '+cells.size+' 个账号');
+      actions.prepend(reload);reload.replaceChildren();xiAccountIcon(reload,'refresh');reload.appendChild(checkText);
+      foot.appendChild(daily);
+    }else{
+      showMenu(false);bubble.insertBefore(reload,root);reload.textContent='↻';bubble.appendChild(daily);
+      reload.title='刷新本机快照与今日用量';reload.setAttribute('aria-label',reload.title);
+    }
+    layout();
   }
   async function inspect(manual=false){
     if(disposed||writing||directory.active())return;
@@ -434,7 +452,7 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
     }).catch(()=>{}).finally(()=>{watching=false});
   }
   return {enabled:()=>!root.hidden,tick,paint,inspect,readings,requestRefresh,
-    count:()=>cells.size,width:()=>directory.enabled()?282:258,
+    count:()=>cells.size,width:()=>296,closeMenu:()=>showMenu(false),
     revision:()=>auditSequence,
     summary(now){
       if(root.hidden)return [];
@@ -451,10 +469,10 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
       const saved=current?.windows?.find(w=>w.minutes===300);
       if(saved&&saved.reset<=now&&short.at>saved.at){revision='';probeAt=0}
     },
-    label:slot=>cells.has(slot)?title(cells.get(slot).account):'账号 '+slot,
-    fit(space){const small=space<421;bubble.toggleAttribute('data-small-room',small);
+    label:slot=>cells.has(slot)?title(cells.get(slot).account):'该账号已移出列表',
+    fit(space){const small=space<372;bubble.toggleAttribute('data-small-room',small);
       if(compact!==small){compact=small;paint(Date.now())}},
-    wake(){probeAt=0;tickAt=0},dispose(){disposed=true;directory.dispose();clearTimeout(clearTimer)}};
+    wake(){probeAt=0;tickAt=0},dispose(){disposed=true;showMenu(false);directory.dispose();clearTimeout(clearTimer)}};
 }
 function xiCompanion(ctx,container,refresh){
   const key='companion-layout-v1';
@@ -513,9 +531,10 @@ function xiCompanion(ctx,container,refresh){
   const quota=el('section','quota-detail','',dock);
   quota.hidden=true;quota.setAttribute('aria-label','额度详情');
   const heading=el('div','widgetrow','',quota);
-  const quotaTitle=el('h4','','✦  额度详情',heading);
+  el('h4','','✦  额度详情',heading);
   const hide=el('button','','×',heading);
   hide.type='button';hide.setAttribute('aria-label','关闭额度详情');
+  const quotaEmail=el('div','quota-email','',quota);
   const blocks=labels.map(label=>{
     const block=el('div','quota-block','',quota);
     const top=el('div','widgetrow','',block);
@@ -526,7 +545,7 @@ function xiCompanion(ctx,container,refresh){
   const hint=el('div','missing-help','请启用或更新「用量统计」插件，查看今日明细。',quota);
   let ticker=null,trigger=null,quotaThread,quotaSlot=null;
   function blocked(){
-    if(!quota.hidden||bubble.dataset.view==='manage'||bubble.hasAttribute('data-querying'))return true;
+    if(!quota.hidden||bubble.dataset.view==='manage'||bubble.hasAttribute('data-querying')||bubble.hasAttribute('data-warm-menu'))return true;
     try{return !!ctx.get?.('xiningUsageDetailsV1')?.isOpen?.()}catch{return false}
   }
   const controls=xiControls(ctx,dock,size,options,layout,save,blocked,
@@ -653,7 +672,7 @@ function xiCompanion(ctx,container,refresh){
     const rect=anchor?.getBoundingClientRect?.();
     if(!rect||rect.width<=0||rect.height<=0||!anchor?.isConnected||w<192||h<155){
       if(!quota.hidden)hideQuota(false);
-      controls.ui.closeStudio?.();shortcuts.hide();showing=false;host.hidden=true;motion.show(false);rim.suspend(true);return;
+      center.closeMenu();controls.ui.closeStudio?.();shortcuts.hide();showing=false;host.hidden=true;motion.show(false);rim.suspend(true);return;
     }
     const left=options.side==='left',margin=12;
     const gap=left?rect.left:w-rect.right;
@@ -734,6 +753,7 @@ function xiCompanion(ctx,container,refresh){
     dock.style.bottom='auto';
     dock.classList.toggle('left',left);
     bubble.hidden=!expanded;
+    if(!expanded)center.closeMenu();
     if(overview){
       dock.style.setProperty('--account-room',Math.max(0,y-24)+'px');center.fit(y-24);
     }
@@ -813,7 +833,7 @@ function xiCompanion(ctx,container,refresh){
     composing=false;shortcuts.hide();
     anchor=node;
     if(!quota.hidden)hideQuota(false);
-    if(!node){controls.ui.closeStudio?.();clearTimeout(settling);settling=0;showing=false;host.hidden=true;motion.show(false);rim.suspend(true);drag=null;dock.classList.remove('dragging');return}
+    if(!node){center.closeMenu();controls.ui.closeStudio?.();clearTimeout(settling);settling=0;showing=false;host.hidden=true;motion.show(false);rim.suspend(true);drag=null;dock.classList.remove('dragging');return}
     watchEditor(node,true);
     rim.update(assist.prefs,new Date());
     resize?.observe(node);
@@ -879,7 +899,11 @@ function xiCompanion(ctx,container,refresh){
   face.onpointerup=e=>finish(e,true);
   face.onpointercancel=face.onlostpointercapture=e=>finish(e,false);
   function paintQuota(rows,now){
-    if(quotaSlot)rows=center.readings(quotaSlot,now);
+    if(quotaSlot){
+      rows=center.readings(quotaSlot,now);
+      const label=center.label(quotaSlot);
+      if(quotaEmail.textContent!==label)quotaEmail.textContent=label;
+    }
     rows.forEach((r,i)=>{
       const b=blocks[i];
       b.left.textContent=r?.left!=null?r.left+'%':'—';
@@ -903,12 +927,11 @@ function xiCompanion(ctx,container,refresh){
     },1000);
   }
   function hideQuota(restore=true){
-    stopClock();quota.hidden=true;
+    stopClock();quota.hidden=true;quotaEmail.textContent='';quotaSlot=null;
     if(restore){layout();trigger?.focus?.({preventScroll:true})}
   }
   function showQuota(index,slot=null,origin=null){
     quotaSlot=slot;
-    quotaTitle.textContent=slot?'✦  '+center.label(slot)+' 额度详情':'✦  额度详情';
     trigger=origin||(index<0?daily:amounts[index].parentElement);
     hint.hidden=index>=0;
     blocks.forEach(({block},i)=>block.toggleAttribute('data-selected',i===index));
@@ -930,8 +953,9 @@ function xiCompanion(ctx,container,refresh){
     showQuota(-1);
   };
   reload.onclick=e=>{
-    if(!e.isTrusted||Date.now()-lastRequest<1200)return;
-    if(center.enabled()){lastRequest=Date.now();center.requestRefresh(e);return}
+    if(!e.isTrusted)return;
+    if(center.enabled())return center.requestRefresh(e);
+    if(Date.now()-lastRequest<1200)return;
     lastRequest=Date.now();render();refresh();
   };
   // Only the optional gaze effect samples page motion. No coordinates are saved.
@@ -944,7 +968,7 @@ function xiCompanion(ctx,container,refresh){
   const dragEvents=['dragstart','dragover','drop','dragend'];
   for(const type of dragEvents)window.addEventListener(type,dragOver,true);
   window.addEventListener('scroll',scroll,{capture:true,passive:true});
-  const wake=()=>{if(document.hidden){shortcuts.hide();stopClock()}else{center.wake();render();later();startClock()}};
+  const wake=()=>{if(document.hidden){center.closeMenu();shortcuts.hide();stopClock()}else{center.wake();render();later();startClock()}};
   document.addEventListener('visibilitychange',wake);
   return {host,follow,update,inherit,assist,track(id,data,waiting){
     const newThread=quotaThread!==id;

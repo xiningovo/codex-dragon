@@ -652,6 +652,8 @@ function xiShortcuts(ctx,dock,face,bubble,controls,environment){
   });
   dock.addEventListener('keydown',e=>{
     if(e.key==='Escape'&&!e.isComposing&&live){
+      // A menu can open before the next rail layout. Leave Escape to the foreground control.
+      if(forbidden()){hide();return}
       e.preventDefault();e.stopImmediatePropagation();back();
     }
   },true);

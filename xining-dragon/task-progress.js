@@ -64,14 +64,16 @@ function xiTaskProgress(dock,controls,prefs,area,blocked){
   let pinned='',shown='',lastCurrent='',available=[],latest=null,signature='',small=false;
   let open,change,priority,important='',liveCount=0;
   const bubble=dock.querySelector('.bubble');
-  function reserve(value){
+  function reserve(room){
+    const value=room?room+'px':'';
     if(bubble.style.getPropertyValue('--account-room')!==value)bubble.style.setProperty('--account-room',value);
+    bubble.toggleAttribute('data-tight-stack',!!room&&room<208);
   }
   const labels={working:'执行中',waiting:'待确认',complete:'已完成',interrupted:'已中断'};
   const active=t=>t&&(t.state==='working'||t.state==='waiting');
   function hide(){
     if(!box.hidden)box.hidden=true;
-    reserve('');latest=null;signature='';
+    reserve(0);latest=null;signature='';
   }
   function target(current,tasks,now){
     if(!tasks.size&&!shown)return '';
@@ -158,9 +160,10 @@ function xiTaskProgress(dock,controls,prefs,area,blocked){
     const w=innerWidth,h=innerHeight,margin=10,pet=dock.getBoundingClientRect();
     // In a narrow window reserve a compact row above the account centre.
     // Its list already scrolls, and neither the pet nor the shortcuts move.
-    const narrow=!bubble.hidden&&bubble.classList.contains('account-center')&&
-      w-pet.width<250&&pet.top>=226&&pet.top<410;
-    reserve(narrow?Math.floor(pet.top-112)+'px':'');
+    const touch=matchMedia('(pointer: coarse)').matches;
+    const narrow=!bubble.hidden&&bubble.classList.contains('account-center')&&w-pet.width<250;
+    // Keep a 32 px top margin, the compact progress row, an 8 px gap and the bubble's 14 px lift.
+    reserve(narrow?Math.floor(pet.top-(touch?98:92)):0);
     const obstacles=[...area(),pet].filter(r=>r?.width&&r?.height);
     let ceiling=pet.top;
     for(const node of root.querySelectorAll('.bubble,.recap,.size,.preheat-quick,.restart-quick,.shortcuts,.look-pal,.quota-detail')){
@@ -171,7 +174,7 @@ function xiTaskProgress(dock,controls,prefs,area,blocked){
         if(node.matches('.bubble,.recap,.size'))ceiling=Math.min(ceiling,r.top);
       }
     }
-    const left=dock.classList.contains('left'),touch=matchMedia('(pointer: coarse)').matches;
+    const left=dock.classList.contains('left');
     const formats=prefs.progressMode==='compact'?[true]:[false,true];
     for(const mini of formats){
       const width=Math.min(w-2*margin,mini?(available.length>1?202:160):222);
