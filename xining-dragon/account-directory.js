@@ -33,23 +33,25 @@ const xiAccountDirectoryCss=`
 .account-row+.account-row{border-top:1px solid var(--rule)}
 .account-title,.account-meter{display:flex;align-items:center;width:100%;gap:6px}
 .account-title{font-size:12.5px;line-height:17px;min-height:24px;padding:2px 2px;text-align:left}
-.account-title:before,.account-title:after{flex:none}
+.account-row-top{display:flex;align-items:center;gap:2px}
+.account-title{min-width:0;flex:1;cursor:pointer}
+.account-title:before{flex:none}
+.account-expand{display:grid;place-items:center;flex:none;width:22px;min-height:24px;color:#8776aa}
 .account-title .account-identity{display:flex;align-items:center;flex-wrap:wrap;flex:1;min-width:0;gap:2px 6px}
-.account-title[aria-expanded=false] .account-identity{flex-wrap:nowrap}
+.account-row[data-folded] .account-identity{flex-wrap:nowrap}
 .account-title:before{content:"";width:6px;height:6px;margin:0 2px;border-radius:50%;background:var(--mark,#b1a1d2)}
 .account-row[data-tone=ok] .account-title:before{background:var(--mark,#38aa8d)}
 .account-row[data-tone=live] .account-title:before{background:var(--mark,#8259d3);box-shadow:0 0 0 3px #eee6ff}
 .account-row[data-tone=warn] .account-title:before{background:#d2774e;box-shadow:0 0 0 2px #ffebdf}
-.account-title:after,.account-more:after{content:"";width:5px;height:5px;margin:0 3px;border:solid currentColor;
+.account-expand:after,.account-more:after{content:"";width:5px;height:5px;margin:0 3px;border:solid currentColor;
   border-width:0 1.5px 1.5px 0;transform:rotate(45deg) translate(-1px,-1px)}
-.account-title:after{color:#9687b5}
-.account-title[aria-expanded=true]:after,.account-more[aria-expanded=true]:after{transform:rotate(225deg) translate(-1px,-1px)}
+.account-expand[aria-expanded=true]:after,.account-more[aria-expanded=true]:after{transform:rotate(225deg) translate(-1px,-1px)}
 .account-title .account-address{flex:1 1 auto;min-width:0;overflow-wrap:anywhere;font-weight:630;text-align:left;
   unicode-bidi:plaintext;color:var(--ink);user-select:text}
-.account-title[aria-expanded=false] .account-address{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.account-row[data-folded] .account-address{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .account-title .account-badge{flex:none;max-width:100%;font-size:10.5px;font-weight:550;line-height:16px;padding:1px 6px;
   border-radius:6px;background:#f1eef8;color:#6d6188;text-align:center;overflow-wrap:anywhere}
-.account-title[aria-expanded=false] .account-badge{max-width:48%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.account-row[data-folded] .account-badge{max-width:48%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .account-row[data-current] .account-title b{color:#59349d}
 .account-row[data-tone=live] .account-badge{color:#6741ad;background:#eee7ff}
 .account-row[data-tone=ok] .account-badge{color:#257660;background:#e3f6f1}
@@ -159,6 +161,7 @@ const xiAccountDirectoryCss=`
   .account-actions button{min-height:38px}
   .account-warm .account-more{width:36px}
   .account-title{min-height:30px}
+  .account-expand{width:30px;min-height:32px}
   .account-meter,.account-center[data-small-room] .account-meter{min-height:25px}
   .account-center .today{min-height:30px}
 }
@@ -189,7 +192,7 @@ const xiQuotaErrors={
   expired:'登录已失效，请重新登录。',network:'额度查询失败，请检查网络后重试。',busy:'有账号操作正在进行，请稍后再试。',
   missing:'服务没有返回可用的额度窗口。',storage:'无法访问本机账号数据，请稍后再试。',changed:'账号已变化，请核对列表后重试。',
   cancelled:'已取消登录。',limit:'最多可保存 12 个独立登录。',timeout:'操作超时，请重试。',throttled:'查询过于频繁，请稍后重试。',
-  current:'这是当前账号，可直接刷新。请在浏览器中选择其他账号。',duplicate:'该账号已添加，无需重复登录。',
+  unlinked:'请先在「管理」里登录此账号。',current:'这是当前账号，可直接刷新。请在浏览器中选择其他账号。',duplicate:'该账号已添加，无需重复登录。',
   mismatch:'邮箱或工作区不匹配，请选择对应账号重新登录。',binding:'未能核对 CC Switch 账号绑定。',
   ccClosed:'请打开 CC Switch，可最小化',
   ccPage:'打开 CC Switch 的 Codex 页或授权中心',
@@ -228,6 +231,10 @@ function xiAccountIcon(parent,name){
 }
 function xiAccountDirectory(ctx,{root,content,heading,count,asof,bubble,button,set,alias,update,blocked,busy,note,recheck,layout}){
   let catalog=null,managing=false,confirm='',active='',ticket='',cancelling=false,disposed=false,privateMode=false;
+  let nextProbe=0;
+  const queries=['refresh','refreshOne','retry','verify'];
+  const retry=button(content,'account-retry','重试失败账号',e=>run(e,'retry'));
+  retry.hidden=true;
   const preview=new Map();
   try{privateMode=ctx.storage.get('quota-private-v1')===true}catch{}
   const eye=button(heading,'account-privacy','',()=>{
@@ -322,7 +329,10 @@ function xiAccountDirectory(ctx,{root,content,heading,count,asof,bubble,button,s
     add.hidden=active==='login';abort.hidden=!add.hidden;
     abort.disabled=!ticket||cancelling;
     for(const b of entries.querySelectorAll('button'))b.disabled=waiting;
-    bubble.toggleAttribute('data-querying',active==='refresh');
+    const failed=catalog?.rows.filter(r=>!r.hidden&&r.issue&&(r.cc||r.current||r.linked)).length||0;
+    retry.hidden=!failed;retry.disabled=waiting;
+    if(failed)set(retry,active==='retry'?'正在重试…':'仅重试失败的 '+failed+' 个账号');
+    bubble.toggleAttribute('data-querying',queries.includes(active)||active==='warmOne');
   }
   function adopt(data,profile){
     const next=valid(data)&&(!profile||data.profile===profile)?data:null;
@@ -389,15 +399,27 @@ function xiAccountDirectory(ctx,{root,content,heading,count,asof,bubble,button,s
     if(managing)hint(value,error);
     else note(value,error,brief);
   }
-  async function run(e,op,key=''){
-    if(!allowed(e)||active||blocked()||!catalog)return;
+  function due(now){
+    if(!catalog||now<nextProbe||active||blocked()||managing||disposed||document.hidden||
+       document.hasFocus?.()===false||bubble.hasAttribute('data-warm-menu'))return false;
+    nextProbe=now+3000;
+    if(!catalog.rows.some(r=>!r.hidden&&r.resetOptions?.verify&&Number.isFinite(r.nextCheck)&&r.nextCheck<=now))return false;
+    // The backend independently checks the saved consent, revision and time.
+    nextProbe=now+60000;
+    run(null,'verify');return true;
+  }
+  async function run(e,op,key='',options){
+    if((op==='verify'?e!==null:!allowed(e))||active||blocked()||!catalog||disposed)return;
     const requested=catalog.revision;
     active=op;ticket='';confirm='';cancelling=false;busy();sync();
-    tell(({refresh:'正在刷新账号额度…',login:'正在打开官方登录页…',remove:'正在移除…',restore:'正在恢复…'})[op]);
+    const progress=({refresh:'正在刷新账号额度…',refreshOne:'正在刷新此账号…',retry:'正在重试失败的账号…',
+      warmOne:'正在预热此账号…',login:'正在打开官方登录页…',remove:'正在移除…',restore:'正在恢复…'})[op];
+    if(progress)tell(progress);
     let result,again=false;
     try{
-      result=await call({op,revision:requested,key});
-      const end=Date.now()+(op==='login'?370000:155000);
+      result=await call({op,revision:requested,key,...(queries.includes(op)?{resetDetails:true}:{}),
+        ...(op==='resetPrefs'?{options}:{})});
+      const end=Date.now()+(op==='login'?370000:295000);
       while(result?.state==='running'&&result.ticket&&Date.now()<end){
         ticket=result.ticket;
         if(disposed){if(op==='login')call({op:'cancel',ticket}).catch(()=>{});return}
@@ -405,8 +427,9 @@ function xiAccountDirectory(ctx,{root,content,heading,count,asof,bubble,button,s
         if(cancelling)tell('正在取消登录…');
         else if(result.phase==='browser')tell('请在浏览器中登录要添加的账号，完成后会自动返回此列表。');
         else if(result.phase==='checking')tell('登录成功，正在核对邮箱和额度…');
+        else if(result.phase==='warming')tell(op==='warmOne'?'正在预热此账号…':'已确认额度恢复，正在预热…');
         else if(result.phase==='reading'&&result.total){
-          tell('已查询 '+result.done+'/'+result.total+' 个账号…');
+          if(op!=='verify')tell('已查询 '+result.done+'/'+result.total+' 个账号…');
           if(result.revision===requested&&catalog?.revision===requested&&Array.isArray(result.completed)&&result.completed.length>preview.size){
             for(const row of result.completed)preview.set(row.key,row);
             update();
@@ -424,19 +447,27 @@ function xiAccountDirectory(ctx,{root,content,heading,count,asof,bubble,button,s
       }else{
         preview.clear();adopt(result,catalog?.profile);
         update();
-        if(op==='refresh'){
+        if(queries.includes(op)){
           const bits=[(!result.failed&&result.ccUpdated&&result.ccUpdated===result.updated?'CC Switch ':'')+'已刷新 '+result.updated+' 个'];
           if(result.failed)bits.push(result.failed+' 个失败，保留快照');
           if(result.unlinked)bits.push(result.unlinked+' 个待登录');
           const tip=xiQuotaErrors[result.ccIssue];
-          tell(bits.join(' · ')+(tip?'\n'+tip:''),!!result.failed,!tip&&bits.length===1);
-        }else{
+          if(op!=='verify'||result.failed)tell(bits.join(' · ')+(tip?'\n'+tip:''),!!result.failed,!tip&&bits.length===1);
+        }else if(op==='resetPrefs'){
+          nextProbe=0;
+        }else if(op!=='warmOne'){
           draw(result.added||key);
           if(result.pending)tell('已登录，暂时无法查询额度。请稍后点「刷新额度」。',true);
           else tell(op==='login'?'已登录，额度已更新。':op==='restore'?'已恢复到账号中心。':'已从账号中心移除。');
         }
+        if(result.warmResult){
+          const warm=result.warmResult;
+          tell((op==='warmOne'?'':'恢复后预热 · ')+xiResetWarmResult(warm),!['ready','skipped'].includes(warm.state));
+          again=true;
+        }
         if(result.cleanupPending)tell('账号列表已更新，旧登录文件仍被占用。下次操作时会重试清理。',true);
       }
+      return result;
     }catch{
       if(!disposed)tell('暂时无法连接账号服务，请稍后重试。',true);
     }finally{
@@ -453,7 +484,8 @@ function xiAccountDirectory(ctx,{root,content,heading,count,asof,bubble,button,s
     if(confirm){const key=confirm;confirm='';draw(key)}
     else if(!active)show(false);
   },true);
-  return {adopt,merge,describe,address,remark,show,sync,run,enabled:()=>!!catalog,managing:()=>managing,
+  return {adopt,merge,describe,address,remark,show,sync,run,due,querying:()=>queries.includes(active),
+    bound:()=>!!catalog?.profile&&!catalog.detached,enabled:()=>!!catalog,managing:()=>managing,
     active:()=>active,number:()=>catalog?catalog.rows.filter(r=>!r.hidden).length:4,
     dispose(){
       disposed=true;

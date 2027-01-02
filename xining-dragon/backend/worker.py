@@ -1225,6 +1225,153 @@ def _quota_cli():
     raise _QuotaProblem('client')
 
 
+def _quota_credits(raw):
+    """Only allowlisted summary fields. IDs and texts are not used for display or persisted."""
+    info = raw.get('rateLimitResetCredits')
+    if not isinstance(info,dict):
+        return None
+    count = info.get('availableCount')
+    if type(count) is not int or not 0 <= count <= 1000000:
+        return None
+    details = info.get('credits')
+    dates, seen = [], set()
+    for item in details if isinstance(details,list) else ():
+        if not isinstance(item,dict) or item.get('status')!='available' or 'expiresAt' not in item:
+            continue
+        credit_id = item.get('id')
+        if isinstance(credit_id,str):
+            if credit_id in seen:
+                continue
+            seen.add(credit_id)
+        expiry = item['expiresAt']
+        if expiry is None:
+            dates.append(None)
+        elif type(expiry) is int and 0<expiry<253402300800:
+            dates.append(expiry*1000)
+    dates.sort(key=lambda value:(value is None,value))
+    return dict(count=count,expires=dates[:min(16,count)],source='codex')
+
+
+def _cc_credit_day(text,now):
+    # CC Switch's localized date omits the year for this year and has no time of day.
+    import datetime
+    today = datetime.date.fromtimestamp(now/1000)
+    try:
+        match = re.fullmatch(r'(?:(\d{4})年)?(\d{1,2})月(\d{1,2})日',text)
+        if match:
+            y,m,d = match.groups()
+        else:
+            match = re.fullmatch(r'([a-z]{3,4})\.?\s+(\d{1,2})(?:,\s*(\d{4}))?',text,re.I)
+            if not match:
+                return None
+            name,d,y = match.groups()
+            m = 'jan feb mar apr may jun jul aug sep oct nov dec'.split().index(name.lower()[:3])+1
+        day = datetime.date(int(y or today.year),int(m),int(d))
+        return day.isoformat() if day>=today else None
+    except ValueError:
+        return None
+
+
+_CC_MORE_RESETS = (r'查看\s*([0-9]{1,6})\s*次(?:重置|重設)各自的到期(?:时间|時間)',
+                   r'Show when each of the ([0-9]{1,6}) resets expires')
+
+
+def _cc_credits(text,now):
+    """Only the matched account card's explicit saved-reset label, never a period countdown."""
+    matchers = (r'(?:限额|限額)?(?:重置|重設)\s*(?:剩余|剩餘)?\s*([0-9]{1,6})\s*次',
+                r'\bresets(?:\s+left)?\s*:?\s*([0-9]{1,6})(?![\w%:./-]|\s*(?:%|h(?:ours?)?\b|m(?:in(?:ute)?s?)?\b|d(?:ays?)?\b))')
+    matchers += _CC_MORE_RESETS
+    counts = {int(x) for pat in matchers for x in re.findall(pat,text,re.I)}
+    if len(counts)!=1:
+        return None
+    count = counts.pop()
+    info = dict(source='cc',count=count,expires=[])
+    if not count:
+        return info
+    # A credit expiry must be on the same detail line as the credit count.
+    for line in text.splitlines():
+        if not any(re.search(p,line,re.I) for p in matchers):
+            continue
+        when = re.search(r'最早\s*((?:\d{4}年)?\d{1,2}月\d{1,2}日)\s*到期|'
+                         r'\bnext expires\s+([a-z]{3,4}\.?\s+\d{1,2}(?:,\s*\d{4})?)',line,re.I)
+        if when:
+            day = _cc_credit_day(when[1] or when[2],now)
+            if day:
+                info['day'] = day
+                break
+        if re.search(r'不会过期|不會過期|\bno expiry\b',line,re.I):
+            info['noExpiry'] = True
+    return info
+
+
+def _quota_bounds(w):
+    end = w.get('reset')
+    if not end:
+        return 0,0
+    if w.get('underMinute'):
+        return w.get('at') or end-60000,end
+    return end,end+w.get('approx',0)*60000
+
+
+def _quota_reset_settings(saved,profile,slot):
+    settings = saved.get('resetOptions') or {}
+    return dict(notify=settings.get('notify') is not False, verify=settings.get('verify') is True,
+                warm=bool(slot and profile and settings.get('profile')==profile and
+                          settings.get('warm') is True))
+
+
+def _quota_next_check(saved):
+    # A rounded CC reset is verified only after the upper bound. An attempt,
+    # including a failed one, consumes that poll across all renderer windows.
+    anchor = max(saved.get('attempt',0),saved.get('checked',0))
+    deadlines = [_quota_bounds(w)[1]+3000 for w in saved.get('windows',[]) if w.get('reset')]
+    return min([anchor+1800000]+[t for t in deadlines if t>anchor])
+
+
+def _quota_recoveries(prior,latest):
+    """Compare successive confirmed snapshots of the same account, source and window."""
+    if prior.get('source')!=latest.get('source'):
+        return []
+    at = latest['checked']
+    old = {w['minutes']:w for w in prior.get('windows',[])}
+    events = []
+    for w in latest['windows']:
+        minutes = w['minutes']
+        before = old.get(minutes)
+        if not before or not 0<at-before['at']<=minutes*60000:
+            continue
+        gain = before['used']-w['used']
+        if gain<=0:
+            continue
+        lo,hi = _quota_bounds(before)
+        full = w['used']==0 and before['used']>=1
+        # A reset might be global, redeemed by the user, or an allocation change.
+        # The usage snapshot cannot identify its issuer. Do not label it as such.
+        if full and lo and at<lo-3000:
+            kind = 'early'
+        elif hi and at>=hi and (not w.get('reset') or _quota_bounds(w)[0]>hi):
+            kind = 'period'
+        else:
+            kind = 'gain'
+        events.append(dict(at=at,minutes=minutes,kind=kind,before=round(100-before['used'],2),
+                           after=round(100-w['used'],2),source=latest['source']))
+    return events
+
+
+def _quota_can_warm(events,latest,official):
+    # A credit arriving, an estimated timer or healthy-looking percentages
+    # alone are not evidence that the account is permitted to make requests.
+    if not official or official.get('allowed') is not True or latest.get('restricted'):
+        return False
+    if not any(e['kind'] in ('early','period') and e['minutes']==300 and e['after']==100 for e in events):
+        return False
+    for snapshot in (latest,official):
+        by_minutes = {w['minutes']:w for w in snapshot['windows']}
+        if not (by_minutes.get(300,{}).get('used')==0 and by_minutes.get(10080,{}).get('used',100)<100):
+            return False
+    return True
+
+
 def _quota_windows(data, now):
     # Never substitute a model-specific allowance for the normal Codex window.
     buckets = data.get('rateLimitsByLimitId')
@@ -1389,13 +1536,21 @@ class _QuotaClient:
         if expected and email.casefold()!=expected.casefold():
             raise _QuotaProblem('mismatch')
         try:
-            raw = self.call('account/rateLimits/read',dict(excludeResetCreditDetails=True))
+            raw = self.call('account/rateLimits/read',dict(excludeResetCreditDetails=False))
             checked = int(time.time()*1000)
             if self.identity() != (email,user):
                 raise _QuotaProblem('changed')
+            credits = _quota_credits(raw)
+            try:
+                windows = _quota_windows(raw,checked)
+            except _QuotaProblem:
+                if not credits:
+                    raise
+                windows = []
+            allowed = raw.get('ordinaryUsageAllowed')
             return dict(email=email,user=user,source='codex',identity=_quota_id('scope',user,raw.get('accountId')),
-                        checked=checked,windows=_quota_windows(raw,checked),
-                        restricted=raw.get('ordinaryUsageAllowed') is False)
+                        checked=checked,windows=windows,resetCredits=credits,
+                        allowed=allowed is True,restricted=allowed is False)
         except _QuotaProblem as exc:
             # A verified sign-in can outlive a transient failure of the usage service.
             if after_login and str(exc) in ('timeout','network','throttled','missing'):
@@ -1436,7 +1591,9 @@ class _QuotaStore:
         import tempfile,win32crypt
         self.validate_root()
         data['generation'] += 1
-        content = win32crypt.CryptProtectData(json.dumps(data,allow_nan=False).encode(),None,None,None,None,1)
+        content = win32crypt.CryptProtectData(json.dumps(data,allow_nan=False,separators=(',',':')).encode(),None,None,None,None,1)
+        if len(content)>512*1024:
+            raise _QuotaProblem('storage')
         with tempfile.NamedTemporaryFile(dir=self.root,delete=False) as f:
             tmp = Path(f.name)
             f.write(content)
@@ -1544,7 +1701,11 @@ class _QuotaStore:
         for row in rows:
             saved = data['entries'].get(row['key'],{})
             row['linked'] = bool(saved.get('session'))
-            for name in ('checked','windows','issue','restricted','source'):
+            row['resetOptions'] = _quota_reset_settings(saved,profile,row.get('slot'))
+            if (row['resetOptions']['verify'] and not row['hidden']
+                    and (row.get('cc') or row['current'] or row['linked'])):
+                row['nextCheck'] = _quota_next_check(saved)
+            for name in ('checked','windows','issue','restricted','source','resetCredits','resetLog','allowed'):
                 if name=='issue' and not row['current'] and not row['linked'] and not row.get('cc'):
                     continue
                 if name in saved:
@@ -1553,7 +1714,7 @@ class _QuotaStore:
 
 
 # The stock CC Switch desktop client owns its session. Use only its public
-# Windows accessibility controls on an explicit refresh. No webview debugging,
+# Windows accessibility controls on refresh or an opted-in check. No webview debugging,
 # credentials, simulated input, foreground activation or provider switching.
 class _CCDesktop:
     BUTTON, PROGRESS, TEXT, GROUP, DOCUMENT = 50000, 50012, 50020, 50026, 50030
@@ -1703,13 +1864,14 @@ def _cc_rows(controls, targets):
         if email:
             by_email[email] = row if email not in by_email else None
     out,seen = {},set()
-    def accept(row,button,kind,windows,fresh):
+    def accept(row,button,kind,windows,fresh,credit_text):
         key = row['key']
         if key in seen:
             out.pop(key,None)
             return
         seen.add(key)
-        out[key] = dict(slot=row.get('slot'),kind=kind,button=button,windows=windows,fresh=fresh)
+        out[key] = dict(slot=row.get('slot'),kind=kind,button=button,windows=windows,fresh=fresh,
+                        resetCredits=_cc_credits(credit_text,now))
     pages = [node.name for node in controls if node.kind==_CCDesktop.BUTTON and node.selected]
     if len(pages)!=1:
         return {}
@@ -1732,7 +1894,7 @@ def _cc_rows(controls, targets):
                 hints = node.help.splitlines()
                 windows = _cc_windows(node.name,hints,now)
                 fresh = any(s in node.help.casefold() for s in _CC_NOW)
-                accept(header,node,'card',windows,fresh)
+                accept(header,node,'card',windows,fresh,node.name+'\n'+node.help)
             header = None
     elif page in _CC_AUTH:
         # Only the ChatGPT group. The global "refresh all" also contacts other
@@ -1743,15 +1905,20 @@ def _cc_rows(controls, targets):
         group = controls[start+1:]
         if not any(n.aid=='auth-add-chatgpt' for n in group):
             return {}
-        active,meters,hints,fresh = None,[],[],False
+        active,meters,hints,fresh,labels = None,[],[],False,[]
         for node in group:
             if node.aid.startswith('auth-add-') and node.aid!='auth-add-chatgpt':
                 break
             if node.kind==_CCDesktop.TEXT and _quota_email(node.name):
                 active = by_email.get(node.name.casefold())
-                meters,hints,fresh = [],[],False
+                meters,hints,fresh,labels = [],[],False,[]
             if not active:
                 continue
+            if node.kind in (_CCDesktop.TEXT,_CCDesktop.GROUP,_CCDesktop.PROGRESS):
+                labels.extend((node.name,node.help))
+            # The multi-reset disclosure is labelled separately. It is read only.
+            if node.kind==_CCDesktop.BUTTON and any(re.fullmatch(p,node.name,re.I) for p in _CC_MORE_RESETS):
+                labels.append(node.name)
             if node.kind==_CCDesktop.GROUP and node.help:
                 hints.append(node.help)
             if node.kind==_CCDesktop.PROGRESS:
@@ -1760,7 +1927,7 @@ def _cc_rows(controls, targets):
                 fresh = True
             if node.kind==_CCDesktop.BUTTON and _cc_login(node.name):
                 if active['email'].casefold()==_cc_login(node.name):
-                    accept(active,node,'account',_cc_windows('\n'.join(meters),hints,now),fresh)
+                    accept(active,node,'account',_cc_windows('\n'.join(meters),hints,now),fresh,'\n'.join(labels))
                 active = None
     return out
 
@@ -1814,7 +1981,7 @@ def _cc_query(desktop, targets, stop):
             if item['fresh'] and item['windows']:
                 del waiting[key]
                 yield route,dict(email=route['email'],source='cc',windows=item['windows'],
-                                 checked=item['windows'][0]['at'],restricted=False)
+                                 checked=item['windows'][0]['at'],restricted=False,resetCredits=item['resetCredits'])
             elif time.monotonic()-at>1:
                 del waiting[key]
                 yield route,{'issue':'ccUnavailable'}
@@ -1881,62 +2048,150 @@ class _QuotaDirectory:
         except (OSError,ValueError,KeyError):
             return {'issue':'client'}
 
-    def _refresh(self, data, view):
+    def _refresh(self, data, view, op='refresh', target=None, details=False):
         from concurrent.futures import ThreadPoolExecutor, as_completed
+        now = int(time.time()*1000)
         shown = [a for a in view['rows'] if not a['hidden']]
+        if op=='refreshOne':
+            if not target or target['hidden']:
+                raise _QuotaProblem('changed')
+            shown = [target]
+        elif op=='retry':
+            shown = [a for a in shown if a.get('issue')]
+        elif op=='verify':
+            shown = [a for a in shown if a.get('nextCheck') is not None and a['nextCheck']<=now]
         work = [a for a in shown if a.get('cc') or a['current'] or a['linked']]
         counts = dict(updated=0,failed=0,unlinked=len(shown)-len(work),ccUpdated=0)
         if not work:
             return counts
-        completed = []
-        def finish(row,result):
+        completed, recovered = [], []
+        def finish(row,result,official=None):
             record = data['entries'].setdefault(row['key'],{})
             if 'issue' in result:
                 counts['failed']+=1
                 if result['issue'].startswith('cc'):
                     counts.setdefault('ccIssue',result['issue'])
+                record['issue'] = result['issue']
             else:
                 counts['updated']+=1
                 if result.get('source')=='cc':
                     counts['ccUpdated']+=1
+                    # CC Switch remains authoritative for the displayed windows.
+                    # A separately verified official read can add exact credit dates.
+                    result['allowed'] = False
+                    if official and not official.get('issue'):
+                        result.update({k:official[k] for k in ('user','identity','allowed') if k in official})
+                        if official.get('resetCredits') is not None:
+                            result['resetCredits'] = official['resetCredits']
+                        result['restricted'] = bool(official.get('restricted'))
+                else:
+                    official = result
+                # A stand-alone current login has a fixed row key. A different
+                # identity must never inherit the old history or background consent.
+                if any(record.get(k) and result.get(k) and record[k]!=result[k] for k in ('user','identity')):
+                    record.clear()
+                events = _quota_recoveries(record,result)
+                previous = record.get('resetCredits') or {}
+                current = result.get('resetCredits') or {}
+                old_count,new_count = previous.get('count'),current.get('count')
+                if (old_count is not None and new_count is not None and new_count>old_count
+                        and previous.get('source')==current.get('source')):
+                    events.insert(0,dict(kind='grant',at=result['checked'],before=old_count,after=new_count))
+                saved = [e for e in record.get('resetLog',[]) if e['at']>=now-30*86400000]
+                record['resetLog'] = (events+saved)[:8]
+                if (not record.get('issue') and row.get('slot') and row['resetOptions']['warm'] and
+                        _quota_can_warm(events,result,official)):
+                    recovered.append(row)
                 record.pop('issue',None)
-                # No identity metadata or credentials in partial results.
+                record.pop('resetCredits',None)
+                record.update(result)
+                # No identity metadata, credit IDs or credentials in partial results.
                 if row['email'].casefold()==result['email'].casefold():
                     completed.append(dict(key=row['key'],windows=result['windows'],source=result['source'],
-                                          checked=result['checked'],restricted=result['restricted']))
-            record.update(result)
+                                          checked=result['checked'],restricted=result['restricted'],
+                                          resetCredits=result.get('resetCredits')))
+            record['attempt'] = int(time.time()*1000)
             self.report(dict(phase='reading',done=counts['updated']+counts['failed'],total=len(work),
                              revision=view['revision'],completed=completed[:]))
 
-        # The stock app owns managed sessions. Only if its UI is unavailable
-        # can the primary client or an existing isolated login supply the row.
-        managed = [a for a in work if a.get('cc')]
-        jobs,exe = {},None
+        # Never select a look-alike card just because a retry targets fewer accounts.
+        emails = [r['email'].casefold() for r in view['rows'] if r.get('cc')]
+        managed, jobs, supplements, exe = [], {}, {}, None
         with ThreadPoolExecutor(max_workers=4) as pool:
             def direct(row):
                 nonlocal exe
                 try:
                     exe = exe or _quota_cli()
                 except _QuotaProblem as exc:
-                    finish(row,dict(issue=str(exc)))
-                    return
+                    return pool.submit(dict,issue=str(exc))
                 prior = data['entries'].get(row['key'],{})
-                jobs[pool.submit(self._fetch,exe,row,prior)] = row
+                return pool.submit(self._fetch,exe,row,prior)
             for row in work:
                 if not row.get('cc'):
-                    direct(row)
+                    jobs[direct(row)] = (row,None)
+                elif emails.count(row['email'].casefold())!=1:
+                    finish(row,dict(issue='mismatch'))
+                else:
+                    managed.append(row)
+                    if (details or row['resetOptions']['warm']) and (row['current'] or row['linked']):
+                        supplements[row['key']] = direct(row)
             if managed:
                 for row,result in _cc_read(managed,self.stop):
-                    if 'issue' in result and (row['current'] or row['linked']) and not self.stop.is_set():
-                        direct(row)
-                    else:
+                    task = supplements.get(row['key'])
+                    if task is None and 'issue' in result and (row['current'] or row['linked']) and not self.stop.is_set():
+                        task = direct(row)
+                    if task is None:
                         finish(row,result)
-                    for task in [t for t in jobs if t.done()]:
-                        finish(jobs.pop(task),task.result())
+                    else:
+                        jobs[task] = (row,result)
             for task in as_completed(jobs):
-                finish(jobs[task],task.result())
+                row,cc = jobs[task]
+                official = task.result()
+                if cc and 'issue' not in cc:
+                    finish(row,cc,official)
+                else:
+                    finish(row,official)
+        # Commit evidence before a possible model submission. Only this transition
+        # authorizes a warmup. A crash, a remount or a retry cannot replay it.
         self._persist(data,view['revision'])
+        if recovered and not self.stop.is_set():
+            self.report(dict(phase='warming',total=len(recovered)))
+            counts['warmResult'] = self._warm(view,recovered,automatic=True)
         return counts
+
+    def _warm(self, view, rows, automatic=False):
+        import warm_plan as warm
+        profile = view.get('profile')
+        if not profile or view.get('detached') or not rows or not warm.stack_selected():
+            return dict(state='binding',sent=0)
+        slots = [r.get('slot') for r in rows]
+        if (any(type(v) is not int or v not in (1,2,3,4) for v in slots)
+                or len(set(slots))!=len(slots) or any(not row.get('email') for row in rows)):
+            return dict(state='binding',sent=0)
+        current = self.store.view(self.store.read())
+        active = {r['key']:r for r in current['rows'] if not r['hidden']}
+        if profile!=current['profile'] or any(active.get(r['key'],{}).get('slot')!=r['slot'] for r in rows):
+            return dict(state='binding',sent=0)
+        if automatic and any(not active[r['key']]['resetOptions']['warm'] or
+                             not 0<=int(time.time()*1000)-active[r['key']].get('checked',0)<120000 for r in rows):
+            return dict(state='skipped',sent=0)
+        return warm.stack_execute(False,origin='recovery' if automatic else 'manual',
+                                  selected=tuple(slots),expected_profile=profile)
+
+    def _settings(self,data,view,row,settings):
+        if (not isinstance(settings,dict) or set(settings)!={'notify','verify','warm'}
+                or any(type(v) is not bool for v in settings.values())):
+            raise _QuotaProblem('invalid')
+        if settings['verify'] and not (row.get('cc') or row['linked'] or row['current']):
+            raise _QuotaProblem('unlinked')
+        if settings['warm'] and (not row.get('slot') or not view['profile'] or view['detached']
+                                 or not (row['current'] or row['linked'])):
+            raise _QuotaProblem('binding')
+        record = data['entries'].setdefault(row['key'],{})
+        record['resetOptions'] = dict(settings,profile=view['profile'] if settings['warm'] else '')
+        if settings['verify'] and not row['resetOptions']['verify']:
+            record['attempt'] = int(time.time()*1000)
+        self._persist(data,view['revision'])
 
     def _add(self, data, view, target):
         import uuid
@@ -1971,6 +2226,9 @@ class _QuotaDirectory:
                 self.store.retire(data,old['session'])
             if result.get('issue'):
                 result = {**old,**result}
+            for field in ('resetOptions','resetLog'):
+                if field in old:
+                    result[field] = old[field]
             data['entries'][key] = dict(result,session=uid)
             data['hidden'] = [v for v in data['hidden'] if v!=key]
             self._persist(data,view['revision'])
@@ -1984,7 +2242,9 @@ class _QuotaDirectory:
         op = args.get('op')
         if op=='status':
             return self.store.view(self.store.read())
-        if op not in ('login','refresh','remove','restore'):
+        if op not in ('login','refresh','refreshOne','retry','verify','warmOne','resetPrefs','remove','restore'):
+            raise _QuotaProblem('invalid')
+        if op in ('refresh','retry','verify') and args.get('key'):
             raise _QuotaProblem('invalid')
         with self.store.lock():
             data = self.store.read()
@@ -1997,8 +2257,15 @@ class _QuotaDirectory:
                 raise _QuotaProblem('changed')
             self.store.clean_retired(data)
             detail = {}
-            if op=='refresh':
-                detail = self._refresh(data,view)
+            if op in ('refresh','refreshOne','retry','verify'):
+                detail = self._refresh(data,view,op,row,op!='refresh' or args.get('resetDetails') is True)
+            elif op in ('warmOne','resetPrefs'):
+                if not row or row['hidden']:
+                    raise _QuotaProblem('changed')
+                if op=='warmOne':
+                    detail['warmResult'] = self._warm(view,[row])
+                else:
+                    self._settings(data,view,row,args.get('options'))
             elif op=='login':
                 detail = self._add(data,view,row)
             elif op in ('remove','restore'):

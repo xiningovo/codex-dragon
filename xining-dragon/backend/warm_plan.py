@@ -308,7 +308,7 @@ def entries(db, before=0, limit=None):
                          ORDER BY at DESC,id DESC LIMIT ?""",
                       (before, before, limit or -1))
     for ident, at, origin, ms, resumed, imported, smart in rows:
-        if origin not in ("scheduled", "manual") or type(at) is not int:
+        if origin not in ("scheduled", "manual", "recovery") or type(at) is not int:
             continue
         parts = []
         for slot, state, cost, tokens, retries, reason, submitted in db.execute(
@@ -355,7 +355,7 @@ def statistics():
         rows = db.execute("""
             SELECT i.slot,i.state,i.ms,i.tokens,i.submitted,b.at
             FROM items i JOIN batches b ON b.id=i.batch
-            WHERE b.origin IN ('manual','scheduled') AND b.at >= ?
+            WHERE b.origin IN ('manual','scheduled','recovery') AND b.at >= ?
         """, (now-30*DAY,)).fetchall()
     def bucket():
         return dict(sent=0, success=0, skipped=0, unsent=0, pending=0,
@@ -809,7 +809,7 @@ def retry_gateways(db, ident, items, scope, routes, hints, job, deadline):
             queue.append((time.monotonic()+max(GATEWAY_DELAYS[attempt], hint[1]), i, attempt+1))
 
 
-def stack_batch(db, slots, origin, resumed, smart=False, job=None):
+def stack_batch(db, slots, origin, resumed, smart=False, job=None, expected_profile=None):
     import threading
     from concurrent.futures import ThreadPoolExecutor, as_completed
     at, started = millis(), time.perf_counter_ns()
@@ -896,6 +896,8 @@ def stack_batch(db, slots, origin, resumed, smart=False, job=None):
                     if job and not connected():
                         raise PlanError("offline")
                     scope = quota_scope()
+                    if expected_profile is not None and scope.hex()!=expected_profile:
+                        raise PlanError("binding")
                     # Durably reserve before releasing any worker. A crash or
                     # timeout leaves the cooldown intact and the result unknown.
                     with (locked(wait=5) if job else nullcontext()), db:
@@ -958,7 +960,8 @@ def stack_batch(db, slots, origin, resumed, smart=False, job=None):
     return finish_batch(db, at, started, origin, resumed, items, ident, results, smart, job)
 
 
-def stack_execute(offline, slot=None, origin="manual", resumed=False, smart=False, job=None):
+def stack_execute(offline, slot=None, origin="manual", resumed=False, smart=False, job=None,
+                  *, selected=None, expected_profile=None):
     try:
         if offline:
             return stack_audit()
@@ -972,6 +975,14 @@ def stack_execute(offline, slot=None, origin="manual", resumed=False, smart=Fals
             try:
                 with locked("managed.lock"):
                     acquired = True
+                    if selected is not None:
+                        # Only verified slot bindings from the quota worker can use this path.
+                        if (not selected or any(type(i) is not int or i not in ROUTES for i in selected)
+                                or len(set(selected))!=len(selected) or not expected_profile
+                                or quota_scope().hex()!=expected_profile):
+                            raise PlanError("binding")
+                        with ledger() as db:
+                            return stack_batch(db,selected,origin,resumed,expected_profile=expected_profile)
                     with ledger() as db:
                         return stack_batch(db, ROUTES if slot is None else (slot,), origin, resumed, smart, job)
             except PlanError as exc:
@@ -1101,8 +1112,14 @@ class Scheduler:
         task = self.current()
         if not task or not task.Enabled or not SCRIPT.is_file():
             return False
-        if (stack_selected() or managed_selected() or tool()[1]) and SCRIPT.read_bytes() != Path(__file__).read_bytes():
-            return False
+        if stack_selected() or managed_selected() or tool()[1]:
+            scheduled = SCRIPT.read_bytes()
+            # The 1.76 scheduler has the same timed execution path. This update
+            # only adds interactive commands and history readers. Keep the
+            # installed task intact. Remove this pin when scheduled logic changes.
+            if (scheduled != Path(__file__).read_bytes() and
+                    hashlib.sha256(scheduled).hexdigest() != "bb3a453b7033630cd1aa177c38bd53c317c27db80040aa10acc0906627c4ff6b"):
+                return False
         if stack_selected() and (task.Definition.Settings.MultipleInstances != 1 or
                                  task.Definition.Settings.ExecutionTimeLimit not in ("PT65M", "PT1H5M")):
             return False

@@ -933,7 +933,7 @@ function xiWarmBoard(ctx,ui,card,btn,refresh,profiles){
     const skip=items.filter(r=>['cooldown','active','exhausted','unknown'].includes(r.state)).length;
     const known=items.every(r=>Number.isFinite(r.tokens)||['cooldown','offline','binding','disconnected','unsent','active','exhausted','unknown'].includes(r.state));
     const amount=known?items.reduce((n,r)=>n+(r.tokens||0),0).toLocaleString()+' Token':'Token 未知';
-    el('b','',(row.origin==='scheduled'?(row.resumed?'定时补跑':'定时'):'手动')+(row.smart?' · 智能':''),line);
+    el('b','',(row.origin==='scheduled'?(row.resumed?'定时补跑':'定时'):row.origin==='recovery'?'恢复后预热':'手动')+(row.smart?' · 智能':''),line);
     el('span','',stamp(row.at),line);
     const count=el('b','',skip===items.length?'未发送':ok+'/'+items.length+' 成功',line);
     count.dataset.tone=ok===items.length?'ok':ok+skip===items.length?'':'warn';

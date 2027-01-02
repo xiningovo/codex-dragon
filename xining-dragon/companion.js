@@ -82,7 +82,7 @@ function xiQuotaRows(limits,now){
   });
 }
 // The quota list is editable. Warmup always uses the separately pinned routes.
-// Local file changes trigger a read. Only a trusted click can start a model request.
+// Passive local observations never send. Recovery warmups need separate per-account consent.
 function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,localRows,openDetail){
   const root=el('div','account-root','',bubble);
   bubble.insertBefore(root,daily);root.hidden=true;
@@ -228,13 +228,13 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
   }
   function busy(){
     const pending=reading||!!writing||!!directory.active();
-    const live=directory.enabled(),query=directory.active()==='refresh';
+    const live=directory.enabled(),query=directory.querying();
     reload.disabled=pending||live&&!directory.number();
     smart.disabled=pending||health!=='ready';
     manualState(Date.now());
     set(checkText,query?'刷新中…':reading?'核对中…':live?'刷新额度':'全部检查');
     if(!root.hidden){
-      reload.title=live?'刷新列表中所有账号的额度，不会预热或重置额度':'核对本机路由，重读额度快照';
+      reload.title=live?'查询列表中所有账号的额度。仅已开启恢复后预热的账号会在核实恢复后预热。':'核对本机路由，重读额度快照';
       reload.setAttribute('aria-label',checkText.textContent);
     }
     reload.setAttribute('aria-busy',String(query||reading));
@@ -249,9 +249,13 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
   }
   function make(a){
     const row=el('div','account-row','',list);row.dataset.slot=String(a.slot);
-    const head=button(row,'account-title','',()=>{toggle.set(a.slot,details.hidden);paint(Date.now())});
+    const top=el('div','account-row-top','',row);
+    const head=button(top,'account-title','',()=>openDetail(a.slot,-1,head));
+    head.setAttribute('aria-haspopup','dialog');
     const identity=el('span','account-identity','',head);
     const name=el('b','account-address','',identity),badge=el('span','account-badge','',identity);
+    const credit=el('span','account-credit','',identity);
+    const fold=button(top,'account-expand','',()=>{toggle.set(a.slot,details.hidden);paint(Date.now())});
     const details=el('div','account-lines','',row);
     const lines=['5 小时','每周'].map((label,i)=>{
       const item=button(details,'account-meter','',()=>openDetail(a.slot,i,item));
@@ -259,7 +263,7 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
       const bar=el('i','','',el('span','allow-track','',item));
       return {item,bar,text:el('b','','',item),time:el('time','','',item),label};
     });
-    return {row,head,name,badge,details,lines,account:a};
+    return {row,head,name,badge,credit,fold,details,lines,account:a};
   }
   function readings(slot,now){
     const a=cells.get(slot)?.account;
@@ -298,15 +302,19 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
     const marks=[];
     for(const row of list.children){
       if(!row.dataset.slot)continue;
-      const {head,badge,name,details,lines,account:a}=cells.get(Number(row.dataset.slot))||cells.get(row.dataset.slot);
+      const {head,badge,name,credit,fold,details,lines,account:a}=cells.get(Number(row.dataset.slot))||cells.get(row.dataset.slot);
       const rows=readings(a.slot,now),period=rows[0],latest=a.last?.state;
       const active=period?.left!=null&&period.reset>now;
       const missing=!a.quota&&health!=='ready'&&health!=='busy';
       const alert=!!a.quota?.issue||a.online&&a.quota?.restricted||rows.some(r=>r?.left===0)||
         !a.online&&['limited','rejected','invalid','transport','interrupted','unsent','offline'].includes(latest);
       const expanded=toggle.get(a.slot)??(!compact||marks.length<2);
-      details.hidden=!expanded;head.setAttribute('aria-expanded',String(expanded));
-      const email=title(a);
+      details.hidden=!expanded;fold.setAttribute('aria-expanded',String(expanded));row.toggleAttribute('data-folded',!expanded);
+      const email=title(a),gift=xiResetCreditText(a.quota,now);
+      const more=(expanded?'收起':'展开')+' '+email+' 的额度';
+      if(fold.title!==more){fold.title=more;fold.setAttribute('aria-label',more)}
+      credit.hidden=!gift.badge;set(credit,gift.badge||'');credit.toggleAttribute('data-soon',!!gift.soon);
+      credit.title=gift.badge?gift.note:'';
       if(name.textContent!==email){
         // Prefer a line break at the domain boundary to splitting the last few letters.
         const at=email.indexOf('@');
@@ -320,10 +328,12 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
       marks.push({badge,status,current:a.current&&!!a.quota});
       row.toggleAttribute('data-current',!!a.current);
       const meta=[email,a.quota?directory.remark(a.quota):'',a.current?'当前账号':'',status,
-        a.quota?.cc?'由 CC Switch 托管，无需重复登录':'',xiQuotaErrors[a.quota?.issue],
+        gift.badge?gift.badge+' · '+gift.note:'',a.quota?.cc?'由 CC Switch 托管，无需重复登录':'',xiQuotaErrors[a.quota?.issue],
         a.quota&&!a.current&&!a.quota.linked&&!a.quota.cc?'在「管理」中登录后可刷新':'',
         typeof a.slot==='number'&&xiWarmReasons[latest]].filter(Boolean).join(' · ');
       if(head.title!==meta)head.title=meta;
+      const accessible=[email,a.current?'当前账号':'',gift.badge,status,'查看额度和重置详情'].filter(Boolean).join('，');
+      if(head.getAttribute('aria-label')!==accessible)head.setAttribute('aria-label',accessible);
       lines.forEach(({item,bar,text,time,label},i)=>{
         const r=rows[i],n=r?.left;
         set(text,n==null?'—':n+'%');set(time,leftTime(r,now));
@@ -435,6 +445,7 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
   function tick(now){
     if(disposed||document.hidden||!ctx.canRestartCodex||!ctx.backend?.call)return;
     if(now>=tickAt&&!bubble.hidden&&!root.hidden)paint(now);
+    if(!root.hidden&&!watching&&directory.due(now))return;
     if(nextRun&&now>=nextRun){
       nearRunUntil=nextRun+18000;probeAt=0;nextRun=0;
     }
@@ -451,7 +462,13 @@ function xiAccountCenter(ctx,bubble,reload,daily,controls,assist,layout,refresh,
       if(r?.state==='ready'&&r.revision&&revision!==r.revision){revision=r.revision;return inspect()}
     }).catch(()=>{}).finally(()=>{watching=false});
   }
+  controls.ui.resetReminder=xiQuotaReminders(ctx,()=>root.hidden?[]:[...cells.values()].map(c=>c.account),key=>{
+    const cell=[...cells.values()].find(c=>c.account.quota?.key===key);
+    if(cell&&!root.hidden)openDetail(cell.account.slot,-1,cell.head);
+  });
   return {enabled:()=>!root.hidden,tick,paint,inspect,readings,requestRefresh,
+    account:slot=>cells.get(slot)?.account,run:directory.run,bound:directory.bound,
+    ready:()=>health==='ready',pending:()=>reading||!!writing||!!directory.active(),
     count:()=>cells.size,width:()=>296,closeMenu:()=>showMenu(false),
     revision:()=>auditSequence,
     summary(now){
@@ -494,7 +511,7 @@ function xiCompanion(ctx,container,refresh){
   host.setAttribute('data-codex-plus-ext','xining-dragon');
   host.style.setProperty('pointer-events','none','important');host.hidden=true;
   const root=host.attachShadow({mode:'open'});
-  el('style','',xiCompanionCSS+xiAccountDirectoryCss+xiDragonCss+xiControlsCss+xiAssistCss+xiPresetCss+xiRimCss+xiShortcutCss+xiStickerCss+xiTaskTreeCss+xiTaskProgressCss+xiTaskMonitorCss+xiDesktopCss+xiInboxCss+xiBoardCss+xiEtaCss+xiStepCss+xiConversationCss+xiHandoffCss+xiWorkbenchCss+xiProjectSyncCss+xiCheckpointCss+xiOverviewCss+xiTodayCss+xiTodayPeekCss,root);
+  el('style','',xiCompanionCSS+xiAccountDirectoryCss+xiQuotaResetCss+xiDragonCss+xiControlsCss+xiAssistCss+xiPresetCss+xiRimCss+xiShortcutCss+xiStickerCss+xiTaskTreeCss+xiTaskProgressCss+xiTaskMonitorCss+xiDesktopCss+xiInboxCss+xiBoardCss+xiEtaCss+xiStepCss+xiConversationCss+xiHandoffCss+xiWorkbenchCss+xiProjectSyncCss+xiCheckpointCss+xiOverviewCss+xiTodayCss+xiTodayPeekCss,root);
   const dock=el('div','dock','',root);
   const button=(name,label)=>{
     const b=el('button',name,'',dock);b.type='button';b.setAttribute('aria-label',label);return b;
@@ -534,15 +551,16 @@ function xiCompanion(ctx,container,refresh){
   el('h4','','✦  额度详情',heading);
   const hide=el('button','','×',heading);
   hide.type='button';hide.setAttribute('aria-label','关闭额度详情');
-  const quotaEmail=el('div','quota-email','',quota);
+  const quotaBody=el('div','quota-scroll','',quota);
+  const quotaEmail=el('div','quota-email','',quotaBody);
   const blocks=labels.map(label=>{
-    const block=el('div','quota-block','',quota);
+    const block=el('div','quota-block','',quotaBody);
     const top=el('div','widgetrow','',block);
     el('span','',label,top);
     return {block,left:el('b','','',top),clock:el('div','clock','',block),
       reset:el('small','','',block),at:el('small','','',block)};
   });
-  const hint=el('div','missing-help','请启用或更新「用量统计」插件，查看今日明细。',quota);
+  const hint=el('div','missing-help','请启用或更新「用量统计」插件，查看今日明细。',quotaBody);
   let ticker=null,trigger=null,quotaThread,quotaSlot=null;
   function blocked(){
     if(!quota.hidden||bubble.dataset.view==='manage'||bubble.hasAttribute('data-querying')||bubble.hasAttribute('data-warm-menu'))return true;
@@ -555,6 +573,7 @@ function xiCompanion(ctx,container,refresh){
   controls.ui.warmCue=(row,source)=>motion.warm?.(row,source);
   const center=xiAccountCenter(ctx,bubble,reload,daily,controls,assist,later,refresh,
     now=>xiQuotaRows(limits,now),(slot,i,node)=>showQuota(i,slot,node));
+  const resetView=xiQuotaResetDetail(quotaBody,center);
   let limits=[],todayTokens=null,date='',received=0,source=null,anchor=null,drag=null,nextCheck=0,
     disposed=false,verified=false,frame=0,showing=false,clickAfterDrag=false,lastRequest=0;
   function stamp(ms){
@@ -688,7 +707,8 @@ function xiCompanion(ctx,container,refresh){
     const reading=panel==='history'||panel==='update';
     const editing=panel==='size'||panel==='history';
     const overview=center.enabled()&&!panel&&!options.collapsed;
-    const panelWidth=editing?348:reading?336:panel?220:options.collapsed?0:overview?Math.min(center.width(),w-24):150;
+    const detail=panel==='quota'&&resetView.active();
+    const panelWidth=editing?348:reading?336:detail?Math.min(296,w-24):panel?220:options.collapsed?0:overview?Math.min(center.width(),w-24):150;
     // Keep the editor's footprint independent of the slider value, including
     // at mouse-up and when switching between a tab and its version history.
     const maxPet=Math.min(240,w-28);
@@ -722,7 +742,7 @@ function xiCompanion(ctx,container,refresh){
     const beside=editing&&fitsBeside&&Math.min(bottom-maxPet,panelBottom)<550;
     const reserve=Math.min(bottom-56,Math.max(clamp(Math.floor(bottom*.74),250,462),bottom-maxPet));
     const clearance=beside?32:editing?reserve:
-      reading?Math.min(424,Math.max(180,bottom-pet)):panel==='quota'?(hint.hidden?279:315):panel?215:45;
+      reading?Math.min(424,Math.max(180,bottom-pet)):detail?Math.min(510,Math.max(228,bottom-74)):panel==='quota'?(hint.hidden?279:315):panel?215:45;
     if(panel)bottom=Math.min(h-5,Math.max(bottom,clearance+56));
     pet=Math.min(pet,Math.max(56,bottom-clearance));
     // Reserve just one shortcut below the host buttons on very small pets.
@@ -900,6 +920,7 @@ function xiCompanion(ctx,container,refresh){
   face.onpointercancel=face.onlostpointercapture=e=>finish(e,false);
   function paintQuota(rows,now){
     if(quotaSlot){
+      if(resetView.draw(now)===false){hideQuota(false);later();return}
       rows=center.readings(quotaSlot,now);
       const label=center.label(quotaSlot);
       if(quotaEmail.textContent!==label)quotaEmail.textContent=label;
@@ -928,14 +949,16 @@ function xiCompanion(ctx,container,refresh){
   }
   function hideQuota(restore=true){
     stopClock();quota.hidden=true;quotaEmail.textContent='';quotaSlot=null;
+    resetView.clear();quota.removeAttribute('data-reset-view');
     if(restore){layout();trigger?.focus?.({preventScroll:true})}
   }
   function showQuota(index,slot=null,origin=null){
     quotaSlot=slot;
+    resetView.show(slot);quota.toggleAttribute('data-reset-view',resetView.active());
     trigger=origin||(index<0?daily:amounts[index].parentElement);
-    hint.hidden=index>=0;
+    hint.hidden=index>=0||!!slot;
     blocks.forEach(({block},i)=>block.toggleAttribute('data-selected',i===index));
-    quota.hidden=false;render();layout();quota.scrollTop=0;startClock();
+    quota.hidden=false;render();layout();quota.scrollTop=0;quotaBody.scrollTop=0;startClock();
     hide.focus?.({preventScroll:true});
     if(typeof requestAnimationFrame==='function')requestAnimationFrame(()=>requestAnimationFrame(()=>{
       if(disposed||quota.hidden||document.hidden||!quota.isConnected||host.hidden)return;
@@ -986,7 +1009,7 @@ function xiCompanion(ctx,container,refresh){
     if(transition==='complete')motion.burst?.();
     controls.sync(id,data,transition,transition==='complete'&&assist.silentResult(id,data?.phase?.at));assist.track(id,data,waiting,transition);
   },dispose(){
-    disposed=true;shortcuts.dispose();stopClock();center.dispose();resize?.disconnect();rim.dispose();pal.dispose();assist.dispose();motion.dispose();controls.dispose();
+    disposed=true;shortcuts.dispose();stopClock();resetView.clear();center.dispose();resize?.disconnect();rim.dispose();pal.dispose();assist.dispose();motion.dispose();controls.dispose();
     watchEditor(anchor,false);clearTimeout(dropTimer);clearTimeout(scrollTimer);clearTimeout(settling);
     for(const type of dragEvents)window.removeEventListener(type,dragOver,true);
     window.removeEventListener('scroll',scroll,true);

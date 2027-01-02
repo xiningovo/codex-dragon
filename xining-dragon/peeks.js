@@ -185,7 +185,7 @@ function xiShortcutPeeks(bar,grid,controls,env,prefs,missing,forbidden,hide){
       const reason=/^http50[234]$/.test(i.reason)&&failed(i)?'网关错误 '+i.reason.slice(4):xiWarmReasons[i.state]||'未确认';
       pair(controls.profiles.name(i.slot),reason,failed(i)?'error':i.state==='completed'?'done':'');
     }
-    note((row.origin==='scheduled'?'定时':'手动')+(row.smart?' · 智能':'')+' · '+time(row.at));
+    note((row.origin==='scheduled'?'定时':row.origin==='recovery'?'恢复后预热':'手动')+(row.smart?' · 智能':'')+' · '+time(row.at));
   }
   function recent(data,caption){
     if(!data)return note('本对话暂无已完成的用量记录。');

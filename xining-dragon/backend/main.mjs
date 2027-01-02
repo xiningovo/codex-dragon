@@ -971,20 +971,21 @@ function createTaskInbox(dataDir,readTree,clock=Date.now){
 function createQuotaCenter(dataDir){
   let loading=null, job=null, recent=null;
   const valid=k=>typeof k==='string'&&/^[0-9a-f]{32}$/.test(k);
+  const queries=['refresh','refreshOne','retry','verify'];
   const run=(request,work)=>new Promise(resolve=>{
     if(!dataDir||!existsSync(script)){resolve({state:'unsupported'});return}
     const child=spawn(python,['-I','-B','-X','utf8',script,'--quota-center',dataDir],{
       windowsHide:true,shell:false,stdio:['pipe','pipe','ignore'],
-      timeout:request.op==='login'?365000:request.op==='refresh'?150000:12000
+      timeout:request.op==='login'?365000:queries.includes(request.op)?285000:request.op==='warmOne'?130000:12000
     });
     const lines=createInterface({input:child.stdout});
     let result;
     lines.on('line',line=>{
-      if(line.length>262144)return;
+      if(line.length>524288)return;
       try{
         const row=JSON.parse(line);
         if(row?.progress){
-          if(work&&['browser','checking','reading'].includes(row.progress.phase))work.progress=row.progress;
+          if(work&&['browser','checking','reading','warming'].includes(row.progress.phase))work.progress=row.progress;
         }else if(typeof row?.state==='string')result=row;
       }catch{}
     });
@@ -1000,7 +1001,7 @@ function createQuotaCenter(dataDir){
     return loading;
   }
   const progress=task=>({state:'running',ticket:task.ticket,op:task.op,...task.progress});
-  async function route({op,revision,key='',ticket}){
+  async function route({op,revision,key='',ticket,options,resetDetails=false}){
     if(op==='poll'||op==='cancel'){
       if(!ticket||typeof ticket!=='string')return {state:'invalid'};
       if(job?.ticket===ticket){
@@ -1010,23 +1011,31 @@ function createQuotaCenter(dataDir){
       if(recent?.ticket===ticket&&recent.expires>Date.now())return recent.result;
       return {state:'changed'};
     }
-    if(!['refresh','login','remove','restore'].includes(op)||!valid(revision)
-      ||(key!==''&&!valid(key))||(op==='refresh'&&key)||(['remove','restore'].includes(op)&&!key))return {state:'invalid'};
-    if(job)return op==='refresh'&&job.op==='refresh'?progress(job):{state:'busy'};
+    const query=queries.includes(op),tracked=query||op==='login'||op==='warmOne';
+    if(![...queries,'login','remove','restore','warmOne','resetPrefs'].includes(op)||!valid(revision)
+      ||typeof resetDetails!=='boolean'||(key!==''&&!valid(key))
+      ||(query&&op!=='refreshOne'&&key)||(['remove','restore','refreshOne','warmOne','resetPrefs'].includes(op)&&!key))
+      return {state:'invalid'};
+    if(op==='resetPrefs'&&(!options||Object.keys(options).length!==3||
+       !['notify','verify','warm'].every(k=>typeof options[k]==='boolean')))return {state:'invalid'};
+    if(job)return query&&job.op===op&&job.key===key&&job.revision===revision&&job.resetDetails===resetDetails
+      ?progress(job):{state:'busy'};
     if(loading)await loading;
     if(job)return {state:'busy'};
-    const task={op,ticket:randomUUID(),progress:{phase:op==='login'?'opening':'reading'}};
+    const task={op,revision,key,resetDetails,ticket:randomUUID(),progress:{phase:op==='login'?'opening':op==='warmOne'?'warming':'reading'}};
     job=task;
-    const result=run({op,revision,key},task).catch(()=>({state:'client'})).then(row=>{
+    const request={op,revision,key,resetDetails};
+    if(op==='resetPrefs')request.options={notify:options.notify,verify:options.verify,warm:options.warm};
+    const result=run(request,task).catch(()=>({state:'client'})).then(row=>{
       job=null;
-      if(op==='login'||op==='refresh'){
+      if(tracked){
         recent={ticket:task.ticket,expires:Date.now()+90000,result:row};
         const timer=setTimeout(()=>{if(recent?.ticket===task.ticket)recent=null},90000);
         timer.unref?.();
       }
       return row;
     });
-    return op==='refresh'||op==='login'?progress(task):result;
+    return tracked?progress(task):result;
   }
   return {read,route,stamp:()=>dataDir?join(dataDir,'quota-accounts-v1','accounts.dat'):''};
 }

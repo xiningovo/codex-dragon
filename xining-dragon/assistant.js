@@ -240,7 +240,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
  const memory=new Map();
  const load=(k,f)=>{try{return ctx.storage?.get(k)??memory.get(k)??f}catch{return memory.get(k)??f}};
  const save=(k,v)=>{memory.set(k,v);try{ctx.storage?.set(k,v)}catch{}};
- const prefs={progressMode:'full',monitor:true,quietMinutes:'3',low:true,tasks:true,warmResult:true,interact:true,outfit:'classic',cycle:false,voice:false,
+ const prefs={progressMode:'full',monitor:true,quietMinutes:'3',low:true,quotaResets:true,tasks:true,warmResult:true,interact:true,outfit:'classic',cycle:false,voice:false,
    idleMoves:true,gaze:true,daySky:true,warmMotion:true,dressClock:false,foxPal:false,catPal:false,bunnyPal:false,duckPal:false,
    scene:'auto',updates:true,stories:true,loop:false,rest:'0',festival:true,birthday:'',edge:false,report:false,...load('assistant-v1',{})};
  xiRimDefaults(prefs);
@@ -318,6 +318,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
  function dismiss(){if(!active)return;active=null;card(null);box.hidden=true;delete dock.dataset.alert;layout()}
  close.onclick=dismiss;
  jump.onclick=()=>{
+   if(active?.reset){const open=active.reset;dismiss();open();return}
    if(active?.daily){
      const tab=active.daily;dismiss();controls.shortcut('tasks');dailyCenter.open(tab);return;
    }
@@ -609,6 +610,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
  el('h4','setting-caption','用量与任务',pages.alerts);
  const low=option('low','低额度提醒');
  el('small','pref-detail','剩余 20%、10%、5% 时提醒',low.parentElement.firstElementChild);
+ option('quotaResets','额度周期与赠送重置提醒');
  option('tasks','其他对话的任务提醒');
  option('warmResult','定时预热结果提醒');
  option('report','每日首次显示昨日简报');
@@ -761,7 +763,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
    if(blocked()){box.hidden=true;return}
    if(active){
      if(controls.panel()){box.hidden=true;return}
-     if(now>=active.end||(!active.daily&&!active.issue&&active.id===visibleId)){dismiss();return}
+     if(now>=active.end||(!active.daily&&!active.issue&&!active.reset&&active.id===visibleId)){dismiss();return}
      if(active.issue){
        const data=monitor.card(active,now);
        if(!data){dismiss();return}
@@ -778,8 +780,8 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
    const alerts=prefs.low&&limits.some(r=>r?.left!=null&&r.left<=20)?xiAllowance(limits,load('low-alerts',{}),now):[];
    if(alerts.length)enqueue('low','额度提醒',alerts.map(a=>(a.i?'每周':'5 小时')+'剩余 '+a.left+'%').join('\n'),null,null,'low',alerts);
    let item;
-   while((item=monitor.next(now)||queue.shift()||dailyCenter.remind(now))){
-     if(item.once&&load('last-'+item.option,'')===item.once||!item.daily&&!item.issue&&item.id===visibleId)continue;
+   while((item=monitor.next(now)||queue.shift()||dailyCenter.remind(now)||(prefs.quotaResets&&controls.ui.resetReminder?.(now)))){
+     if(item.once&&load('last-'+item.option,'')===item.once||!item.daily&&!item.issue&&!item.reset&&item.id===visibleId)continue;
      if(item.id&&desktop.covered(item.id,item.issue?.kind||item.voice))continue;
      if(item.once)save('last-'+item.option,item.once);
      if(item.alerts){
@@ -792,7 +794,7 @@ function xiAssistant(ctx,dock,motion,controls,layout,blocked=()=>false,rim,pal,a
      }
      active={...item,end:now+(item.issue?.kind==='back'?4500:item.issue?14000:item.option==='report'?18000:9500)};
      title.textContent=item.label;body.hidden=!!item.issue;body.textContent=item.text||'';
-     jump.hidden=!!item.issue||!item.id&&!item.daily;jump.textContent=item.daily?'查看任务':'前往对话';
+     jump.hidden=!!item.issue||!item.id&&!item.daily&&!item.reset;jump.textContent=item.reset?'查看额度':item.daily?'查看任务':'前往对话';
      card(item.issue?monitor.card(item,now):null);
      dock.dataset.alert=item.option;box.hidden=false;
      if(item.voice==='recovered')motion.react?.('happy');
