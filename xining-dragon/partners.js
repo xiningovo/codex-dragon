@@ -1,11 +1,43 @@
-// The outfit is the owner of its companion. Only one animal is mounted at once.
+// The native costume key is a stable companion id for legacy settings and stickers.
+// Each costume can now remember a different companion. Only one is mounted.
 const xiPartners={
   fox:{id:'fox',name:'小狐狸',option:'foxPal',action:'roll',trick:'翻肚皮',title:'绯铃相伴',tone:'#188897',wash:'#def8f5'},
   rose:{id:'cat',name:'小黑猫',option:'catPal',action:'pounce',trick:'扑花',title:'蔷薇猫影',tone:'#aa3d68',wash:'#ffe3ef'},
   luna:{id:'bunny',name:'小白兔',option:'bunnyPal',action:'chase',trick:'追月',title:'月下玉兔',tone:'#956221',wash:'#fff0cf'},
-  raincoat:{id:'duck',name:'小黄鸭',option:'duckPal',action:'splash',trick:'踩水',title:'雨衣小队',tone:'#287b98',wash:'#dff3ff'}
+  raincoat:{id:'duck',name:'小黄鸭',option:'duckPal',action:'splash',trick:'踩水',title:'雨衣小队',tone:'#287b98',wash:'#dff3ff'},
+  bamboo:{id:'bird',name:'青羽雀',option:'birdPal',action:'perch',trick:'飞上肩头',duo:'吹笛唤雀',title:'竹影鸣翠',tone:'#337352',wash:'#dcf4df',cel:1},
+  honey:{id:'bee',name:'小蜜蜂',option:'beePal',action:'nectar',trick:'绕圈送蜜',duo:'小熊尝蜜',title:'雏菊蜜语',tone:'#93520d',wash:'#fff0c7',cel:1},
+  arcade:{id:'pixel',name:'像素精灵',option:'pixelPal',action:'power',trick:'发射爱心',duo:'满心通关',title:'满心通关',tone:'#6b409e',wash:'#eee5ff',cel:3},
+  captain:{id:'parrot',name:'彩羽鹦鹉',option:'parrotPal',action:'treasure',trick:'展翅寻宝',duo:'远眺寻宝',title:'绯帆寻宝',tone:'#ab394c',wash:'#ffe3e4',cel:1}
 };
+const xiPalKey=v=>typeof v==='string'&&Object.hasOwn(xiPartners,v)?v:'';
+function xiBuddyFor(prefs,outfit){
+  const mixed=xiPalKey(prefs.companions?.[outfit]);
+  const native=xiPalKey(outfit);
+  return mixed||(native&&prefs[xiPartners[native].option]===true?native:'');
+}
+function xiPalFields(prefs,outfit,value){
+  const key=xiPalKey(value),native=xiPalKey(outfit),fields={};
+  if(native)fields[xiPartners[native].option]=key===native;
+  const mixed=key!==native?key:'';
+  if(mixed!==xiPalKey(prefs.companions?.[outfit])){
+    // Copy only valid cross-costume assignments. Native pairs keep their old switches.
+    const map={};
+    for(const id of Object.keys(xiNewLooks)){
+      const pal=xiPalKey(prefs.companions?.[id]);
+      if(pal&&pal!==id&&id!==outfit)map[id]=pal;
+    }
+    if(mixed)map[outfit]=mixed;
+    fields.companions=map;
+  }
+  return fields;
+}
+const xiStylePal=s=>s.pal===true?xiPalKey(s.partner??s.outfit):'';
+function xiPalStyle(outfit,key){
+  return key&&key!==outfit?{pal:true,partner:key}:{pal:!!key};
+}
 function xiPalPainter(canvas,key){
+  if(xiPartners[key]?.cel!==undefined)return xiWingPainter(canvas,key);
   if(key==='fox')return xiFoxPainter(canvas);
   const cat=key==='rose',bunny=key==='luna',duck=key==='raincoat';
   const ink=cat?'#231b39':bunny?'#94627c':'#9e551f';

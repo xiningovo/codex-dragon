@@ -39,8 +39,9 @@ const xiPeekCss=`
 .peek-quota[data-email] b{font-size:11.5px}
 .peek-quota[data-email] b:not([data-tone=low]){color:#6549a5}
 .peek-looks{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin-top:7px;text-align:center}
-.peek-looks>div{padding:2px 3px 4px;border-radius:9px;background:#f4effc;font-size:11px}
+.peek-looks>div{position:relative;padding:2px 3px 4px;border-radius:9px;background:#f4effc;font-size:11px}
 .peek-looks canvas{display:block;width:45px;height:45px;margin:auto}
+.peek-looks .style-badge{position:absolute;top:26px;left:calc(50% + 3px);width:26px;height:22px;filter:drop-shadow(0 1px 1px #fff)}
 .dock.peek-replaces-bubble .bubble{visibility:hidden}
 @media(max-width:240px){.shortcut-prefs{display:block}.shortcut-peek{padding:8px}.peek-quota{font-size:10px}}
 `;

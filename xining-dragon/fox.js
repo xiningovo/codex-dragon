@@ -145,21 +145,33 @@ function xiFoxPainter(canvas){
 
 // The same gait drives the body, feet, props and position. Both legs start and
 // finish at rest. A rabbit advances during the airborne part of each bound.
+const xiPalMotion={
+  fox:{pace:5.2,pause:1130,stride:43,height:4.5,desk:630},
+  rose:{pace:6.7,pause:1520,stride:54,height:2,desk:770},
+  luna:{pace:5,pause:1240,stride:45,height:14,desk:720,bound:true},
+  raincoat:{pace:7.5,pause:1260,stride:34,height:2.4,desk:870},
+  bamboo:{pace:4.2,pause:1390,stride:77,height:15,desk:610,fly:true},
+  honey:{pace:5.6,pause:1580,stride:52,height:12,desk:760,fly:true},
+  arcade:{pace:4.8,pause:1180,stride:48,height:13,desk:680,bound:true},
+  captain:{pace:4.1,pause:1580,stride:82,height:16,desk:640,fly:true}
+};
+const xiPalDuration={join:840,roll:1320,pounce:1580,chase:1770,splash:1540,
+  perch:2890,nectar:2810,power:2080,treasure:2570,five:2180,comfort:1850,tuck:2720,beg:1390,lamp:1620};
 function xiWalkFrame(key,distance,ms){
-  const i=xiDuetLooks.indexOf(key),length=Math.abs(distance);
-  const trip=Math.min(2760,1060+length*[5.2,6.7,5,7.5][i]),pause=[1130,1520,1240,1260][i];
+  const {pace,pause,stride,height,fly,bound}=xiPalMotion[key],length=Math.abs(distance);
+  const trip=Math.min(2760,1060+length*pace);
   if(ms>=2*trip+pause)return null;
   const limit=x=>Math.min(1,Math.max(0,x)),smooth=x=>x*x*(3-2*x);
   const back=ms>trip+pause,progress=limit(back?(ms-trip-pause)/trip:ms/trip);
   const turn=limit((ms-trip)/pause),rest=turn>0&&turn<1?Math.sin(Math.PI*turn)**2:0;
-  const cycles=Math.max(2,Math.round(length/[43,54,45,34][i]));
+  const cycles=Math.max(2,Math.round(length/stride));
   const phase=smooth(progress)*cycles*Math.PI*2;
   const motion=Math.min(1,progress*9,(1-progress)*9);
   const step=Math.sin(phase)*motion;
-  const hop=motion*(i===2?(1-Math.cos(phase))/2:Math.abs(step));
-  const covered=(phase-(i===2?Math.sin(phase):0))/(cycles*Math.PI*2);
+  const hop=motion*(fly?.72-.28*Math.cos(phase):bound?(1-Math.cos(phase))/2:Math.abs(step));
+  const covered=(phase-(bound?Math.sin(phase):0))/(cycles*Math.PI*2);
   const look=(back?1:-1)*motion+rest;
-  return {dx:distance*(back?1-covered:covered),lift:hop*[4.5,2,14,2.4][i],
+  return {dx:distance*(back?1-covered:covered),lift:hop*height,
     step,hop,look,rest,turn,progress};
 }
 
@@ -168,11 +180,11 @@ function xiWalkFrame(key,distance,ms){
 function xiPartner(ctx,root,dock,relayout){
   const media=window.matchMedia?.('(prefers-reduced-motion: reduce)');
   const reports=new Set();
-  const duration={join:840,roll:1320,pounce:1580,chase:1770,splash:1540,five:2180,comfort:1850,tuck:2720,beg:1390,lamp:1620};
+  const duration=xiPalDuration;
   let on='',disposed=false,hidden=false,story='',mode='idle',route;
   let button,paint,timer=0,spot=null,action='',start=0,since=0,arrive=false,dragEnd=0;
   let accents,duet,merged='',cue='',accent=4,run=0,origin=0,destination=0,started=0;
-  let last=null,takeoff=null;
+  let last=null,takeoff=null,trickListener,calling='';
   let stroll=null,afterWalk=null,walkListener=null,automatic=true,free=false,nextWalk=0,round=0;
   const active=()=>!!on&&!disposed;
   const front=()=>!document.hidden&&document.hasFocus?.()!==false;
@@ -202,8 +214,12 @@ function xiPartner(ctx,root,dock,relayout){
     merged=next;button?.toggleAttribute('data-paired',!!merged);
     if(merged)witness(merged);
   }
+  function signal(key){
+    if(calling===key)return;
+    calling=key;trickListener?.(key);
+  }
   function stop(){
-    exitWalk();afterWalk=null;
+    exitWalk();afterWalk=null;signal('');
     clearTimeout(timer);timer=0;action='';pair('');
     origin=destination=run=0;last=takeoff=null;
     if(button)button.hidden=true;
@@ -222,7 +238,7 @@ function xiPartner(ctx,root,dock,relayout){
     button.onmouseenter=button.onfocus=()=>defer();
     button.onclick=e=>{
       e.stopPropagation();
-      if(!button.hidden&&!action&&!stroll)play(pet.action);
+      if(!button.hidden)trick();
     };
     const canvas=el('canvas','','',button);canvas.setAttribute('aria-hidden','true');
     paint=xiPalPainter(canvas,on);
@@ -248,6 +264,9 @@ function xiPartner(ctx,root,dock,relayout){
     const now=performance.now(),still=!!media?.matches;
     if(action&&(now-start>=duration[action]||still)){action='';since=now}
     const {x,y,w,h,handX,handY,homeX,homeY,left,workX,workY}=spot;
+    const matching=on===dock.dataset.outfit;
+    const special=action===xiPartners[on].action;
+    signal(matching&&special&&xiPartners[on].cel!==undefined?on:'');
     const t=action?(now-start)/duration[action]:0;
     const sec=still?2:(now-since)/1000;
     if(stroll&&(still||!front()||!stroll.manual&&(!automatic||!free)))exitWalk(!still&&front());
@@ -259,12 +278,16 @@ function xiPartner(ctx,root,dock,relayout){
     if(destination!==+walking){
       origin=run;destination=+walking;started=now;
     }
-    const f=still?1:Math.min(1,(now-started)/[630,770,720,870][xiDuetLooks.indexOf(on)]);
+    const f=still?1:Math.min(1,(now-started)/xiPalMotion[on].desk);
     run=origin+(destination-origin)*f*f*(3-2*f);
     // Move along the lip first, then down the free gutter beside the editor.
     const along=Math.min(1,run/.68),down=Math.max(0,(run-.68)/.32);
     let dx=(workX-x)*along,dy=(workY-y)*down,scale=1;
-    if(run!==destination)dy-=Math.abs(Math.sin(run*Math.PI*(on==='luna'?2:on==='raincoat'?5:3)))*Math.min(y-4,on==='luna'?17:6);
+    if(run!==destination){
+      const style=xiPalMotion[on];
+      dy-=(style.fly?Math.sin(run*Math.PI):Math.abs(Math.sin(run*Math.PI*(style.bound?2:on==='raincoat'?5:3))))*
+        Math.min(y-4,style.bound?17:Math.max(6,style.height));
+    }
     let paired='',walk=null;
     if(stroll&&run===0){
       stroll.at??=now;
@@ -298,10 +321,24 @@ function xiPartner(ctx,root,dock,relayout){
     }else if(action==='five'||action==='tuck'){
       const tuck=action==='tuck',u=Math.min(1,t/.26,(1-t)/.23);
       const contact=tuck?1:Math.min(1,Math.max(0,(t-.21)/.12));
-      arc(u,handX+(homeX-handX)*contact,handY+(homeY+(tuck?h*.25:0)-handY)*contact,
+      // Only original pairs have a shared illustration. Other companions
+      // touch the hand or settle beside the blanket, clear of the face.
+      const endX=matching?homeX:spot.shoulderX,endY=homeY+(tuck?h*.25:0);
+      arc(u,handX+(endX-handX)*contact,handY+(endY-handY)*contact,
         Math.max(0,Math.min(tuck?20:52,y-4,handY-4,w*.7)));
-      if(t>=.32&&t<.756)paired=tuck?'quilt':'hug';
-      scale-=.16*u;
+      if(matching&&t>=.32&&t<.756)paired=tuck?'quilt':'hug';
+      scale-=(matching?.16:.31)*u;
+    }else if((action==='perch'||action==='nectar')&&mode!=='working'){
+      const bird=action==='perch',u=Math.min(1,t/.34,(1-t)/.31);
+      const ease=.5-.5*Math.cos(Math.PI*u);
+      arc(ease,spot.shoulderX,bird?spot.shoulderY:homeY+h*.25,Math.max(0,Math.min(48,y-4,handY-4,w*.63)));
+      if(!bird){
+        // Trace a loop on the way to the honey spoon, then hold it still.
+        const phase=Math.min(1,t/.46)*2*Math.PI;
+        dx+=(left?1:-1)*Math.sin(phase)*w*.34;
+        dy-=(1-Math.cos(phase))*h*.24;
+      }
+      scale-=(bird?.38:.28)*ease;
     }else if(action==='comfort'||action==='beg'||action==='lamp'){
       const lamp=action==='lamp',beg=action==='beg';
       const u=Math.min(1,t/.34,(1-t)/.38),m=.5-.5*Math.cos(u*Math.PI);
@@ -311,7 +348,7 @@ function xiPartner(ctx,root,dock,relayout){
     }
     pair(paired);
     const pose=walk?'roam':action||(cue==='lamp'?'lamp':mode);
-    const moving=!!walk||!!afterWalk||run!==destination||['join','five','comfort','beg','lamp','tuck'].includes(action);
+    const moving=!!walk||!!afterWalk||special||run!==destination||['join','five','comfort','beg','lamp','tuck'].includes(action);
     dy=Math.max(1-y,Math.min(innerHeight-h-y-1,dy));
     dx=Math.max(1-x,Math.min(innerWidth-w-x-1,dx));
     last={x:x+dx,y:y+dy,scale};
@@ -328,11 +365,18 @@ function xiPartner(ctx,root,dock,relayout){
     if(!merged)witness(pose);
     if(!still)timer=setTimeout(frame,moving?32:mode==='working'?55:mode==='sleep'?220:110);
   }
+  function trick(){
+    if(media?.matches)return 'reduced';
+    if(!active()||hidden||document.hidden||story||cue||mode==='waiting'||action&&action!=='join'&&action!==xiPartners[on].action)return 'busy';
+    if(!spot)return 'space';
+    play(xiPartners[on].action);
+    return true;
+  }
   function play(key){
     if(!spot||!active()||hidden||document.hidden||story===on)return;
     if(media?.matches)return;
     exitWalk();afterWalk=null;defer();takeoff=null;
-    if(['five','comfort','tuck','lamp','beg'].includes(key)){
+    if(['five','comfort','tuck','lamp','beg'].includes(key)||mode!=='working'&&['perch','nectar'].includes(key)){
       takeoff=last;origin=destination=run=0;
     }
     action=key;start=performance.now();frame();
@@ -373,15 +417,15 @@ function xiPartner(ctx,root,dock,relayout){
     const room=deskX>=5&&deskX+w<=innerWidth-5&&deskY>=10&&deskY+h<innerHeight&&
       (left?deskX+w<rect.left-10:deskX>rect.right+10)&&
       !avoid.some(b=>b&&b!==base&&b.width>0&&deskX<b.right+5&&deskX+w>b.left-5&&deskY<b.bottom+4&&deskY+h>b.top-4);
-    // Never cross a gap in the ledge. The rabbit needs 14 extra pixels
-    // above its head at the apex of a hop.
-    const lift=on==='luna'?14:5;
+    // Keep the entire flight path above the same unbroken ledge.
+    const lift=Math.ceil(xiPalMotion[on].height);
     const lane=y>lift+3&&xiRimGaps(rect,avoid,y-lift,y+h,8).find(([a,z])=>a<=x&&x+w<=z);
     const spanToCenter=lane?Math.min(left?lane[1]-w-x:x-lane[0],rect.width*.41,w*3.6,278):0;
     const distance=spanToCenter>=Math.max(58,w*.9)?Math.floor(spanToCenter)*(left?1:-1):0;
     const next={x,y,w,h,left,sideX,distance,workX:room?deskX:x,workY:room?deskY:y,
       flameX:target(.21,.78),flameY:base.top+pet*.63-h*.42,
       handX:target(.24,.86),handY:base.top+pet*.45-h*.67,
+      shoulderX:target(.18,.57),shoulderY:base.top+pet*.59-h*.8,
       homeX:target(.36,.54),homeY:base.top+pet*.55-h*.5};
     if(spot&&Object.keys(next).every(k=>next[k]===spot[k])&&!button.hidden&&!arrive)return;
     if(spot&&(spot.left!==left||Math.abs(spot.x-x)>1||spot.w!==w||stroll&&Math.abs(distance)<Math.abs(stroll.distance))){
@@ -414,7 +458,15 @@ function xiPartner(ctx,root,dock,relayout){
     for(const key of ['dragstart','dragover','drop','dragend'])window[fn](key,dragging,true);
   }
   return {
-    active,place,quiet,
+    active,place,quiet,trick,key:()=>on,
+    onTrick(fn){trickListener=fn},
+    redress(){
+      if(!on)return;
+      if(stroll){exitWalk();afterWalk=null;refresh()}
+      if(action==='five'||action==='tuck'||action===xiPartners[on].action){
+        action='';pair('');signal('');refresh();
+      }
+    },
     roaming(value){
       if(automatic===value)return;
       automatic=value;
@@ -452,7 +504,7 @@ function xiPartner(ctx,root,dock,relayout){
       if(!active())return;
       if(story===on){arrive=false;stop();return}
       if(story)quiet();
-      if(story&&(action==='five'||action==='tuck'))action='';
+      if(story&&(action==='five'||action==='tuck'||action===xiPartners[on].action))action='';
       if(from===on&&finished)arrive=true;
       refresh();
     },
@@ -469,6 +521,6 @@ function xiPartner(ctx,root,dock,relayout){
         play(transition==='complete'?'five':transition==='sleep'?'tuck':'comfort');
       }else refresh();
     },
-    dispose(){disposed=true;duet=walkListener=null;reset();if(on)listen(false);button?.remove();button=paint=accents=null}
+    dispose(){disposed=true;duet=trickListener=walkListener=null;reset();if(on)listen(false);button?.remove();button=paint=accents=null}
   };
 }

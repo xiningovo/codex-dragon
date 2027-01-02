@@ -13,6 +13,10 @@ button:focus-visible{outline:2px solid #a491f0}
 .look-pal[data-partner=cat]{--glow:#ec658e}
 .look-pal[data-partner=bunny]{--glow:#ffca6a}
 .look-pal[data-partner=duck]{--glow:#5ed6fc}
+.look-pal[data-partner=bird]{--glow:#84e4ae}
+.look-pal[data-partner=bee]{--glow:#ffce56}
+.look-pal[data-partner=pixel]{--glow:#cf8eff}
+.look-pal[data-partner=parrot]{--glow:#ff9783}
 .look-pal canvas{display:block;width:100%;height:100%;pointer-events:none}
 .look-pal:is([data-flying],.fox-pass){pointer-events:none}
 .look-pal[data-paired]{visibility:hidden;pointer-events:none}
@@ -511,7 +515,7 @@ function xiCompanion(ctx,container,refresh){
   host.setAttribute('data-codex-plus-ext','xining-dragon');
   host.style.setProperty('pointer-events','none','important');host.hidden=true;
   const root=host.attachShadow({mode:'open'});
-  el('style','',xiCompanionCSS+xiAccountDirectoryCss+xiQuotaResetCss+xiDragonCss+xiControlsCss+xiAssistCss+xiPresetCss+xiRimCss+xiShortcutCss+xiStickerCss+xiTaskTreeCss+xiTaskProgressCss+xiTaskMonitorCss+xiDesktopCss+xiInboxCss+xiBoardCss+xiEtaCss+xiStepCss+xiConversationCss+xiHandoffCss+xiWorkbenchCss+xiProjectSyncCss+xiCheckpointCss+xiOverviewCss+xiTodayCss+xiTodayPeekCss,root);
+  el('style','',xiCompanionCSS+xiAccountDirectoryCss+xiQuotaResetCss+xiDragonCss+xiControlsCss+xiAssistCss+xiPalChooserCss+xiPresetCss+xiRimCss+xiShortcutCss+xiStickerCss+xiTaskTreeCss+xiTaskProgressCss+xiTaskMonitorCss+xiDesktopCss+xiInboxCss+xiBoardCss+xiEtaCss+xiStepCss+xiConversationCss+xiHandoffCss+xiWorkbenchCss+xiProjectSyncCss+xiCheckpointCss+xiOverviewCss+xiTodayCss+xiTodayPeekCss,root);
   const dock=el('div','dock','',root);
   const button=(name,label)=>{
     const b=el('button',name,'',dock);b.type='button';b.setAttribute('aria-label',label);return b;

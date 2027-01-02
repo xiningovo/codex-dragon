@@ -1,6 +1,12 @@
-// Shared props for the four jointed companions. Everything stays inside the
+// Shared props for the eight jointed companions. Everything stays inside the
 // original 128 x 106 surface, including the non-interactive approval sign.
-const xiDuetLooks=['fox','rose','luna','raincoat'];
+// Keep column order explicit. A mixed pair must never borrow another costume.
+const xiDuetLooks=['fox','rose','luna','raincoat','bamboo','honey','arcade','captain'];
+function xiPairSheet(outfit,key){
+  if(!key||key!==outfit)return '';
+  const index=xiDuetLooks.indexOf(key);
+  return index<0?'':index<4?'duet':'duet-friends';
+}
 const xiDuetNames={working:'并肩敲键',waiting:'举牌提醒',complete:'击掌拥抱',
   interrupted:'送心安慰',sleep:'盖小被子',pat:'争着摸头',lantern:'帮忙点灯'};
 function xiDuetBrush(canvas,key){
@@ -10,7 +16,9 @@ function xiDuetBrush(canvas,key){
   const n=xiDuetLooks.indexOf(key);
   const [edge,tint,pad]=[
     ['#216b80','#3ccfd9','#c3fffa'],['#6a2c53','#d94478','#ffdcea'],
-    ['#935e37','#ffb751','#fff1bc'],['#307596','#58bfef','#d7f5ff']
+    ['#935e37','#ffb751','#fff1bc'],['#307596','#58bfef','#d7f5ff'],
+    ['#346449','#78cc87','#e2ffbe'],['#93511d','#fcb533','#fff2aa'],
+    ['#513278','#b076ff','#a6f8ff'],['#86334c','#f55e61','#ffe2a4']
   ][n];
   const star='M0 -7 Q1 -1 6 0 Q1 1 0 7 Q-1 1 -6 0 Q-1 -1 0 -7Z';
   const heart='M0 7 C-18 -4 -6 -13 0 -6 C7 -14 17 -4 0 7Z';
@@ -19,7 +27,7 @@ function xiDuetBrush(canvas,key){
   function keyboard(sec,accent){
     // The bright key follows the dragon's typing frames. Tap in alternating
     // pairs, with a little rest on the held blink.
-    const beat=sin(sec*[10,7,8,12][n]);
+    const beat=sin(sec*[10,7,8,12,8,13,15,9][n]);
     group(64,92,0,1,1,()=>{
       path('M-31 -10 H31 Q35 -10 36 -6 L40 6 Q41 12 35 12 H-35 Q-41 12 -40 6 L-36 -6 Q-35 -10 -31 -10Z',tint,edge);
       path('M-33 -8 H33 L38 6 H-38Z',pad,edge,1);
@@ -29,7 +37,7 @@ function xiDuetBrush(canvas,key){
       }
       for(const dir of [-1,1]){
         const y=-12+beat*dir*3.2;
-        dot(15*dir,y,n===3?10:8,5,n===1?'#685679':n===3?'#ffe65b':'#fffcfa',edge);
+        dot(15*dir,y,n===3?10:8,5,['#fffcfa','#685679','#fffcfa','#ffe65b','#97cf4b','#653729','#67f5fb','#f04a4c'][n],edge);
         if(n!==3)for(const j of [-1,1])dot(15*dir+2*j,y+2,1,1.7,pad);
       }
       if(beat>.1)gleam(30,-19,.65*beat);
@@ -83,9 +91,9 @@ function xiDuetBrush(canvas,key){
     }
   }
   return function accents(pose,sec,t,accent,walk){
-    if(walk){roadside(sec,walk);return}
+    if(walk){if(n<4)roadside(sec,walk);return}
     if(pose==='working')keyboard(sec,accent);
-    if(pose==='sleep')blanket(sec);
+    if(pose==='sleep'||pose==='tuck')blanket(sec);
     if(pose==='waiting'){
       group(106,46+1.6*sin(3*sec),.06*sin(sec*2),1,1,()=>{
         path('M-1 13 L-6 38 L-1 38 L4 12Z','#efbb72','#874c34',1.5);

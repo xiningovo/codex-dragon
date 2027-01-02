@@ -88,9 +88,9 @@ function xiStyleRim(s){
     known(xiRimLights,rimLight)&&known(xiRimLevels,rimLevel)?{landscape,rimSeason,rimLight,rimLevel,roam}:{};
 }
 const xiStyleName=v=>typeof v==='string'?v.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g,'').trim().slice(0,16).replace(/[\ud800-\udbff]$/,''):'';
-const xiSameStyle=(a,b)=>['outfit','pal','scene','size','landscape','rimSeason','rimLight','rimLevel','roam'].every(k=>a[k]===b[k]);
+const xiSameStyle=(a,b)=>xiStylePal(a)===xiStylePal(b)&&['outfit','scene','size','landscape','rimSeason','rimLight','rimLevel','roam'].every(k=>a[k]===b[k]);
 function xiStyleDiff(from,to,scenes){
-  const partner=s=>s.pal?xiPartners[s.outfit]?.name:'无';
+  const partner=s=>xiPartners[xiStylePal(s)]?.name||'无';
   const on=v=>v?'开启':'关闭';
   const rim=value=>s=>s.landscape===undefined?'未保存':value(s);
   const fields=[
@@ -112,7 +112,7 @@ function xiStyleRows(initial,valid){
   const saved=[];
   for(const s of Array.isArray(initial)?initial:[]){
     if(!valid(s))continue;
-    const row={outfit:s.outfit,pal:!!xiPartners[s.outfit]&&s.pal,scene:s.scene,size:s.size,...xiStyleRim(s)};
+    const row={outfit:s.outfit,...xiPalStyle(s.outfit,xiStylePal(s)),scene:s.scene,size:s.size,...xiStyleRim(s)};
     if(saved.some(other=>xiSameStyle(row,other)))continue;
     const id=typeof s.id==='string'&&/^[a-z0-9_-]{1,48}$/i.test(s.id)&&!saved.some(r=>r.id===s.id)
       ?s.id:xiStyleId(saved,'legacy-'+saved.length);
@@ -121,7 +121,7 @@ function xiStyleRows(initial,valid){
   }
   return saved.sort((a,b)=>Number(b.pinned)-Number(a.pinned));
 }
-function xiStyleShelf({parent,action,load,save,cards,scenes,readCurrent,apply,undo}){
+function xiStyleShelf({parent,action,load,save,cards,scenes,partnerBook,readCurrent,apply,undo}){
   const storage='wear-styles-v1';
   const sceneMap=new Map([['auto','跟随服装'],['daylight','跟随时段'],...scenes,['off','无场景']]);
   const valid=s=>s&&typeof s.outfit==='string'&&Object.hasOwn(xiNewLooks,s.outfit)&&
@@ -391,9 +391,10 @@ function xiStyleShelf({parent,action,load,save,cards,scenes,readCurrent,apply,un
       let summary=sceneMap.get(s.scene);
       if(s.landscape===false)summary='风景关闭';
       if(s.landscape)summary=s.rimSeason==='auto'&&s.rimLight==='auto'?'跟随时间':xiRimSeasons[s.rimSeason]+xiRimLights[s.rimLight];
-      const detail=summary+' · '+s.size+'px';
+      const pet=xiPartners[xiStylePal(s)];
+      const detail=(pet?.name||summary)+' · '+s.size+'px';
       el('span','',name,b);el('small','',detail,b);
-      b.title=(s.pinned?'已置顶 · ':'')+name+' · '+detail;
+      b.title=(s.pinned?'已置顶 · ':'')+name+' · '+(pet?summary+' · ':'')+detail;
       b.setAttribute('aria-label',b.title);
       b.dataset.styleId=s.id;
       b.dataset.pinned=String(s.pinned);
@@ -421,7 +422,9 @@ function xiStyleShelf({parent,action,load,save,cards,scenes,readCurrent,apply,un
     const i=cards.findIndex(row=>row.key===item.outfit);
     figure.width=figure.height=224;
     figure.style.width=Math.round(53+46*(item.size-56)/184)+'%';
-    paintLook(figure,cards[i]?.icon.firstChild,i);
+    const art=cards[i]?.icon.firstChild;
+    if(partnerBook&&xiStylePal(item))partnerBook.draw(figure,item.outfit,art);
+    else {delete figure.dataset.costume;paintLook(figure,art,i)}
   }
   // Read the validated, pinned order without opening or changing the shelf.
   function thumbnails(parent,loadIcons){
@@ -434,8 +437,13 @@ function xiStyleShelf({parent,action,load,save,cards,scenes,readCurrent,apply,un
       const icon=el('canvas','','',tile);
       icon.width=icon.height=112;icon.setAttribute('aria-hidden','true');
       const label=el('span','',(s.pinned?'★ ':'')+(s.name||xiNewLooks[s.outfit].name),tile);
-      label.title=label.textContent;
-      if(art?.naturalWidth)paintLook(icon,art,i);
+      const friend=xiStylePal(s);
+      label.title=label.textContent+(friend?' · '+xiPartners[friend].name:'');
+      if(friend&&partnerBook){
+        partnerBook.draw(icon,s.outfit,art);
+        const badge=el('canvas','style-badge','',tile);
+        badge.setAttribute('aria-hidden','true');xiPalPainter(badge,friend)?.('idle',0,'',0);
+      }else if(art?.naturalWidth)paintLook(icon,art,i);
       else if(art)art.addEventListener('load',()=>{if(icon.isConnected)paintLook(icon,art,i)},{once:true});
       else icon.hidden=true;
     }
@@ -480,8 +488,8 @@ function xiStyleShelf({parent,action,load,save,cards,scenes,readCurrent,apply,un
     if(frame){frame(1.9);lastTheme=key}
   }
   function describe(){
-    const p=item.pal?xiPartners[item.outfit]:null,costume=xiNewLooks[item.outfit];
-    title.textContent=item.name||p?.title||costume.name;
+    const key=xiStylePal(item),p=xiPartners[key],costume=xiNewLooks[item.outfit];
+    title.textContent=item.name||(key===item.outfit?p?.title:costume.name)||costume.name;
     look.textContent=p?costume.name+' · '+p.name:(item.name?costume.name+' · ':'')+'不带伙伴';
     applyButton.setAttribute('aria-label','应用搭配 · '+(item.name||costume.name));
   }
@@ -493,14 +501,14 @@ function xiStyleShelf({parent,action,load,save,cards,scenes,readCurrent,apply,un
   function renderSample(){
     const s=item;
     describe();
-    const p=s.pal?xiPartners[s.outfit]:null;
+    const key=xiStylePal(s),p=xiPartners[key];
     sample.style.setProperty('--wash',p?.wash||'#eee7fa');
     sample.style.setProperty('--tone',p?.tone||'#6f5399');
     details.textContent=sceneMap.get(s.scene);
     dimensions.textContent=s.size+' px'+(p?' · '+p.trick:'');
     portrait();refresh(new Date(),true);
     companion.hidden=!p;
-    if(p)xiPalPainter(companion,s.outfit)?.('idle',0,'',0);
+    if(p)xiPalPainter(companion,key)?.('idle',0,'',0);
   }
   function show(yes){
     box.hidden=!yes;
