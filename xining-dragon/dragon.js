@@ -57,14 +57,19 @@ const xiNewLooks={
  starlight:{name:'星河占星师',idle:'捧着水晶球',sky:'orbit',scene:'星轨环流',preview:2,act:'星盘占卜',times:[740,780,880,1540],breath:4.2,
    offset:[-5,6,1,-3,-3,6,1,-2,-3,2,0,-2]},
  raincoat:{name:'小鸭雨衣',idle:'陪着小鸭',sky:'drizzle',scene:'晴雨水滴',preview:2,act:'小鸭躲雨',times:[740,680,920,1530],breath:3.3},
- sakura:{name:'樱花和服',idle:'手执花扇',sky:'blossom',scene:'樱吹雪',preview:2,act:'花扇引蝶',times:[720,730,910,1540],breath:3.5}
+ sakura:{name:'樱花和服',idle:'手执花扇',sky:'blossom',scene:'樱吹雪',preview:2,act:'花扇引蝶',times:[720,730,910,1540],breath:3.5},
+ bamboo:{name:'竹影笛仙',idle:'捧着竹笛',sky:'bamboo',scene:'翠竹飞叶',preview:2,act:'吹笛唤雀',times:[700,900,920,1520],breath:3.9},
+ honey:{name:'蜂蜜小熊',idle:'抱着蜜罐',sky:'honey',scene:'蜜糖雏菊',preview:0,act:'小熊尝蜜',times:[700,790,900,1510],breath:3.6},
+ arcade:{name:'霓虹玩家',idle:'握着手柄',sky:'pixel',scene:'像素爱心',preview:2,act:'满心通关',times:[580,720,880,1380],breath:3.1},
+ captain:{name:'绯帆船长',idle:'拿着望远镜',sky:'sails',scene:'乘风扬帆',preview:2,act:'望海扬帆',times:[650,860,890,1490],breath:3.4}
 };
 const xiRetiredLooks=new Map([['pilot','tide'],['baker','rose'],['garden','luna']]);
 // The legacy sheets remain available if a full-size costume cannot be decoded.
 const xiWardrobe=[['sleepwear','星月睡衣'],['maid','茶会女仆'],['spring','新春红袄'],['xmas','圣诞冬装']];
 const xiSeasonal=[['starlight','星河占星师'],['raincoat','小鸭雨衣'],['sakura','樱花和服']];
 // One compact contact sheet, compiled from each live outfit's preview frame.
-const xiLookBook=Object.entries(xiNewLooks).map(([key,look],i)=>[key,look.name,'lookbook',4,3,i]);
+const xiLookRows=Math.ceil(Object.keys(xiNewLooks).length/4);
+const xiLookBook=Object.entries(xiNewLooks).map(([key,look],i)=>[key,look.name,'lookbook',4,xiLookRows,i]);
 const xiStories={
  ...Object.fromEntries(Object.entries(xiNewLooks).map(([id,look])=>[id,[look.act,id,0,look.times]])),
  letter:['拆开来信','letters',0,[620,590,880,1250]],
@@ -82,7 +87,7 @@ const xiActs={...xiStories,...xiDayActs};
 // Each row is an independent four-frame act. The original three-row sheets
 // keep their registration and load the two short acts separately.
 const xiDayRows={stretch:0,dreamtime:4,lantern:8,yawn:12,desk:16};
-const xiFullDays=new Set(['sakura','starlight','classic','sleepwear','maid','spring','xmas','tide']);
+const xiFullDays=new Set(['sakura','starlight','classic','sleepwear','maid','spring','xmas','tide','bamboo','honey','arcade','captain']);
 const xiDayRegistration={
   'daily-fox':()=>[1,-1],
   'daily-rose':i=>[-1,i<8?1:0],
@@ -96,6 +101,7 @@ function xiDaySheet(look,id){
   return (xiDayRows[id]>=12?'rest-':'daily-')+look;
 }
 function xiSheetRows(key){
+  if(key==='lookbook'||key==='sticker-angry')return xiLookRows;
   if(key.startsWith('rest-'))return 2;
   return key.startsWith('daily-')&&xiFullDays.has(key.slice(6))?5:3;
 }
@@ -103,6 +109,7 @@ function xiDaylight(hour){
   return hour>=6&&hour<11?'sunrise':hour>=11&&hour<18?'meadow':'firefly';
 }
 // The other scenes draw shapes in CSS. Keep the wardrobe and live bursts in sync.
+const xiRisingSkies=new Set(['foxfire','pearls','clouds','dream','foam','firefly','pixel','sails']);
 function xiSceneGlyph(sky,i){
   return ({sunrise:i%2?'✦':'☀',meadow:i%2?'✿':'❀',stars:'✦',rain:'╱',petals:'❀',breeze:'➤',sugar:i%2?'♡':'✧',osmanthus:'✿',snow:i%2?'❅':'❄'})[sky]||'';
 }
@@ -110,7 +117,8 @@ function xiSceneGlyph(sky,i){
 const xiIris={
  fox:[106,125,144,115],rose:[105,122,144,114],tide:[105,128,146,118],luna:[106,123,143,114],
  classic:[106,126,147,117],sleepwear:[106,127,146,118],maid:[107,127,149,118],spring:[107,126,148,118],
- xmas:[105,125,147,115],starlight:[103,127,144,118],raincoat:[109,125,151,115],sakura:[107,127,147,118]
+ xmas:[105,125,147,115],starlight:[103,127,144,118],raincoat:[109,125,151,115],sakura:[107,127,147,118],
+ bamboo:[106,125,145,116],honey:[106,125,146,116],arcade:[106,125,146,115],captain:[106,125,145,116]
 };
 const xiCostumeFrames={
   working:[[4,280],[5,180],[4,360],[5,240],[4,290],[5,180],[4,780],[6,160],[4,380]],
@@ -248,6 +256,39 @@ const xiDragonCss=`
 @keyframes xi-sakura{0%{transform:translate(32%,-65%) rotate(-36deg)}24%,80%{opacity:1}
  44%{transform:translate(-106%,218%) rotate(130deg) scaleY(.61)}
  100%{transform:translate(58%,760%) rotate(320deg)}}
+.scene-fx[data-sky=bamboo] i{animation-name:xi-bamboo;width:10%;aspect-ratio:2.6;border-radius:100% 0 100% 0;
+ background:linear-gradient(158deg,#c7ee93 15%,#5ab286 44%,#eef7b2 48%,#248b6c 55%,#136a59);
+ filter:drop-shadow(0 1px 1px #164c4c42)}
+.scene-fx[data-sky=bamboo] i:nth-child(odd){filter:hue-rotate(-26deg)}
+@keyframes xi-bamboo{0%{transform:translate(0,-94%) rotate(-40deg)}19%,80%{opacity:1}
+ 32%{transform:translate(36%,389%) rotate(58deg)}64%{transform:translate(-66%,845%) rotate(-32deg)}
+ 100%{transform:translate(25%,1480%) rotate(77deg)}}
+.scene-fx[data-sky=honey] i{animation-name:xi-daisy;width:10%;aspect-ratio:1;
+ background:radial-gradient(circle,#fbd452 13%,#eb9422 26%,transparent 28%),
+ radial-gradient(ellipse 19% 30% at 50% 28%,#fff 63%,#ffe8b3 88%,transparent 94%),
+ radial-gradient(ellipse 19% 30% at 50% 72%,#fff 63%,#ffe8b3 88%,transparent 94%),
+ radial-gradient(ellipse 30% 19% at 28% 50%,#fff 63%,#ffe8b3 88%,transparent 94%),
+ radial-gradient(ellipse 30% 19% at 72% 50%,#fff 63%,#ffe8b3 88%,transparent 94%);filter:drop-shadow(0 0 1px #e39120)}
+.scene-fx[data-sky=honey] i:nth-child(3n){width:6%;border-radius:70% 9% 60% 48%;
+ background:radial-gradient(circle at 38% 45%,#fff8c9 10%,#ffc14b 23%,#df7414 78%)}
+@keyframes xi-daisy{0%{transform:translate(0,-32%) rotate(-45deg) scale(.55)}23%,78%{opacity:1}
+ 56%{transform:translate(-65%,312%) rotate(150deg)}100%{transform:translate(34%,641%) rotate(255deg)}}
+.scene-fx[data-sky=pixel] i{animation:xi-pixel 1450ms steps(10) var(--delay) both;width:9%;aspect-ratio:11/9;
+ background:linear-gradient(140deg,#ffb7df 16%,#ff4baf 42%,#a92cd2 88%);
+ clip-path:polygon(0 11%,9% 11%,9% 0,36% 0,36% 11%,45% 11%,45% 22%,55% 22%,55% 11%,64% 11%,64% 0,91% 0,91% 11%,100% 11%,100% 44%,91% 44%,91% 55%,82% 55%,82% 66%,73% 66%,73% 77%,64% 77%,64% 88%,55% 88%,55% 100%,45% 100%,45% 88%,36% 88%,36% 77%,27% 77%,27% 66%,18% 66%,18% 55%,9% 55%,9% 44%,0 44%)}
+.scene-fx[data-sky=pixel] i:before{content:"";position:absolute;inset:16% 68% 68% 17%;background:white}
+.scene-fx[data-sky=pixel] i:nth-child(even){background:linear-gradient(140deg,#a9fffe,#20d7fe 50%,#736bef)}
+@keyframes xi-pixel{0%{transform:scale(.3)}16%,80%{opacity:1}36%{transform:translate(-44%,-124%) scale(1.13)}
+ 76%{transform:translate(24%,-325%)}100%{transform:translate(0,-484%) scale(.48)}}
+.scene-fx[data-sky=sails] i{animation-name:xi-sail;width:12%;aspect-ratio:1;filter:drop-shadow(0 1px 1px #75394a58)}
+.scene-fx[data-sky=sails] i:before,.scene-fx[data-sky=sails] i:after{content:"";position:absolute;inset:0}
+.scene-fx[data-sky=sails] i:before{background:linear-gradient(90deg,#fff2cb 47%,transparent 47% 54%,#f3545a 54%);
+ clip-path:polygon(48% 2%,88% 66%,13% 66%)}
+.scene-fx[data-sky=sails] i:after{background:linear-gradient(#f0b358 78%,#33487f 78%);
+ clip-path:polygon(0 69%,100% 69%,78% 96%,22% 96%)}
+@keyframes xi-sail{0%{transform:translate(-62%,48%) rotate(-14deg) scale(.5)}22%,76%{opacity:1}
+ 33%{transform:translate(-10%,-50%) rotate(9deg)}66%{transform:translate(36%,-118%) rotate(-12deg)}
+ 100%{transform:translate(92%,-240%) rotate(13deg) scale(.72)}}
 @keyframes xi-ember{0%{transform:translate(0,80%) rotate(-12deg) scale(.3)}28%,60%{opacity:1}
   52%{transform:translate(62%,-93%) rotate(22deg)}100%{transform:translate(-58%,-315%) rotate(-18deg) scale(.2);opacity:0}}
 @keyframes xi-pearl{0%{transform:translate(0,80%) scale(.4)}25%,65%{opacity:1}
@@ -460,7 +501,7 @@ function xiDragon(ctx,dock,face,photo,button,onSurface,pal){
   function validSheet(image,key){
     if(!image?.naturalWidth)return false;
     const rows=4*image.naturalHeight/image.naturalWidth;
-    return key?rows===xiSheetRows(key):rows===3||rows===5||rows===2;
+    return key?rows===xiSheetRows(key):rows===3||rows===5||rows===2||rows===xiLookRows;
   }
   function pumpSheets(){
     if(pendingSheets.size>=2)return;
@@ -654,8 +695,8 @@ function xiDragon(ctx,dock,face,photo,button,onSurface,pal){
       (daySky&&(!story||story.daily)?timed:xiNewLooks[story?.sheet]?.sky||xiNewLooks[outfit]?.sky||'stars'):scene);
     fx.dataset.sky=sky;fx.replaceChildren();
     fxUntil=Date.now()+2000;
-    const rising=['foxfire','pearls','clouds','dream','foam','firefly'].includes(sky);
-    const sides=rising||['roses','osmanthus','fortune','snow','orbit','drizzle','blossom'].includes(sky);
+    const rising=xiRisingSkies.has(sky);
+    const sides=rising||['roses','osmanthus','fortune','snow','orbit','drizzle','blossom','bamboo','honey'].includes(sky);
     for(let i=0;i<(sides?6:9);i++){
       const spark=el('i','',xiSceneGlyph(sky,i),fx);
       if(sky==='orbit'){

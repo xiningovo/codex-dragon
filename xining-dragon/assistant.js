@@ -65,6 +65,10 @@ const xiAssistCss=`
 .settings-page :is([data-look=starlight],[data-act=starlight]){background:linear-gradient(150deg,#fafbff,#dce4ff);border-color:#c4cff5;color:#394a92}
 .settings-page :is([data-look=raincoat],[data-act=raincoat]){background:linear-gradient(150deg,#fffffb,#fff3d7);border-color:#f3e5be;color:#7b5e2f}
 .settings-page :is([data-look=sakura],[data-act=sakura]){background:linear-gradient(150deg,#fff9fd,#ffe7f1);border-color:#f5d8e6;color:#974571}
+.settings-page :is([data-look=bamboo],[data-act=bamboo]){background:linear-gradient(150deg,#fcfff8,#dbf2e4);border-color:#bde6d5;color:#28604e}
+.settings-page :is([data-look=honey],[data-act=honey]){background:linear-gradient(150deg,#fffdf5,#ffe6b7);border-color:#f6dbab;color:#874d19}
+.settings-page :is([data-look=arcade],[data-act=arcade]){background:linear-gradient(150deg,#e0faff,#efddff 75%,#ffd8fa);border-color:#d5cdfb;color:#5d3b93}
+.settings-page :is([data-look=captain],[data-act=captain]){background:linear-gradient(150deg,#fff1ea,#f9dce2 65%,#dce5fa);border-color:#efc5ce;color:#88304b}
 .settings-page :is([data-look=fox],[data-act=fox]){background:linear-gradient(150deg,#fffafa,#ffe6df);border-color:#ffd4ca;color:#a4332e}
 .settings-page :is([data-look=rose],[data-act=rose]){background:linear-gradient(150deg,#fff6fd,#f0dce9);border-color:#ebc4d8;color:#792047}
 .settings-page :is([data-look=tide],[data-act=tide]){background:linear-gradient(150deg,#f5fffe,#d9f6f8);border-color:#bce7ea;color:#186b7b}
@@ -172,13 +176,13 @@ const xiAssistCss=`
 @media(max-width:340px){
  .settings-avatar{display:none}
  .look-toggles{display:block}
- .look-entry{flex-basis:calc((100% - 2 * var(--spacing))/3)}
  .size-settings .widgetrow{display:flex;grid-area:1/1/2/4}
  .size-settings .size-choices{grid-area:3/1/4/4}
  .update-heading small{display:none}
  .settings-nav button[data-count]:after{right:1px}
 }
-@media(max-width:340px){
+@container settings-body (max-width:279px){
+ .look-entry{flex-basis:calc((100% - 2 * var(--spacing))/3)}
  .story-grid{grid-template-columns:repeat(6,minmax(0,1fr))}
  .story-grid button,.story-grid button.costume-act{grid-column:span 2}
 }

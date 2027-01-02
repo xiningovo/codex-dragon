@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -22,8 +23,26 @@ REPOS = {"dragon": ("xiningovo/codex-dragon", 1498076226),
 OWNER = 243949881
 MANAGER_HASH = "b3a3d5bafeeafc2f6bbb8ee9fa81fdd9a59bd4d295862f69337d31648976387f"
 VERSION = r"(?:0|[1-9]\d{0,7})\.(?:0|[1-9]\d{0,7})\.(?:0|[1-9]\d{0,7})"
-MAX_ZIP = 24 * 1024**2
-MAX_EXPANDED = 64 * 1024**2
+
+
+# Each update runs in its own process. Keep room for both archives, decoded
+# members, verification and the direct renderer (including its base64 copy).
+def available_memory():
+    if os.name == "nt":
+        import ctypes
+        class MemoryStatus(ctypes.Structure):
+            _fields_ = [("length", ctypes.c_uint32), ("load", ctypes.c_uint32)] + [
+                (name, ctypes.c_uint64) for name in ("physical", "free_physical", "page",
+                                                   "free_commit", "virtual", "free_virtual", "extended")]
+        status = MemoryStatus()
+        status.length = ctypes.sizeof(status)
+        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+            raise OSError("无法检查可用内存")
+        return min(status.free_physical, status.free_commit, status.free_virtual)
+    return os.sysconf("SC_AVPHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+
+
+MAX_ZIP = MAX_EXPANDED = available_memory() // 10
 
 
 class Problem(Exception):
@@ -33,6 +52,33 @@ class Problem(Exception):
 def require(condition, text="校验失败，已停止更新"):
     if not condition:
         raise Problem(text)
+
+
+def require_space(folder, additional):
+    # Retain a small reserve for the filesystem and the rollback manifest.
+    require(shutil.disk_usage(folder).free >= additional + 8 * 1024**2,
+            "磁盘可用空间不足，请清理后重试，已保留原版")
+
+
+def check_archive(entries, size, max_entries):
+    require(0 < len(entries) <= max_entries)
+    expanded = sum(e.file_size for e in entries)
+    require(expanded <= MAX_EXPANDED, "可用内存不足以展开安装包，已保留原版")
+    require(expanded <= size * 256, "安装包压缩比例异常，已保留原版")
+
+
+def read_archive(response, limit, deadline):
+    # Do not request an allocation the size of the resource budget.
+    out = io.BytesIO()
+    read = getattr(response, "read1", None) or response.read
+    while True:
+        if time.monotonic() >= deadline:
+            raise TimeoutError()
+        chunk = read(min(64 * 1024, limit - out.tell() + 1))
+        if not chunk:
+            return out.getvalue()
+        require(out.tell() + len(chunk) <= limit, "安装包超过当前可用内存预算，已保留原版")
+        out.write(chunk)
 
 
 def version(text):
@@ -120,8 +166,7 @@ class PartialZip:
             meta = self.path.stat()
             require(stat.S_ISREG(meta.st_mode) and meta.st_nlink == 1, "下载缓存路径异常")
             self.offset = meta.st_size
-            if self.offset > MAX_ZIP:
-                self.clear()
+            require(self.offset <= MAX_ZIP, "可用内存不足，已保留下载进度，请稍后重试")
         elif self.path.is_symlink():
             raise Problem("下载缓存路径异常")
 
@@ -131,8 +176,13 @@ class PartialZip:
 
     def verified(self):
         if self.offset:
-            data = self.path.read_bytes()
-            require(len(data) == self.offset <= MAX_ZIP, "下载缓存已改变")
+            safe_path(self.path)
+            with self.path.open("rb") as stream:
+                meta = os.fstat(stream.fileno())
+                require(stat.S_ISREG(meta.st_mode) and meta.st_nlink == 1
+                        and meta.st_size == self.offset <= MAX_ZIP, "下载缓存已改变")
+                data = stream.read(self.offset + 1)
+            require(len(data) == self.offset, "下载缓存已改变")
             if sha(data) == self.digest:
                 return data
         return None
@@ -140,7 +190,7 @@ class PartialZip:
     def read(self, response, length, deadline, report):
         resumed = response.status == 206
         if resumed:
-            span = re.fullmatch(r"bytes ([0-9]{1,9})-([0-9]{1,9})/([0-9]{1,9})",
+            span = re.fullmatch(r"bytes ([0-9]{1,19})-([0-9]{1,19})/([0-9]{1,19})",
                                 response.headers.get("Content-Range", ""))
             require(self.offset and span, "续传范围无效，已停止下载")
             start, last, total = map(int, span.groups())
@@ -156,6 +206,12 @@ class PartialZip:
 
         label = "断点续传" if resumed else "正在下载"
         last_notice = 0
+        if total is not None:
+            require_space(self.path.parent, total - self.offset)
+        if resumed or self.path.exists() or self.path.is_symlink():
+            safe_path(self.path)
+            meta = self.path.stat()
+            require(stat.S_ISREG(meta.st_mode) and meta.st_nlink == 1, "下载缓存路径异常")
         with self.path.open("ab" if resumed else "wb") as stream:
             require(stream.tell() == self.offset, "下载缓存已改变")
             while True:
@@ -173,7 +229,11 @@ class PartialZip:
                     chunk, interrupted = exc.partial, True
                 if not chunk:
                     break
-                require(self.offset + len(chunk) <= (end or MAX_ZIP), "安装包长度超出限制")
+                if end is None:
+                    require(self.offset + len(chunk) <= MAX_ZIP, "安装包超过当前可用内存预算，已保留原版")
+                    require_space(self.path.parent, len(chunk))
+                else:
+                    require(self.offset + len(chunk) <= end, "安装包长度与服务器声明不符")
                 stream.write(chunk)
                 self.offset += len(chunk)
                 if interrupted:
@@ -204,7 +264,7 @@ def fetch(key, url, limit, *, attempts=None, partial=None, report=lambda message
         if cached is not None:
             report("已校验本地安装包")
             return cached, None
-    large = limit >= MAX_ZIP
+    large = bool(partial) or target.netloc == "codeload.github.com"
     attempts = attempts or (6 if large else 4)
     deadline = time.monotonic() + (120 if large else 20)
     for attempt in range(attempts):
@@ -226,14 +286,15 @@ def fetch(key, url, limit, *, attempts=None, partial=None, report=lambda message
                     require(urlsplit(response.geturl()).netloc in ASSET_HOSTS, "发布附件地址不符")
                 length = response.headers.get("Content-Length")
                 if length is not None:
-                    require(re.fullmatch(r"[0-9]{1,9}", length) and 0 < int(length) <= limit, "GitHub 响应大小不符")
+                    require(re.fullmatch(r"[0-9]{1,19}", length) and 0 < int(length) <= limit,
+                            "GitHub 响应大小不符或当前可用内存不足" if large else "GitHub 响应大小不符")
                     length = int(length)
                 require(response.headers.get("Content-Encoding", "identity").lower() == "identity")
                 if partial:
                     data = partial.read(response, length, deadline, report)
                 else:
                     require(response.status == 200, "GitHub 响应不完整")
-                    data = response.read(limit + 1)
+                    data = read_archive(response, limit, deadline) if large else response.read(limit + 1)
                     require(len(data) <= limit, "GitHub 响应超出大小限制")
                     if length is not None and len(data) != length:
                         data = None
@@ -338,7 +399,7 @@ def tree(key, number, report=lambda message: None):
     files = {}
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         entries = z.infolist()
-        require(0 < len(entries) <= 1024 and sum(e.file_size for e in entries) <= MAX_EXPANDED)
+        check_archive(entries, len(data), 1024)
         for entry in entries:
             require(entry.filename.startswith(prefix))
             if entry.is_dir():
@@ -371,8 +432,8 @@ def unchanged(folder, expected):
 def unpack(data, key, number, expected):
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         names = z.namelist()
-        require(0 < len(names) <= 512 and len({n.casefold() for n in names}) == len(names)
-                and set(names) == set(expected) and sum(i.file_size for i in z.infolist()) <= MAX_EXPANDED)
+        check_archive(z.infolist(), len(data), 512)
+        require(len({n.casefold() for n in names}) == len(names) and set(names) == set(expected))
         files = {}
         for i in z.infolist():
             name = i.filename
@@ -481,6 +542,7 @@ def install_many(root, selected, store, manager, progress, *, notify=None):
             progress("verifying")
             originals[key] = current, sources(tree(key, current, report), key)
             folder = root / ("xining-" + key)
+            require_space(work, sum(map(len, files.values())))
             staged = work / "staged"
             for name, data in files.items():
                 dest = staged / name

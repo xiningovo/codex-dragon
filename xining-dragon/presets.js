@@ -413,7 +413,7 @@ function xiStyleShelf({parent,action,load,save,cards,scenes,readCurrent,apply,un
   }
   function paintLook(canvas,art,i){
     if(!art?.naturalWidth)return;
-    const w=art.naturalWidth/4,h=art.naturalHeight/3;
+    const w=art.naturalWidth/4,h=art.naturalHeight/xiLookRows;
     canvas.getContext('2d')?.drawImage(art,i%4*w,Math.floor(i/4)*h,w,h,0,0,canvas.width,canvas.height);
   }
   function portrait(){
@@ -449,7 +449,7 @@ function xiStyleShelf({parent,action,load,save,cards,scenes,readCurrent,apply,un
     if(!replay&&fx.dataset.sky===sky&&fx.hasChildNodes()===play)return;
     fx.replaceChildren();fx.dataset.sky=sky;
     if(!play)return;
-    const rising=['foxfire','clouds','firefly','pearls','dream','foam'].includes(sky);
+    const rising=xiRisingSkies.has(sky);
     for(let i=0;i<6;i++){
       const n=el('i','',xiSceneGlyph(sky,i),fx);
       n.style.setProperty('--delay',i*85+'ms');n.style.setProperty('--start',i*16+'%');
